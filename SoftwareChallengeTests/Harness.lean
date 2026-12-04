@@ -35,7 +35,7 @@ partial def copyTree (source destination : System.FilePath) : IO Unit := do
   if ← source.isDir then
     IO.FS.createDirAll destination
     for entry in ← source.readDir do
-      unless [".lake", ".git", "comparator.json"].contains entry.fileName do copyTree entry.path (destination / entry.fileName)
+      unless [".lake", ".git"].contains entry.fileName do copyTree entry.path (destination / entry.fileName)
   else IO.FS.writeBinFile destination (← IO.FS.readBinFile source)
 
 def overrides (lsc : System.FilePath) : String :=

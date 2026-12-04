@@ -1,6 +1,7 @@
 module
 
 public import ConstantFolding.Output
+meta import SoftwareChallenge
 
 public section
 
@@ -31,40 +32,36 @@ theorem fold_keeps_literal (n m : Nat) (h : fold (.lit n) = .lit m) : m = n := b
 theorem output_correct (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
   simp only [output, evalNative_eq, fold_preserves_meaning]
 
-theorem fold_preserves_meaning_rejects_constant :
-    ¬ ∀ (env : Nat → Nat) (e : Expr), eval env ((fun _ => Expr.lit 0) e) = eval env e := by
+theorem fold_preserves_meaning_rejects_constant : kill fold_preserves_meaning (fold := fun _ => Expr.lit 0) := by
   intro h
   exact absurd (h (fun _ => 0) (.lit 1)) (by decide)
 
-theorem fold_closed_literal_rejects_identity :
-    ¬ ∀ (e : Expr), closed e = true → ∃ n, id e = .lit n := by
+theorem fold_closed_literal_rejects_identity : kill fold_closed_literal (fold := id) := by
   intro h
   obtain ⟨n, hn⟩ := h (.add (.lit 1) (.lit 2)) rfl
   cases hn
 
-theorem fold_normalizes_rejects_identity : ¬ ∀ e, normal (id e) = true := by
+theorem fold_normalizes_rejects_identity : kill fold_normalizes (fold := id) := by
   intro h
   exact absurd (h (.add (.lit 1) (.lit 2))) (by decide)
 
 theorem fold_idempotent_rejects_increment :
-    ¬ ∀ e : Expr, (fun e => Expr.lit (eval (fun _ => 0) e + 1)) ((fun e => Expr.lit (eval (fun _ => 0) e + 1)) e) =
-      (fun e => Expr.lit (eval (fun _ => 0) e + 1)) e := by
+    kill fold_idempotent (fold := fun e => Expr.lit (eval (fun _ => 0) e + 1)) := by
   intro h
   have := h (.lit 0)
   simp [eval] at this
 
-theorem fold_keeps_literal_rejects_zero :
-    ¬ ∀ (n m : Nat), (fun (_ : Expr) => Expr.lit 0) (.lit n) = .lit m → m = n := by
+theorem fold_keeps_literal_rejects_zero : kill fold_keeps_literal (fold := fun _ => Expr.lit 0) := by
   intro h
   exact absurd (h 1 0 rfl) (by decide)
 
 theorem output_correct_rejects_suffix :
-    ¬ ∀ e : Expr, (fun e => toString (eval (fun _ => 0) e) ++ "!") e = toString (eval (fun _ => 0) e) := by
+    kill output_correct (output := fun e => toString (eval (fun _ => 0) e) ++ "!") := by
   intro h
   have := congrArg String.length (h (.lit 0))
   simp at this
 
-theorem fold_keeps_literal_applies : ∃ (n m : Nat), fold (.lit n) = .lit m :=
+theorem fold_keeps_literal_applies : witness fold_keeps_literal :=
   ⟨0, 0, fold_eq_self_of_normal _ rfl⟩
 
 end ConstantFolding

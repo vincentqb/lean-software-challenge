@@ -12,32 +12,41 @@ def statementFile : String := "SoftwareChallenge/Statement.lean"
 
 def lintFile : String := "SoftwareChallenge/Lint.lean"
 
+def attributesFile : String := "SoftwareChallenge/Attributes.lean"
+
 def mutants : List Mutant := [
   { file := statementFile, old := "    unless challenge.kills.any (·.2 == headline) do", new := "    unless true do"
     check := "rule kill" },
-  { file := statementFile, old := "    if holes.isEmpty then", new := "    if false then", check := "rule killShape" },
-  { file := statementFile, old := "  if found.any (·.2.hasLooseBVars) then return #[]\n", new := ""
-    check := "rule killShape" },
-  { file := statementFile, old := "return if ← withReducible (isDefEq wrong rejected) then found.map (·.1) else #[]"
-    new := "return found.map (·.1)", check := "rule killShape" },
-  { file := statementFile, old := "then found.map (·.1) else #[]", new := "then holes else #[]", check := "rule kill" },
-  { file := statementFile, old := "let holes ← if challenge.headlines.contains headline then rejects"
-    new := "let holes ← if true then rejects", check := "rule killShape" },
-  { file := statementFile, old := "    unless replaced.contains hole do", new := "    unless true do", check := "rule kill" },
+  { file := statementFile, old := "  let replaced := holes.filter (← typeOf headline).getUsedConstants.contains"
+    new := "  let replaced := holes", check := "rule kill" },
+  { file := statementFile, old := "    unless challenge.headlines.contains headline do", new := "    unless true do"
+    check := "rule kill" },
+  { file := statementFile, old := "    unless challenge.holes.contains replaced do", new := "    unless true do"
+    check := "rule kill" },
+  { file := statementFile, old := "    unless challenge.replaced.any (·.2 == hole) do", new := "    unless true do"
+    check := "rule kill" },
   { file := statementFile, old := "    if ← nestsHypothesis challenge.holes (← typeOf headline) then"
     new := "    if false then", check := "rule witness" },
   { file := statementFile, old := "    | .forallE _ type _ _ => type.getUsedConstants.any holes.contains"
     new := "    | .forallE _ _ _ _ => true", check := "coverage" },
-  { file := statementFile, old := "    unless challenge.witnesses.any (·.2 == headline) do", new := "    unless true do"
+  { file := statementFile, old := "&& !challenge.witnesses.any (·.2 == headline) then", new := "&& false then"
     check := "rule witness" },
-  { file := statementFile, old := "    | none => problems := problems.push (← problem .witness witness"
-    new := "    | none => discard <| (problem .witness witness", check := "rule witness" },
-  { file := statementFile, old := "    | some template => unless ← sameStatement template witness do"
-    new := "    | some template => unless true do", check := "rule witness" },
-  { file := statementFile, old := "let hypotheses := if conclusion.isFalse then binders.pop else binders"
+  { file := statementFile, old := "    if (← needsWitness challenge.holes (← typeOf headline)) && "
+    new := "    if ", check := "template" },
+  { file := statementFile, old := "    unless ← needsWitness challenge.holes (← typeOf headline) do", new := "    unless true do"
+    check := "rule witness" },
+  { file := statementFile, old := "(·.getUsedConstants.any holes.contains)", new := "(fun _ => true)"
+    check := "template" },
+  { file := attributesFile, old := "let hypotheses := if conclusion.isFalse then binders.pop else binders"
     new := "let hypotheses := binders", check := "coverage" },
-  { file := statementFile, old := "return type.getUsedConstants.any holes.contains && (← isProp type)"
-    new := "return type.getUsedConstants.any holes.contains", check := "rule witness" },
+  { file := attributesFile, old := "findM? fun binder => do isProp (← inferType binder)", new := "findM? fun _ => pure true"
+    check := "rule witness" },
+  { file := attributesFile
+    old := "    statement := statement.replace fun expr => if expr.isConstOf hole then some wrong else none\n"
+    new := "", check := "coverage" },
+  { file := attributesFile, old := "    replaced := replaced.push hole\n", new := "", check := "template" },
+  { file := attributesFile, old := "  record .kills headline replaced\n", new := "", check := "template" },
+  { file := attributesFile, old := "  record .witness headline\n", new := "", check := "template" },
   { file := statementFile, old := "  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then"
     new := "  if false then", check := "rule consistent" },
   { file := statementFile, old := "  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then"
@@ -143,12 +152,18 @@ def mutants : List Mutant := [
   { file := "lakefile.lean"
     old := "    for file in owned.map (·.leanFile) |>.push runner do addTrace (← computeTrace (TextFilePath.mk file))\n"
     new := "", check := "template" },
+  { file := "lakefile.lean", old := "      addTrace (← computeTrace (TextFilePath.mk (pkg.dir / \"comparator.json\")))\n"
+    new := "      pure ()\n", check := "grade stages" },
   { file := "SoftwareChallenge/Tests.lean", old := "unless decide P do throw", new := "unless true do throw"
     check := "template" },
   { file := "SoftwareChallenge/Tests.lean", old := "return if failed == 0 then 0 else 1", new := "return 0"
     check := "template" },
   { file := "SoftwareChallenge/Grade.lean", old := "let owned := (configs ++ facts.owned).map fun path =>"
     new := "let owned := configs.map fun path =>", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "\"lean-toolchain\", \"comparator.json\"]", new := "\"lean-toolchain\"]"
+    check := "grade stages" },
+  { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[\"HEAD\"] with", new := "  match (0 : UInt32) with"
+    check := "grade stages" },
   { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[candidate] with"
     new := "  match (0 : UInt32) with", check := "rule owned" },
   { file := "SoftwareChallenge/Grade.lean", old := "for step in [\"build\", \"lint\", \"test\"] do"

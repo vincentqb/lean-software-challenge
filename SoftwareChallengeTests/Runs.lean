@@ -58,6 +58,7 @@ def templateRun (context : Context) : Check String := do
   (Edit.replace challenge "theorem addAgrees_consistent :\n    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), \
     nativeAdd a b = a + b := by\n  sorry\n\n" "").apply dir
   discard <| step dir statement 0 []
+  discard <| step dir statement 0 []
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
   discard <| step dir statement 1
@@ -91,6 +92,9 @@ def stagesRun (context : Context) : Check Unit := do
   for (stage, candidate) in stages do
     committed dir candidate
     discard <| step dir #["exe", "grade", "candidate"] 1 [s!"refused: `lake {stage}` fails on candidate"]
+  (Edit.replace "comparator.json" "\n  \"ConstantFolding.output_correct\"," "").apply dir
+  committed dir []
+  discard <| step dir #["exe", "grade", "candidate"] 3 ["comparator.json", "that are not committed"]
 
 def builtinLintRun (context : Context) : Check Unit := do
   let dir := context.dir "builtinLint"

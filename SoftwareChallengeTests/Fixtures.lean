@@ -23,50 +23,37 @@ def lint : Array String := #["lint"]
 
 def fixtures : List Fixture := [
   { rule := .kill, command := statement, code := 1
-    says := ["headline ConstantFolding.fold_normalizes has no kill", "no kill replaces hole ConstantFolding.evaluate",
-      "Add `@[kills ConstantFolding.evaluate_folds] theorem evaluate_folds_rejects : ¬∀ (e : ConstantFolding.Expr), \
-        ?wrong_evaluate (ConstantFolding.fold e) = ?wrong_evaluate e := by sorry`",
+    says := ["headline ConstantFolding.fold_normalizes has no kill",
+      "Add `theorem fold_normalizes_rejects : kill ConstantFolding.fold_normalizes (ConstantFolding.fold := …) := by sorry`",
+      "no kill replaces hole ConstantFolding.evaluate",
+      "Add `theorem evaluate_folds_rejects : kill ConstantFolding.evaluate_folds (ConstantFolding.evaluate := …) := by sorry`",
       "no kill replaces hole ConstantFolding.simplify",
-      "State a headline about ConstantFolding.simplify, with a kill that replaces it"]
-    edits := [.replace challenge "@[kills fold_normalizes] theorem fold_normalizes_rejects_identity : \
-      ¬ ∀ e, normal (id e) = true := by\n  sorry\n\n" "",
+      "State a headline about ConstantFolding.simplify, with a kill that replaces it",
+      "kill ConstantFolding.fold_keeps_literal_applies_rejects names ConstantFolding.fold_keeps_literal_applies, which is \
+        not a headline",
+      "kill ConstantFolding.fold_preserves_meaning_rejects_eval replaces ConstantFolding.eval, which is not a hole"]
+    edits := [.replace challenge "theorem fold_normalizes_rejects_identity : kill fold_normalizes (fold := id) := by\n  \
+        sorry\n\n" "",
       .replace challenge "def output (e : Expr) : String := sorry" "def output (e : Expr) : String := sorry\n\n\
         def evaluate (e : Expr) : Nat := sorry\n\ndef simplify (e : Expr) : Expr := sorry",
       .replace challenge "end ConstantFolding" "theorem evaluate_folds (e : Expr) : evaluate (fold e) = evaluate e := by\n  \
-        sorry\n\n@[kills evaluate_folds] theorem evaluate_folds_rejects_constant :\n    \
-        ¬ ∀ (e : Expr), evaluate ((fun _ => Expr.lit 0) e) = evaluate e := by\n  sorry\n\nend ConstantFolding"] },
-  { rule := .killShape, command := statement, code := 1
-    says := ["kill ConstantFolding.fold_keeps_literal_rejects_zero does not negate headline",
-      "kill ConstantFolding.fold_normalizes_rejects_identity does not negate headline",
-      "kill ConstantFolding.fold_idempotent_rejects_increment does not negate headline",
-      "kill ConstantFolding.fold_keeps_literal_applies_rejects does not negate headline ConstantFolding.fold_keeps_literal_applies"]
-    edits := [.replace challenge "(fun (_ : Expr) => Expr.lit 0) (.lit n) = .lit m → m = n := by"
-        "fold (.lit n) = .lit m → m = n := by",
-      .replace challenge "¬ ∀ e, normal (id e) = true" "¬ ∀ e, normal ((fun _ => e) e) = true",
-      .replace challenge "(fun e => Expr.lit (eval (fun _ => 0) e + 1)) e) =\n      (fun e => Expr.lit (eval (fun _ => 0) e + 1)) e"
-        "(fun e => Expr.lit (eval (fun _ => 0) e + 1)) e) = e",
-      .replace challenge "end ConstantFolding" "@[kills fold_keeps_literal_applies] theorem fold_keeps_literal_applies_rejects :\n    \
-        ¬ ∃ (n m : Nat), (fun (_ : Expr) => Expr.var 0) (.lit n) = .lit m := by\n  sorry\n\nend ConstantFolding"] },
+        sorry\n\ntheorem evaluate_folds_rejects_constant : kill evaluate_folds (fold := fun _ => Expr.lit 0) := by\n  \
+        sorry\n\ntheorem fold_keeps_literal_applies_rejects :\n    \
+        kill fold_keeps_literal_applies (fold := fun _ => Expr.var 0) := by\n  sorry\n\n\
+        theorem fold_preserves_meaning_rejects_eval : kill fold_preserves_meaning (eval := fun _ _ => 0) := by\n  \
+        sorry\n\nend ConstantFolding"] },
   { rule := .witness, command := statement, code := 1
     says := ["headline ConstantFolding.fold_keeps_literal has no witness",
-      "Add `@[witness ConstantFolding.fold_keeps_literal] theorem fold_keeps_literal_applies : ∃ (n : Nat), \
-        ∃ (m : Nat), ConstantFolding.fold (ConstantFolding.Expr.lit n) = ConstantFolding.Expr.lit m := by sorry`",
-      "@[witness ConstantFolding.fold_keeps_literal_rejects_zero] marks ConstantFolding.fold_keeps_literal_applies, \
-        but ConstantFolding.fold_keeps_literal_rejects_zero is not a headline with a hypothesis about a hole",
-      "@[witness ConstantFolding.fold_normalizes] marks ConstantFolding.fold_lit_zero, but \
-        ConstantFolding.fold_normalizes is not a headline with a hypothesis about a hole",
-      "headline ConstantFolding.fold_normal_and_lit states a hypothesis about a hole inside its conclusion",
-      "witness ConstantFolding.fold_fixes_only_normal_applies does not state its headline's hypotheses about a hole",
-      "State it as `∃ (e : ConstantFolding.Expr), ConstantFolding.fold e = e`"]
-    edits := [.replace challenge "@[witness fold_keeps_literal]" "@[witness fold_keeps_literal_rejects_zero]",
-      .replace challenge "end ConstantFolding" "theorem fold_fixes_only_normal (e : Expr) (h : fold e = e) : \
-        normal e = true := by\n  sorry\n\n@[kills fold_fixes_only_normal] theorem fold_fixes_only_normal_rejects_identity :\n    \
-        ¬ ∀ (e : Expr), id e = e → normal e = true := by\n  sorry\n\n@[witness fold_fixes_only_normal] theorem \
-        fold_fixes_only_normal_applies : ∃ (e : Expr), fold e = .lit 0 := by\n  sorry\n\nend ConstantFolding",
-      .replace challenge "end ConstantFolding" "@[witness fold_normalizes] theorem fold_lit_zero : fold (.lit 0) = .lit 0 := by\n  \
-        sorry\n\ntheorem fold_normal_and_lit (e : Expr) :\n    normal (fold e) = true ∧ ∀ n m, fold (.lit n) = .var m → n = 7 := by\n  \
-        sorry\n\n@[kills fold_normal_and_lit] theorem fold_normal_and_lit_rejects_identity :\n    \
-        ¬ ∀ (e : Expr), normal (id e) = true ∧ ∀ (n m : Nat), id (Expr.lit n) = Expr.var m → n = 7 := by\n  sorry\n\n\
+      "Add `theorem fold_keeps_literal_applies : witness ConstantFolding.fold_keeps_literal := by sorry`",
+      "witness ConstantFolding.fold_keeps_literal_applies names ConstantFolding.fold_keeps_literal_rejects_zero, which is \
+        not a headline with a hypothesis about a hole",
+      "witness ConstantFolding.fold_lit_zero names ConstantFolding.fold_normalizes, which is not a headline with a \
+        hypothesis about a hole",
+      "headline ConstantFolding.fold_normal_and_lit states a hypothesis about a hole inside its conclusion"]
+    edits := [.replace challenge "witness fold_keeps_literal :=" "witness fold_keeps_literal_rejects_zero :=",
+      .replace challenge "end ConstantFolding" "theorem fold_lit_zero : witness fold_normalizes := by\n  sorry\n\n\
+        theorem fold_normal_and_lit (e : Expr) :\n    normal (fold e) = true ∧ ∀ n m, fold (.lit n) = .var m → n = 7 := by\n  \
+        sorry\n\ntheorem fold_normal_and_lit_rejects_identity : kill fold_normal_and_lit (fold := id) := by\n  sorry\n\n\
         theorem fold_fin (e : Expr) (i : Fin (eval (fun _ => 0) (fold e) + 1)) : i.val ≤ eval (fun _ => 0) (fold e) := by\n  \
         sorry\n\nend ConstantFolding"] },
   { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
@@ -227,7 +214,7 @@ end Helpers
   .replace "ConstantFolding/Fold.lean" "public import ConstantFolding.Expr" "public import ConstantFolding.Expr\npublic import Helpers",
   .replace "ConstantFolding/Fold.lean" "  | .lit n => .lit n\n  | .var x => .var x\n  | .add a b => combine"
     "  | .lit n => let _ := Helpers.everything n; .lit n\n  | .var x => .var x\n  | .add a b => combine",
-  .replace challenge "@[kills fold_preserves_meaning]" "structure Bounds where
+  .replace challenge "theorem fold_preserves_meaning_rejects_constant" "structure Bounds where
   low : Nat
   high : Nat
 
@@ -235,9 +222,7 @@ theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e := by
   sorry
 
-@[kills fold_normal_everywhere] theorem fold_normal_everywhere_rejects_constant :
-    ¬ ∀ (e : Expr), normal ((fun _ => Expr.lit 0) e) = true ∧
-      ∀ (env : Nat → Nat), eval env ((fun _ => Expr.lit 0) e) = eval env e := by
+theorem fold_normal_everywhere_rejects_constant : kill fold_normal_everywhere (fold := fun _ => Expr.lit 0) := by
   sorry
 
 theorem fold_agrees (f : Expr → Expr)
@@ -245,19 +230,16 @@ theorem fold_agrees (f : Expr → Expr)
     eval (fun _ => 0) (f (fold e)) = eval (fun _ => 0) e := by
   sorry
 
-@[kills fold_agrees] theorem fold_agrees_rejects_constant :
-    ¬ ∀ (f : Expr → Expr), (∀ e, eval (fun _ => 0) (f e) = eval (fun _ => 0) e) → ∀ (e : Expr),
-      eval (fun _ => 0) (f ((fun _ => Expr.lit 1) e)) = eval (fun _ => 0) e := by
+theorem fold_agrees_rejects_constant : kill fold_agrees (fold := fun _ => Expr.lit 1) := by
   sorry
 
 theorem fold_leaves_no_literal_sum (e : Expr) (a b : Nat) (h : fold e = .add (.lit a) (.lit b)) : False := by
   sorry
 
-@[kills fold_leaves_no_literal_sum] theorem fold_leaves_no_literal_sum_rejects_identity :
-    ¬ ∀ (e : Expr) (a b : Nat), id e = .add (.lit a) (.lit b) → False := by
+theorem fold_leaves_no_literal_sum_rejects_identity : kill fold_leaves_no_literal_sum (fold := id) := by
   sorry
 
-@[kills fold_preserves_meaning]",
+theorem fold_preserves_meaning_rejects_constant",
   .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
   ⟨normal_fold e, fun env => fold_preserves_meaning env e⟩

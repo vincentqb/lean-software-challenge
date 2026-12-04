@@ -147,7 +147,7 @@ def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
   let gitFails := s!"cannot judge: `git diff {candidate}` fails in {base}, as printed above, so grade cannot compare \
     the owned files. Fix what git reports, {context.again}."
   let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] base).stdout
-  let configs ← #["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"].filterM
+  let configs ← #["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain", "comparator.json"].filterM
     fun (file : String) => (base / file).pathExists
   let owned := (configs ++ facts.owned).map fun path =>
     ":(top,literal)" ++ "/".intercalate (components packagePrefix ++ components path)

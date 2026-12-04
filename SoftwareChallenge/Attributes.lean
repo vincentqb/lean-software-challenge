@@ -6,7 +6,7 @@ public import SoftwareChallenge.Tests
 public section
 meta section
 
-open Lean Elab Term
+open Lean Elab Term Meta
 
 namespace SoftwareChallenge
 
@@ -18,7 +18,8 @@ structure Link where
   kind : LinkKind
   source : Name
   target : Name
-  line : Nat
+  line : Nat := 0
+  replaced : Array Name := #[]
 
 initialize linksExt : SimplePersistentEnvExtension Link (Array Link) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := Array.flatten }
@@ -26,24 +27,50 @@ initialize linksExt : SimplePersistentEnvExtension Link (Array Link) ←
 def links (env : Environment) (kind : LinkKind) : Array (Name × Name) :=
   ((linksExt.getState env).filter (·.kind == kind)).map fun link => (link.source, link.target)
 
-syntax (name := kills) "kills " ident : attr
-
-syntax (name := witness) "witness " ident : attr
+def replacements (env : Environment) : Array (Name × Name) :=
+  (linksExt.getState env).flatMap fun link => link.replaced.map (link.source, ·)
 
 syntax (name := tests) "tests" : attr
 
-def linking (name : Name) (kind : LinkKind) (descr : String) : IO Unit :=
-  registerBuiltinAttribute { name, descr, add := fun declaration stx _ => do
-    let target ← if kind == .tests then pure declaration
-      else withoutExporting (realizeGlobalConstNoOverloadWithInfo stx[1])
+initialize registerBuiltinAttribute {
+  name := `tests, descr := "marks an IO test that `lake test` runs"
+  add := fun declaration stx _ => do
     let line := ((← getFileMap).toPosition (stx.getPos?.getD 0)).line
-    modifyEnv (linksExt.addEntry · { kind, source := declaration, target, line }) }
+    modifyEnv (linksExt.addEntry · { kind := .tests, source := declaration, target := declaration, line }) }
 
-initialize linking `kills .kills "marks a kill of the headline it names"
+def record (kind : LinkKind) (target : Name) (replaced : Array Name := #[]) : TermElabM Unit := do
+  let some source ← getDeclName? | return
+  modifyEnv (linksExt.addEntry · { kind, source, target, replaced })
 
-initialize linking `witness .witness "marks a witness of the headline it names"
+syntax (name := killStatement) "kill " ident (ppSpace Lean.Parser.Term.namedArgument)+ : term
 
-initialize linking `tests .tests "marks an IO test that `lake test` runs"
+@[term_elab killStatement] def elabKill : TermElab := fun stx _ => do
+  let headline ← realizeGlobalConstNoOverloadWithInfo stx[1]
+  let mut statement := (← getConstInfo headline).type
+  let mut replaced := #[]
+  for argument in stx[2].getArgs do
+    let hole ← realizeGlobalConstNoOverloadWithInfo argument[1]
+    let wrong ← elabTermEnsuringType argument[3] (← getConstInfo hole).type
+    synthesizeSyntheticMVarsNoPostponing
+    statement := statement.replace fun expr => if expr.isConstOf hole then some wrong else none
+    replaced := replaced.push hole
+  record .kills headline replaced
+  instantiateMVars (mkNot statement)
+
+def witnessOf (headline : Expr) : MetaM (Option Expr) :=
+  forallTelescope headline fun binders conclusion => do
+    let hypotheses := if conclusion.isFalse then binders.pop else binders
+    let some last ← hypotheses.reverse.findM? fun binder => do isProp (← inferType binder) | return none
+    withNewBinderInfos (binders.map (·.fvarId!, .default)) do
+      some <$> (binders.takeWhile (· != last)).foldrM (init := ← inferType last) fun binder body => do
+        mkAppM ``Exists #[← mkLambdaFVars #[binder] body]
+
+syntax (name := witnessStatement) "witness " ident : term
+
+@[term_elab witnessStatement] def elabWitness : TermElab := fun stx _ => do
+  let headline ← realizeGlobalConstNoOverloadWithInfo stx[1]
+  record .witness headline
+  return (← witnessOf (← getConstInfo headline).type).getD (mkConst ``True)
 
 def sourceOf (module : Name) : String := "/".intercalate (module.components.map toString) ++ ".lean"
 

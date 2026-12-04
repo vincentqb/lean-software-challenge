@@ -1,0 +1,20 @@
+{"theorem_names":
+ ["ConstantFolding.addAgrees_consistent",
+  "ConstantFolding.fold_preserves_meaning",
+  "ConstantFolding.fold_closed_literal",
+  "ConstantFolding.fold_normalizes",
+  "ConstantFolding.fold_idempotent",
+  "ConstantFolding.fold_keeps_literal",
+  "ConstantFolding.output_correct",
+  "ConstantFolding.fold_preserves_meaning_rejects_constant",
+  "ConstantFolding.fold_closed_literal_rejects_identity",
+  "ConstantFolding.fold_normalizes_rejects_identity",
+  "ConstantFolding.fold_idempotent_rejects_increment",
+  "ConstantFolding.fold_keeps_literal_rejects_zero",
+  "ConstantFolding.output_correct_rejects_suffix",
+  "ConstantFolding.fold_keeps_literal_applies"],
+ "solution_module": "ConstantFolding.Solution",
+ "permitted_axioms":
+ ["propext", "Classical.choice", "Quot.sound", "ConstantFolding.addAgrees"],
+ "definition_names": ["ConstantFolding.fold", "ConstantFolding.output"],
+ "challenge_module": "Challenge"}

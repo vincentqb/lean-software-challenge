@@ -44,31 +44,27 @@ theorem fold_keeps_literal (n m : Nat) (h : fold (.lit n) = .lit m) : m = n := b
 theorem output_correct (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
   sorry
 
-@[kills fold_preserves_meaning] theorem fold_preserves_meaning_rejects_constant :
-    ¬ ∀ (env : Nat → Nat) (e : Expr), eval env ((fun _ => Expr.lit 0) e) = eval env e := by
+theorem fold_preserves_meaning_rejects_constant : kill fold_preserves_meaning (fold := fun _ => Expr.lit 0) := by
   sorry
 
-@[kills fold_closed_literal] theorem fold_closed_literal_rejects_identity :
-    ¬ ∀ (e : Expr), closed e = true → ∃ n, id e = .lit n := by
+theorem fold_closed_literal_rejects_identity : kill fold_closed_literal (fold := id) := by
   sorry
 
-@[kills fold_normalizes] theorem fold_normalizes_rejects_identity : ¬ ∀ e, normal (id e) = true := by
+theorem fold_normalizes_rejects_identity : kill fold_normalizes (fold := id) := by
   sorry
 
-@[kills fold_idempotent] theorem fold_idempotent_rejects_increment :
-    ¬ ∀ e : Expr, (fun e => Expr.lit (eval (fun _ => 0) e + 1)) ((fun e => Expr.lit (eval (fun _ => 0) e + 1)) e) =
-      (fun e => Expr.lit (eval (fun _ => 0) e + 1)) e := by
+theorem fold_idempotent_rejects_increment :
+    kill fold_idempotent (fold := fun e => Expr.lit (eval (fun _ => 0) e + 1)) := by
   sorry
 
-@[kills fold_keeps_literal] theorem fold_keeps_literal_rejects_zero :
-    ¬ ∀ (n m : Nat), (fun (_ : Expr) => Expr.lit 0) (.lit n) = .lit m → m = n := by
+theorem fold_keeps_literal_rejects_zero : kill fold_keeps_literal (fold := fun _ => Expr.lit 0) := by
   sorry
 
-@[kills output_correct] theorem output_correct_rejects_suffix :
-    ¬ ∀ e : Expr, (fun e => toString (eval (fun _ => 0) e) ++ "!") e = toString (eval (fun _ => 0) e) := by
+theorem output_correct_rejects_suffix :
+    kill output_correct (output := fun e => toString (eval (fun _ => 0) e) ++ "!") := by
   sorry
 
-@[witness fold_keeps_literal] theorem fold_keeps_literal_applies : ∃ (n m : Nat), fold (.lit n) = .lit m := by
+theorem fold_keeps_literal_applies : witness fold_keeps_literal := by
   sorry
 
 end ConstantFolding
