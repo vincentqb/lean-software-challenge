@@ -1,8 +1,8 @@
 namespace SoftwareChallenge
 
 inductive Rule where
-  | kill | killShape | witness | consistent | terminates
-  | pending | axiomUsed | impure | fixpoint | unreached | untested
+  | kill | killShape | witness | consistent
+  | pending | axiomUsed | impure | unreached | untested
   | owned
   deriving BEq
 

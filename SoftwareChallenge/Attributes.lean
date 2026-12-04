@@ -11,7 +11,7 @@ open Lean Elab Term
 namespace SoftwareChallenge
 
 inductive LinkKind where
-  | kills | witness | terminates | consistent | tests
+  | kills | witness | consistent | tests
   deriving BEq
 
 structure Link where
@@ -30,8 +30,6 @@ syntax (name := kills) "kills " ident : attr
 
 syntax (name := witness) "witness " ident : attr
 
-syntax (name := terminates) "terminates " ident : attr
-
 syntax (name := consistent) "consistent" : attr
 
 syntax (name := tests) "tests " ident : attr
@@ -46,8 +44,6 @@ def linking (name : Name) (kind : LinkKind) (descr : String) : IO Unit :=
 initialize linking `kills .kills "marks a kill of the headline it names"
 
 initialize linking `witness .witness "marks a witness of the headline it names"
-
-initialize linking `terminates .terminates "marks a headline as stating that the partial_fixpoint hole it names returns"
 
 initialize linking `consistent .consistent "marks the theorem that the world claims hold together"
 

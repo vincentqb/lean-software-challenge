@@ -21,55 +21,6 @@ def statement : Array String := #["build", "statement"]
 
 def lint : Array String := #["lint"]
 
-def countdown : List Edit := [
-  .replace challenge "end ConstantFolding" "def countdown (n : Nat) : Option Nat := sorry
-
-theorem countdown_returns (n : Nat) : countdown n = some 0 := by
-  sorry
-
-@[kills countdown_returns] theorem countdown_returns_rejects_none :
-    ¬ ∀ (n : Nat), (fun (_ : Nat) => (none : Option Nat)) n = some 0 := by
-  sorry
-
-end ConstantFolding",
-  .write "ConstantFolding/Countdown.lean" "module
-
-public section
-
-namespace ConstantFolding
-
-def countdown (n : Nat) : Option Nat := if n = 0 then some 0 else countdown (n - 1)
-partial_fixpoint
-
-theorem countdown_eq (n : Nat) : countdown n = some 0 := by
-  induction n with
-  | zero => rw [countdown]; simp
-  | succ k ih => rw [countdown]; simpa using ih
-
-end ConstantFolding
-",
-  .replace solution "public import ConstantFolding.Output" "public import ConstantFolding.Output
-public import ConstantFolding.Countdown",
-  .replace solution "end ConstantFolding" "theorem countdown_returns (n : Nat) : countdown n = some 0 := countdown_eq n
-
-theorem countdown_returns_rejects_none :
-    ¬ ∀ (n : Nat), (fun (_ : Nat) => (none : Option Nat)) n = some 0 := by
-  intro h
-  cases h 0
-
-end ConstantFolding",
-  .write "ConstantFolding/Main.lean" "module
-
-import ConstantFolding.Output
-import ConstantFolding.Countdown
-
-public section
-
-def main : IO Unit := do
-  IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))
-  IO.println (ConstantFolding.countdown 3)
-"]
-
 def fixtures : List Fixture := [
   { rule := .kill, command := statement, code := 1, says := ["headline ConstantFolding.fold_normalizes has no kill"]
     edits := [.replace challenge "@[kills fold_normalizes] theorem fold_normalizes_rejects_identity : \
@@ -98,10 +49,6 @@ def fixtures : List Fixture := [
         fold_fixes_only_normal_applies : ∃ (e : Expr), fold e = .lit 0 := by\n  sorry\n\nend ConstantFolding"] },
   { rule := .consistent, command := statement, code := 1, says := ["no @[consistent] theorem states"]
     edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
-  { rule := .terminates, command := statement, code := 1
-    says := ["@[terminates ConstantFolding.output] marks ConstantFolding.fold_keeps_literal"]
-    edits := [.replace challenge "theorem fold_keeps_literal (n m : Nat)"
-      "@[terminates output] theorem fold_keeps_literal (n m : Nat)"] },
   { rule := .pending, command := lint, code := 2
     says := ["headline ConstantFolding.fold_idempotent uses sorry", "Proved: 5 of 7 headlines",
       "hole ConstantFolding.simplify is not implemented yet", "hole ConstantFolding.evaluate is not implemented yet",
@@ -123,13 +70,14 @@ def fixtures : List Fixture := [
       .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
   { rule := .impure, command := lint, code := 1
     says := ["ConstantFolding.render, which hole ConstantFolding.output computes through, is @[implemented_by]",
-      "ConstantFolding.renderNat, which hole ConstantFolding.output computes through, is unsafe"]
+      "ConstantFolding.renderNat, which hole ConstantFolding.output computes through, is unsafe",
+      "ConstantFolding.settle, which hole ConstantFolding.fold computes through, is partial_fixpoint", "Errors: 3"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
         def render (n : Nat) : String := toString n\n\n@[expose] def output (e : Expr) : String := render",
-      .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq"] },
-  { rule := .fixpoint, command := lint, code := 1, edits := countdown
-    says := ["hole ConstantFolding.countdown is a partial_fixpoint without a @[terminates ConstantFolding.countdown]"] },
+      .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq",
+      .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr\n  | .lit n => .lit n" "def settle (n : Nat) : Option Nat :=\n  \
+        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr\n  | .lit n => let _ := settle n; .lit n"] },
   { rule := .unreached, command := lint, code := 1, says := ["does not reach hole ConstantFolding.fold"]
     edits := [.replace "ConstantFolding/Main.lean" "IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
       "IO.println \"5\""] },
@@ -141,20 +89,16 @@ def fixtures : List Fixture := [
     candidate := [.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
       "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding"] }]
 
-def coverage : List Edit := countdown ++ [
-  .replace challenge "theorem countdown_returns (n" "@[terminates countdown] theorem countdown_returns (n",
+def coverage : List Edit := [
   .replace "lakefile.lean" "root := `ConstantFolding.Main" "root := `Main",
   .replace "lakefile.lean" "testDriver := \"tests\"" "testDriver := \"constant_folding/tests\"",
   .write "Main.lean" "module
 
-import ConstantFolding.Output
-import ConstantFolding.Countdown
+import ConstantFolding.Solution
 
 public section
 
-def main : IO Unit := do
-  IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))
-  IO.println (ConstantFolding.countdown 3)
+def main : IO Unit := IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))
 ",
   .replace "lakefile.lean" "lean_lib «Challenge» where" "lean_lib «Helpers» where\n  roots := #[`Helpers]\n\n\
     lean_lib «Challenge» where",
@@ -274,6 +218,6 @@ def coverageSays : List String := [
   "Helpers.viaUnsafe, which hole ConstantFolding.fold computes through, is @[implemented_by]",
   "Helpers.unsafely, which hole ConstantFolding.fold computes through, is unsafe",
   "Helpers.external, which hole ConstantFolding.fold computes through, is @[extern]",
-  "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
+  "Proved: 8 of 8 headlines, 8 of 8 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
 
 end SoftwareChallengeTests

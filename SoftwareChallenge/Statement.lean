@@ -11,7 +11,6 @@ structure Challenge where
   kills : Array (Name × Name)
   witnesses : Array (Name × Name)
   consistent : Array Name
-  terminates : Array (Name × Name)
   claims : Array Name
   foreign : Array Name
 
@@ -41,7 +40,6 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
     kills := here .kills
     witnesses := here .witness
     consistent := (here .consistent).map (·.1)
-    terminates := here .terminates
     claims := (owned.filter (·.isAxiom)).map (·.name)
     foreign := (owned.filter (isExtern env ·.name)).map (·.name) }
 
@@ -154,12 +152,6 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
         theorem states `{← shown expected}`" "so nothing shows that the world claims can hold together"
         s!"State `@[consistent] theorem world_consistent : {← shown expected} := by sorry` in place of any other \
           @[consistent] theorem")
-  for (headline, hole) in challenge.terminates do
-    unless challenge.headlines.contains headline && challenge.holes.contains hole &&
-        (← typeOf headline).getUsedConstants.contains hole do
-      problems := problems.push (← problem .terminates headline s!"@[terminates {hole}] marks {headline}, which is \
-        not a headline that mentions hole {hole}" "so nothing shows that the hole returns"
-        s!"Put @[terminates {hole}] on a headline of Challenge that states {hole} returns")
   return problems
 
 def comparatorConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do

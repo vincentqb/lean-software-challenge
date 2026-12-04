@@ -31,6 +31,8 @@ def impurity (env : Environment) (foreign withUnsafeTerm : Array Name) (info : C
   else if info.isUnsafe || withUnsafeTerm.contains (privateToUserName info.name) then some "unsafe"
   else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then
     some "partial"
+  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then
+    some "partial_fixpoint"
   else none
 
 structure Stated where
@@ -89,12 +91,7 @@ def purity (plan : Plan) (challenge : Challenge) (checked : NameSet) (hole : Nam
     return some (lintProblem .impure (← plan.place name) s!"{name}, which hole {hole} computes through, is {reason}"
       "so the program does not run the Lean definition that the proofs are about"
       s!"Define {name} in plain Lean, without {reason}")
-  let checked := reached.foldl NameSet.insert checked
-  unless (Elab.PartialFixpoint.eqnInfoExt.find? env hole).isSome && !challenge.terminates.any (·.2 == hole) do
-    return (impure, checked)
-  return (·, checked) <| impure.push <| lintProblem .fixpoint (← plan.place hole)
-    s!"hole {hole} is a partial_fixpoint without a @[terminates {hole}] headline" "so nothing shows that it returns"
-    s!"Define it by structural or well-founded recursion, or have Challenge state a `@[terminates {hole}]` headline"
+  return (impure, reached.foldl NameSet.insert checked)
 
 def reachedFromMain (plan : Plan) (module : Name) : IO (Environment × NameSet) := do
   let env ← importEnv module
