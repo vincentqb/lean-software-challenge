@@ -36,6 +36,7 @@ def impurity (env : Environment) (foreign withUnsafeTerm : Array Name) (info : C
 structure Stated where
   kind : String
   info : ConstantInfo
+  statement : String
   place : String
 
 def lintProblem (rule : Rule) (place what why fix : String) : Problem :=
@@ -55,15 +56,15 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
   if isHole stated.info && !isImplemented (← getEnv) name then
     return some (lintProblem .pending stated.place s!"hole {name} is not implemented yet"
       "so there is no code to run or prove"
-      s!"Define {name} : `{← shown stated.info.type}` in an agent module that {plan.solution} imports")
+      s!"Define {name} : `{stated.statement}` in an agent module that {plan.solution} imports")
   let some found := (← getEnv).find? name | return some (lintProblem .pending stated.place
     s!"{stated.kind} {name} is not in {plan.solution} or a module it imports" "so the comparator cannot check it"
-    s!"Declare {name} : `{← shown stated.info.type}` there, as {stated.place} states it")
+    s!"Declare {name} : `{stated.statement}` there, as {stated.place} states it")
   let place ← plan.place name
   if declaredAs found != declaredAs stated.info || found.levelParams != stated.info.levelParams ||
       !(← sameStatement stated.info.type name) then
     return some (lintProblem .pending place s!"{stated.kind} {name} is the {declaredAs found} `{← shown found.type}`"
-      s!"so it is not the {declaredAs stated.info} `{← shown stated.info.type}` of {stated.place}"
+      s!"so it is not the {declaredAs stated.info} `{stated.statement}` of {stated.place}"
       s!"State it exactly as {stated.place} does")
   if stated.info.isAxiom then return none
   let axioms ← collectAxioms name
@@ -130,7 +131,8 @@ def lintStep (plan : Plan) : IO UInt32 := do
   let (challenge, stated) ← inEnv (← importEnv plan.challenge.module) do
     let challenge ← Challenge.read plan
     let stated := fun (kind : String) (names : Array Name) => names.mapM fun name => do
-      return { kind, info := ← getConstInfo name, place := ← plan.place name : Stated }
+      let info ← getConstInfo name
+      return { kind, info, statement := ← shown info.type, place := ← plan.place name : Stated }
     return (challenge, (← stated "headline" challenge.headlines) ++ (← stated "kill" (challenge.kills.map (·.1))) ++
       (← stated "witness" (challenge.witnesses.map (·.1))) ++ (← stated "consistency theorem" challenge.consistent) ++
       (← stated "hole" challenge.holes) ++ (← stated "world claim" challenge.claims))
