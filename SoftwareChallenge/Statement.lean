@@ -84,7 +84,7 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
   let foreign := (owned.filter (isExtern env ·.name)).map (·.name)
   let theorems := (written.filter fun info => info.isTheorem && !marked.contains info.name).map (·.name)
   let expected ← consistency claims foreign
-  let consistent ← if claims.isEmpty then pure #[] else theorems.filterM (sameStatement expected)
+  let consistent ← theorems.filterM (sameStatement expected)
   return { holes := (written.filter isHole).map (·.name), headlines := theorems.filter (!consistent.contains ·)
            kills := here .kills, witnesses := here .witness, consistent, claims, foreign, owned := modules }
 
@@ -159,7 +159,7 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
         "so nothing shows that its hypotheses about a hole can hold" s!"Add `@[witness {headline}] theorem \
           {headline.getString!}_applies : {← shown template} := by sorry`")
   for (witness, headline) in challenge.witnesses do
-    match ← if challenge.headlines.contains headline then witnessTemplate challenge.holes (← typeOf headline) else pure none with
+    match ← witnessTemplate challenge.holes (← typeOf headline) with
     | none => problems := problems.push (← problem .witness witness s!"@[witness {headline}] marks {witness}, but \
         {headline} is not a headline with a hypothesis about a hole" "so it shows nothing, and escapes the kill a headline needs"
         s!"Name in @[witness] the headline whose hypotheses {witness} meets, or remove @[witness] so it is a headline")

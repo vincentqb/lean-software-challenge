@@ -5,11 +5,12 @@ namespace SoftwareChallenge
 open Lean Meta
 
 def compiled (env : Environment) (info : ConstantInfo) : Option Expr :=
-  (if info matches .opaqueInfo _ then (env.find? (Compiler.mkUnsafeRecName info.name)).getD info else info).value?
+  let runs := ((Compiler.getImplementedBy? env info.name).bind env.find?).getD info
+  (if runs matches .opaqueInfo _ then (env.find? (Compiler.mkUnsafeRecName runs.name)).getD runs else runs).value?
     (allowOpaque := true)
 
 def callees (env : Environment) (info : ConstantInfo) : Array Name :=
-  ((compiled env info).map (·.getUsedConstants)).getD #[] ++ (Compiler.getImplementedBy? env info.name).toArray
+  ((compiled env info).map (·.getUsedConstants)).getD #[]
 
 def reach (plan : Plan) (env : Environment) (roots : Array Name) : NameSet := Id.run do
   let mut pending := roots
@@ -66,8 +67,7 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
     s!"{stated.kind} {name} is not in {plan.solution} or a module it imports" "so the comparator cannot check it"
     s!"Declare {name} : `{stated.statement}` there, as {stated.place} states it")
   let place ← plan.place name
-  if declaredAs found != declaredAs stated.info || found.levelParams != stated.info.levelParams ||
-      !(← sameStatement stated.info.type name) then
+  if declaredAs found != declaredAs stated.info || !(← sameStatement stated.info.type name) then
     return some (lintProblem .pending place s!"{stated.kind} {name} is the {declaredAs found} `{← shown found.type}`"
       s!"so it is not the {declaredAs stated.info} `{stated.statement}` of {stated.place}"
       s!"State it exactly as {stated.place} does")
@@ -110,7 +110,7 @@ def unreached (plan : Plan) (implemented : Array Name) (program : Name) : IO (Ar
 
 def proves (env : Environment) (claim : Name) (proof : Expr) : Bool :=
   proof.getAppFn.isConstOf claim || match env.find? proof.getAppFn.constName with
-    | some (.thmInfo aux) => aux.name.isInternalDetail && aux.value.getAppFn.isConstOf claim
+    | some (.thmInfo lemma) => lemma.value.getAppFn.isConstOf claim
     | _ => false
 
 def decides (env : Environment) (claim name : Name) : Bool :=

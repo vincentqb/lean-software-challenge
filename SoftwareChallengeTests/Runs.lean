@@ -21,7 +21,7 @@ def committed (dir : System.FilePath) (candidate : List Edit) : Check Unit := do
     discard <| gitIn dir args
   discard <| gitIn dir #["checkout", "-q", "-B", "candidate"]
   for edit in candidate do edit.apply dir
-  for args in [#["commit", "-q", "--allow-empty", "-am", "candidate"], #["checkout", "-q", "base"]] do
+  for args in [#["add", "-A"], #["commit", "-q", "--allow-empty", "-m", "candidate"], #["checkout", "-q", "base"]] do
     discard <| gitIn dir args
 
 def fixtureRun (context : Context) (fixture : Fixture) (name : String) : Check Unit := do
@@ -52,6 +52,8 @@ def templateRun (context : Context) : Check String := do
   let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
   let compared ← comparatorIn dir
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
+  (Edit.replace "ConstantFolding/Native.lean" "lean_nat_add" "lean_nat_sub").apply dir
+  discard <| step dir #["test"] 1 ["addAgrees (2 ^ 70) (2 ^ 70) does not hold", "Tests: 0 of 2 passed"]
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
   discard <| step dir statement 1 ["no theorem of Challenge states `∃ (nativeAdd : Nat → Nat → Nat), ConstantFolding.closed"]
