@@ -60,6 +60,10 @@ def stepProcess (pkg : Package) (step : String) (plan : Json) (lean : System.Fil
            cwd := pkg.dir, env }
 
 package_facet softwareChallengeStatement pkg : Unit := do
+  unless pkg.lintDriver == "software_challenge/lint" do error s!"{pkg.relConfigFile}: package {pkg.baseName} has \
+    lintDriver \"{pkg.lintDriver}\", so `lake lint` skips software_challenge's checks and grade's lint stage passes \
+    what they refuse. Set `lintDriver := \"software_challenge/lint\"` in its package declaration, as \
+    Examples/ConstantFolding does, then run `lake build`."
   let challenge ← rootNamed pkg "Challenge" "lake build"
   let solution := ((pkg.leanLibs.flatMap (·.config.roots)).find? (·.getString! == "Solution")).getD `Solution
   let owned ← packageClosure pkg #[challenge]

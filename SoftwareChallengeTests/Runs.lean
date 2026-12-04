@@ -55,6 +55,8 @@ def templateRun (context : Context) : Check String := do
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
   discard <| step dir statement 1 ["no @[consistent] theorem states"]
+  (Edit.replace "lakefile.lean" "  lintDriver := \"software_challenge/lint\"\n" "").apply dir
+  discard <| step dir statement 1 ["has lintDriver \"\"", "Set `lintDriver := \"software_challenge/lint\"`"]
   return "\n".intercalate [lastLines linted 1, lastLines tested 3, lastLines compared 1, lastLines program 1]
 
 def gradeRun (context : Context) : Check String := do
