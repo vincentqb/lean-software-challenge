@@ -1,5 +1,4 @@
 import Lean.Data.Json
-import Lean.Elab.ParseImportsFast
 import SoftwareChallenge.Problem
 
 namespace SoftwareChallenge.Grade
@@ -55,22 +54,6 @@ def firstLine (text : String) : String := ((text.splitOn "\n").headD "").trimAsc
 
 def quoted (word : String) : String := "'" ++ word.replace "'" "'\\''" ++ "'"
 
-def sourceOf (module : Name) : String := "/".intercalate (module.components.map toString) ++ ".lean"
-
-partial def importClosure (base : FilePath) (fileOf : Name → String) (file : String) (seen : Array String) :
-    IO (Array String) := do
-  if seen.contains file then return seen
-  let header ← parseImports' (← IO.FS.readFile (base / file)) file
-  header.imports.foldlM (init := seen.push file) fun seen dependency => do
-    let path := fileOf dependency.module
-    if ← (base / path).pathExists then importClosure base fileOf path seen else return seen
-
-def ownedPaths (base : FilePath) (challenge : String) (sources : Array (Name × String)) : IO (Array String) := do
-  let configs ← #["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"].filterM
-    fun (file : String) => (base / file).pathExists
-  let fileOf := fun (module : Name) => ((sources.find? (·.1 == module)).map (·.2)).getD (sourceOf module)
-  return configs ++ (← importClosure base fileOf challenge #[])
-
 structure Context where
   lake : String
   base : FilePath
@@ -120,7 +103,7 @@ structure BaseFacts where
   config : String
   solution : String
   challenge : String
-  sources : Array (Name × String)
+  owned : Array String
   dependencies : Array Dependency
 
 def commitStage (context : Context) : Judge Unit := do
@@ -151,8 +134,7 @@ def statementStage (context : Context) : Judge BaseFacts := do
     Except.mapError (s!"{file} or {plan} lacks what grade reads ({·})") do
       return { config := config.compress, solution := ← config.getObjValAs? String "solution_module"
                challenge := ← (← described.getObjVal? "challenge").getObjValAs? String "file"
-               sources := ← (← described.getObjValAs? (Array Json) "modules").mapM fun source => do
-                 return ((← source.getObjValAs? String "module").toName, ← source.getObjValAs? String "file")
+               owned := ← (← described.getObjValAs? (Array Json) "modules").mapM (·.getObjValAs? String "file")
                dependencies := ← (← described.getObjValAs? (Array Json) "packages").mapM Dependency.parse }
   match facts with
   | .ok facts => return facts
@@ -165,7 +147,9 @@ def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
   let gitFails := s!"cannot judge: `git diff {candidate}` fails in {base}, as printed above, so grade cannot compare \
     the owned files. Fix what git reports, {context.again}."
   let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] base).stdout
-  let owned := (← ownedPaths base facts.challenge facts.sources).map fun path =>
+  let configs ← #["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"].filterM
+    fun (file : String) => (base / file).pathExists
+  let owned := (configs ++ facts.owned).map fun path =>
     ":(top,literal)" ++ "/".intercalate (components packagePrefix ++ components path)
   let differ := fun (revisions : Array String) => run "git" (#["diff", "--quiet"] ++ revisions ++ #["--"] ++ owned) base
   match ← differ #[candidate] with
