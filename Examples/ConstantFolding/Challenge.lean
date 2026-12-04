@@ -17,7 +17,7 @@ Not claimed: anything about the native adder beyond `addAgrees`.
 
 namespace ConstantFolding
 
-@[consistent] theorem addAgrees_consistent :
+theorem addAgrees_consistent :
     ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), nativeAdd a b = a + b := by
   sorry
 

@@ -11,7 +11,7 @@ open Lean Elab Term
 namespace SoftwareChallenge
 
 inductive LinkKind where
-  | kills | witness | consistent | tests
+  | kills | witness | tests
   deriving BEq
 
 structure Link where
@@ -30,13 +30,11 @@ syntax (name := kills) "kills " ident : attr
 
 syntax (name := witness) "witness " ident : attr
 
-syntax (name := consistent) "consistent" : attr
-
-syntax (name := tests) "tests " ident : attr
+syntax (name := tests) "tests" : attr
 
 def linking (name : Name) (kind : LinkKind) (descr : String) : IO Unit :=
   registerBuiltinAttribute { name, descr, add := fun declaration stx _ => do
-    let target ← if kind == .consistent then pure declaration
+    let target ← if kind == .tests then pure declaration
       else withoutExporting (realizeGlobalConstNoOverloadWithInfo stx[1])
     let line := ((← getFileMap).toPosition (stx.getPos?.getD 0)).line
     modifyEnv (linksExt.addEntry · { kind, source := declaration, target, line }) }
@@ -45,9 +43,7 @@ initialize linking `kills .kills "marks a kill of the headline it names"
 
 initialize linking `witness .witness "marks a witness of the headline it names"
 
-initialize linking `consistent .consistent "marks the theorem that the world claims hold together"
-
-initialize linking `tests .tests "marks an IO test of the world claim it names"
+initialize linking `tests .tests "marks an IO test that `lake test` runs"
 
 def sourceOf (module : Name) : String := "/".intercalate (module.components.map toString) ++ ".lean"
 
@@ -57,8 +53,7 @@ syntax (name := testsMain) "SoftwareChallenge.testsMain" : term
   let env ← getEnv
   let tests ← ((linksExt.getState env).filter (·.kind == .tests)).mapM fun link => do
     let module := ((env.getModuleIdxFor? link.source).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
-    `(($(quote s!"{sourceOf module}:{link.line}"), $(quote link.source.toString), $(quote link.target.toString),
-      $(mkCIdent link.source)))
+    `(($(quote s!"{sourceOf module}:{link.line}"), $(quote link.source.toString), $(mkCIdent link.source)))
   elabTerm (← `(SoftwareChallenge.runTests #[$tests,*])) expectedType?
 
 end SoftwareChallenge

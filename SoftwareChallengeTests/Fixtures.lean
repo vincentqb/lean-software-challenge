@@ -22,9 +22,19 @@ def statement : Array String := #["build", "statement"]
 def lint : Array String := #["lint"]
 
 def fixtures : List Fixture := [
-  { rule := .kill, command := statement, code := 1, says := ["headline ConstantFolding.fold_normalizes has no kill"]
+  { rule := .kill, command := statement, code := 1
+    says := ["headline ConstantFolding.fold_normalizes has no kill", "no kill replaces hole ConstantFolding.evaluate",
+      "Add `@[kills ConstantFolding.evaluate_folds] theorem evaluate_folds_rejects : ¬∀ (e : ConstantFolding.Expr), \
+        ?wrong_evaluate (ConstantFolding.fold e) = ?wrong_evaluate e := by sorry`",
+      "no kill replaces hole ConstantFolding.simplify",
+      "State a headline about ConstantFolding.simplify, with a kill that replaces it"]
     edits := [.replace challenge "@[kills fold_normalizes] theorem fold_normalizes_rejects_identity : \
-      ¬ ∀ e, normal (id e) = true := by\n  sorry\n\n" ""] },
+      ¬ ∀ e, normal (id e) = true := by\n  sorry\n\n" "",
+      .replace challenge "def output (e : Expr) : String := sorry" "def output (e : Expr) : String := sorry\n\n\
+        def evaluate (e : Expr) : Nat := sorry\n\ndef simplify (e : Expr) : Expr := sorry",
+      .replace challenge "end ConstantFolding" "theorem evaluate_folds (e : Expr) : evaluate (fold e) = evaluate e := by\n  \
+        sorry\n\n@[kills evaluate_folds] theorem evaluate_folds_rejects_constant :\n    \
+        ¬ ∀ (e : Expr), evaluate ((fun _ => Expr.lit 0) e) = evaluate e := by\n  sorry\n\nend ConstantFolding"] },
   { rule := .killShape, command := statement, code := 1
     says := ["kill ConstantFolding.fold_keeps_literal_rejects_zero does not negate headline",
       "kill ConstantFolding.fold_normalizes_rejects_identity does not negate headline",
@@ -39,15 +49,23 @@ def fixtures : List Fixture := [
       "Add `@[witness ConstantFolding.fold_keeps_literal] theorem fold_keeps_literal_applies : ∃ (n : Nat), \
         ∃ (m : Nat), ConstantFolding.fold (ConstantFolding.Expr.lit n) = ConstantFolding.Expr.lit m := by sorry`",
       "@[witness ConstantFolding.fold_keeps_literal_rejects_zero] marks ConstantFolding.fold_keeps_literal_applies, \
-        but ConstantFolding.fold_keeps_literal_rejects_zero is not a headline",
+        but ConstantFolding.fold_keeps_literal_rejects_zero is not a headline with a hypothesis about a hole",
+      "@[witness ConstantFolding.fold_normalizes] marks ConstantFolding.fold_lit_zero, but \
+        ConstantFolding.fold_normalizes is not a headline with a hypothesis about a hole",
+      "headline ConstantFolding.fold_normal_and_lit states a hypothesis about a hole inside its conclusion",
       "witness ConstantFolding.fold_fixes_only_normal_applies does not state its headline's hypotheses about a hole",
       "State it as `∃ (e : ConstantFolding.Expr), ConstantFolding.fold e = e`"]
     edits := [.replace challenge "@[witness fold_keeps_literal]" "@[witness fold_keeps_literal_rejects_zero]",
       .replace challenge "end ConstantFolding" "theorem fold_fixes_only_normal (e : Expr) (h : fold e = e) : \
         normal e = true := by\n  sorry\n\n@[kills fold_fixes_only_normal] theorem fold_fixes_only_normal_rejects_identity :\n    \
         ¬ ∀ (e : Expr), id e = e → normal e = true := by\n  sorry\n\n@[witness fold_fixes_only_normal] theorem \
-        fold_fixes_only_normal_applies : ∃ (e : Expr), fold e = .lit 0 := by\n  sorry\n\nend ConstantFolding"] },
-  { rule := .consistent, command := statement, code := 1, says := ["no @[consistent] theorem states"]
+        fold_fixes_only_normal_applies : ∃ (e : Expr), fold e = .lit 0 := by\n  sorry\n\nend ConstantFolding",
+      .replace challenge "end ConstantFolding" "@[witness fold_normalizes] theorem fold_lit_zero : fold (.lit 0) = .lit 0 := by\n  \
+        sorry\n\ntheorem fold_normal_and_lit (e : Expr) :\n    normal (fold e) = true ∧ ∀ n m, fold (.lit n) = .var m → n = 7 := by\n  \
+        sorry\n\n@[kills fold_normal_and_lit] theorem fold_normal_and_lit_rejects_identity :\n    \
+        ¬ ∀ (e : Expr), normal (id e) = true ∧ ∀ (n m : Nat), id (Expr.lit n) = Expr.var m → n = 7 := by\n  sorry\n\n\
+        end ConstantFolding"] },
+  { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
     edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
   { rule := .pending, command := lint, code := 2
     says := ["headline ConstantFolding.fold_idempotent uses sorry", "Proved: 5 of 7 headlines",
@@ -78,9 +96,15 @@ def fixtures : List Fixture := [
       .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq",
       .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr\n  | .lit n => .lit n" "def settle (n : Nat) : Option Nat :=\n  \
         if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr\n  | .lit n => let _ := settle n; .lit n"] },
-  { rule := .unreached, command := lint, code := 1, says := ["does not reach hole ConstantFolding.fold"]
-    edits := [.replace "ConstantFolding/Main.lean" "IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
-      "IO.println \"5\""] },
+  { rule := .unreached, command := lint, code := 1
+    says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
+      "the tests' ConstantFolding.addAgrees is declared in ConstantFolding.MockNative, not in ConstantFolding.Native",
+      "Assumed: ConstantFolding.addAgrees, untested"]
+    edits := [.write "ConstantFolding/Main.lean" "module\n\npublic section\n\ndef main : IO Unit := IO.println \"5\"\n",
+      .write "ConstantFolding/MockNative.lean" "module\n\npublic section\n\nnamespace ConstantFolding\n\n\
+        @[expose] def nativeAdd (a b : Nat) : Nat := a + b\n\ntheorem addAgrees (a b : Nat) : nativeAdd a b = a + b := rfl\n\n\
+        end ConstantFolding\n",
+      .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.MockNative"] },
   { rule := .untested, command := lint, code := 1
     says := ["world claim ConstantFolding.addAgrees has no test that `lake test` runs"]
     edits := [.replace "ConstantFolding/Tests.lean" "def main := SoftwareChallenge.testsMain" "def main : IO UInt32 := pure 0"] },

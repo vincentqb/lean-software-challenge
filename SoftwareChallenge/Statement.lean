@@ -27,25 +27,6 @@ def isHole : ConstantInfo → Bool
   | .defnInfo info => info.value.hasSorry
   | _ => false
 
-def Challenge.read (plan : Plan) : MetaM Challenge := do
-  let env ← getEnv
-  let module := plan.challenge.module
-  let written ← (← declaredIn module).filterM (isWritten ·.name)
-  let here := fun (kind : LinkKind) => (links env kind).filter (moduleOf env ·.1 == module)
-  let marked := (here .kills ++ here .witness ++ here .consistent).map (·.1)
-  let owned ← (env.header.moduleNames.filter plan.owns).flatMapM declaredIn
-  return {
-    holes := (written.filter isHole).map (·.name)
-    headlines := (written.filter fun info => info.isTheorem && !marked.contains info.name).map (·.name)
-    kills := here .kills
-    witnesses := here .witness
-    consistent := (here .consistent).map (·.1)
-    claims := (owned.filter (·.isAxiom)).map (·.name)
-    foreign := (owned.filter (isExtern env ·.name)).map (·.name) }
-
-def Challenge.targets (challenge : Challenge) : Array Name :=
-  challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1) ++ challenge.consistent
-
 def typeOf (name : Name) : MetaM Expr := return (← getConstInfo name).type
 
 def killTemplate (holes : Array Name) (headline : Expr) : MetaM String := do
@@ -83,12 +64,30 @@ where
   replaceBound (bound : Array (Name × Expr)) (expr : Expr) : Expr :=
     expr.replace fun | .const name _ => (bound.find? (·.1 == name)).map (·.2) | _ => none
 
-def Challenge.consistency (challenge : Challenge) : MetaM Expr := do
-  let claims ← challenge.claims.mapM typeOf
-  existsModels claims (challenge.foreign.filter fun name => claims.any (·.getUsedConstants.contains name)).toList #[]
+def consistency (claims foreign : Array Name) : MetaM Expr := do
+  let types ← claims.mapM typeOf
+  existsModels types (foreign.filter fun name => types.any (·.getUsedConstants.contains name)).toList #[]
 
 def sameStatement (expected : Expr) (name : Name) : MetaM Bool :=
   return asExported (← typeOf name) == asExported expected
+
+def Challenge.read (plan : Plan) : MetaM Challenge := do
+  let env ← getEnv
+  let module := plan.challenge.module
+  let written ← (← declaredIn module).filterM (isWritten ·.name)
+  let here := fun (kind : LinkKind) => (links env kind).filter (moduleOf env ·.1 == module)
+  let marked := (here .kills ++ here .witness).map (·.1)
+  let owned ← (env.header.moduleNames.filter plan.owns).flatMapM declaredIn
+  let claims := (owned.filter (·.isAxiom)).map (·.name)
+  let foreign := (owned.filter (isExtern env ·.name)).map (·.name)
+  let theorems := (written.filter fun info => info.isTheorem && !marked.contains info.name).map (·.name)
+  let expected ← consistency claims foreign
+  let consistent ← if claims.isEmpty then pure #[] else theorems.filterM (sameStatement expected)
+  return { holes := (written.filter isHole).map (·.name), headlines := theorems.filter (!consistent.contains ·)
+           kills := here .kills, witnesses := here .witness, consistent, claims, foreign }
+
+def Challenge.targets (challenge : Challenge) : Array Name :=
+  challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1) ++ challenge.consistent
 
 def replacements (holes : Array Name) : Expr → Expr → Array (Name × Expr) → Array (Name × Expr)
   | .const name _, value, found =>
@@ -101,13 +100,22 @@ def replacements (holes : Array Name) : Expr → Expr → Array (Name × Expr) �
   | .proj _ _ v, .proj _ _ w, found => replacements holes v w found
   | _, _, found => found
 
-def rejects (holes : Array Name) (headline kill : Expr) : MetaM Bool := do
+def rejects (holes : Array Name) (headline kill : Expr) : MetaM (Array Name) := do
   let headline := asExported headline
-  let some rejected := (asExported kill).not? | return false
+  let some rejected := (asExported kill).not? | return #[]
   let found := replacements holes headline rejected #[]
-  if found.isEmpty || found.any (·.2.hasLooseBVars) then return false
+  if found.isEmpty || found.any (·.2.hasLooseBVars) then return #[]
   let wrong := headline.replace fun | .const name _ => (found.find? (·.1 == name)).map (·.2) | _ => none
-  withReducible (isDefEq wrong rejected)
+  return if ← withReducible (isDefEq wrong rejected) then found.map (·.1) else #[]
+
+def killFix (holes : Array Name) (headline : Name) : MetaM String :=
+  return s!"Add `@[kills {headline}] theorem {headline.getString!}_rejects : \
+    {← killTemplate holes (← typeOf headline)} := by sorry`, with each ?wrong_ a wrong closed term"
+
+def nestsHypothesis (holes : Array Name) (headline : Expr) : MetaM Bool :=
+  forallTelescope headline fun _ conclusion => return (conclusion.find? fun
+    | .forallE _ type _ _ => type.getUsedConstants.any holes.contains
+    | _ => false).isSome
 
 def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
   let problem := fun (rule : Rule) (name : Name) (what why fix : String) => do
@@ -115,43 +123,52 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
   let mut problems := #[]
   for headline in challenge.headlines do
     unless challenge.kills.any (·.2 == headline) do
-      let type ← typeOf headline
-      let fix ← if type.getUsedConstants.any challenge.holes.contains then
-          pure s!"Add `@[kills {headline}] theorem {headline.getString!}_rejects : \
-            {← killTemplate challenge.holes type} := by sorry`, with each ?wrong_ a wrong closed term"
+      let fix ← if (← typeOf headline).getUsedConstants.any challenge.holes.contains then
+          killFix challenge.holes headline
         else pure s!"State {headline} about a hole, since a kill replaces holes, or make it a lemma of an owned module"
       problems := problems.push (← problem .kill headline s!"headline {headline} has no kill"
         "so nothing shows that it rejects a wrong implementation" fix)
+  let mut replaced := #[]
   for (kill, headline) in challenge.kills do
-    unless challenge.headlines.contains headline && (← rejects challenge.holes (← typeOf headline) (← typeOf kill)) do
+    let holes ← if challenge.headlines.contains headline then rejects challenge.holes (← typeOf headline) (← typeOf kill)
+      else pure #[]
+    replaced := replaced ++ holes
+    if holes.isEmpty then
       let wanted ← if challenge.headlines.contains headline then killTemplate challenge.holes (← typeOf headline)
         else pure s!"¬ <a headline with its holes replaced>"
       problems := problems.push (← problem .killShape kill s!"kill {kill} does not negate headline {headline} \
         with holes replaced by closed terms" "so it does not show that the headline rejects a wrong implementation"
         s!"State it as `{wanted}`, with each ?wrong_ a wrong closed term, and name a headline in @[kills]")
+  for hole in challenge.holes do
+    unless replaced.contains hole do
+      let fix ← match ← challenge.headlines.findM? fun headline => return (← typeOf headline).getUsedConstants.contains hole with
+        | some headline => killFix #[hole] headline
+        | none => pure s!"State a headline about {hole}, with a kill that replaces it"
+      problems := problems.push (← problem .kill hole s!"no kill replaces hole {hole}"
+        "so nothing shows that the headlines reject a wrong implementation of it" fix)
   for headline in challenge.headlines do
+    if ← nestsHypothesis challenge.holes (← typeOf headline) then
+      problems := problems.push (← problem .witness headline s!"headline {headline} states a hypothesis about a hole \
+        inside its conclusion" "so no witness shows that it can hold"
+        "State each such hypothesis before the colon, in a headline of its own")
     let some template ← witnessTemplate challenge.holes (← typeOf headline) | continue
     unless challenge.witnesses.any (·.2 == headline) do
       problems := problems.push (← problem .witness headline s!"headline {headline} has no witness"
         "so nothing shows that its hypotheses about a hole can hold" s!"Add `@[witness {headline}] theorem \
           {headline.getString!}_applies : {← shown template} := by sorry`")
-    for (witness, _) in challenge.witnesses.filter (·.2 == headline) do
-      unless ← sameStatement template witness do
+  for (witness, headline) in challenge.witnesses do
+    match ← if challenge.headlines.contains headline then witnessTemplate challenge.holes (← typeOf headline) else pure none with
+    | none => problems := problems.push (← problem .witness witness s!"@[witness {headline}] marks {witness}, but \
+        {headline} is not a headline with a hypothesis about a hole" "so it shows nothing, and escapes the kill a headline needs"
+        s!"Name in @[witness] the headline whose hypotheses {witness} meets, or remove @[witness] so it is a headline")
+    | some template => unless ← sameStatement template witness do
         problems := problems.push (← problem .witness witness s!"witness {witness} does not state its headline's \
           hypotheses about a hole" "so it does not show that they can hold" s!"State it as `{← shown template}`")
-  for (witness, headline) in challenge.witnesses do
-    unless challenge.headlines.contains headline do
-      problems := problems.push (← problem .witness witness s!"@[witness {headline}] marks {witness}, but \
-        {headline} is not a headline" "so it shows nothing about any headline's hypotheses"
-        s!"Name in @[witness] the headline whose hypotheses {witness} meets")
-  if !challenge.claims.isEmpty then
-    let expected ← challenge.consistency
-    let wrong ← challenge.consistent.filterM fun name => return !(← sameStatement expected name)
-    if challenge.consistent.isEmpty || !wrong.isEmpty then
-      problems := problems.push (← problem .consistent (wrong[0]?.getD challenge.claims[0]!) s!"no @[consistent] \
-        theorem states `{← shown expected}`" "so nothing shows that the world claims can hold together"
-        s!"State `@[consistent] theorem world_consistent : {← shown expected} := by sorry` in place of any other \
-          @[consistent] theorem")
+  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then
+    let expected ← consistency challenge.claims challenge.foreign
+    problems := problems.push (← problem .consistent challenge.claims[0]! s!"no theorem of {plan.challenge.module} \
+      states `{← shown expected}`" "so nothing shows that the world claims can hold together"
+      s!"State `theorem world_consistent : {← shown expected} := by sorry` in {plan.challenge.file}")
   return problems
 
 def comparatorConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do

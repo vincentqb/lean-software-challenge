@@ -28,7 +28,7 @@ def isLibrary (module : Name) : Bool :=
   module.getRoot == `SoftwareChallenge || module == `SoftwareChallengeRun
 
 def entryPoint (env : Environment) (info : ConstantInfo) : Bool :=
-  info.name == `main || info.name == `SoftwareChallenge.runTests || isIOUnitInitFn env info.name ||
+  [`main, `SoftwareChallenge.runTests, `SoftwareChallenge.holds].contains info.name || isIOUnitInitFn env info.name ||
     (getInitFnNameFor? env info.name).isSome ||
     [``Lean.Elab.Term.TermElab, ``Lean.ParserDescr, ``Lean.TrailingParserDescr].any info.type.isConstOf
 

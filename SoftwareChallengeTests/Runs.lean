@@ -49,12 +49,12 @@ def templateRun (context : Context) : Check String := do
   let linted ← step dir #["lint"] 0
     ["Proved: 6 of 6 headlines, 6 of 6 kills, 1 of 1 witnesses, 1 of 1 consistency theorems",
       "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid"]
-  let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:10: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
+  let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
   let compared ← comparatorIn dir
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
-  discard <| step dir statement 1 ["no @[consistent] theorem states"]
+  discard <| step dir statement 1 ["no theorem of Challenge states `∃ (nativeAdd : Nat → Nat → Nat), ConstantFolding.closed"]
   (Edit.replace "lakefile.lean" "  lintDriver := \"software_challenge/lint\"\n" "").apply dir
   discard <| step dir statement 1 ["has lintDriver \"\"", "Set `lintDriver := \"software_challenge/lint\"`"]
   return "\n".intercalate [lastLines linted 1, lastLines tested 3, lastLines compared 1, lastLines program 1]

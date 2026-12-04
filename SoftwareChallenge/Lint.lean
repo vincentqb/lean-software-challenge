@@ -4,10 +4,12 @@ namespace SoftwareChallenge
 
 open Lean Meta
 
+def compiled (env : Environment) (info : ConstantInfo) : Option Expr :=
+  (if info matches .opaqueInfo _ then (env.find? (Compiler.mkUnsafeRecName info.name)).getD info else info).value?
+    (allowOpaque := true)
+
 def callees (env : Environment) (info : ConstantInfo) : Array Name :=
-  let compiled := if info matches .opaqueInfo _ then (env.find? (Compiler.mkUnsafeRecName info.name)).getD info else info
-  ((compiled.value? (allowOpaque := true)).map (·.getUsedConstants)).getD #[] ++
-    (Compiler.getImplementedBy? env info.name).toArray
+  ((compiled env info).map (·.getUsedConstants)).getD #[] ++ (Compiler.getImplementedBy? env info.name).toArray
 
 def reach (plan : Plan) (env : Environment) (roots : Array Name) : NameSet := Id.run do
   let mut pending := roots
@@ -40,6 +42,7 @@ structure Stated where
   info : ConstantInfo
   statement : String
   place : String
+  module : Name
 
 def lintProblem (rule : Rule) (place what why fix : String) : Problem :=
   { rule, place, what, why, fix, next := "lake lint" }
@@ -100,26 +103,44 @@ def reachedFromMain (plan : Plan) (module : Name) : IO (Environment × NameSet) 
 def unreached (plan : Plan) (implemented : Array Name) (program : Name) : IO (Array Problem) := do
   let (env, reached) ← reachedFromMain plan program
   let place ← inEnv env (plan.place `main)
-  return (implemented.filter (!reached.contains ·)).map fun hole => lintProblem .unreached place
+  let imports := if env.header.moduleNames.contains plan.solution then #[] else #[lintProblem .unreached place
+    s!"{program} does not import {plan.solution}" "so its main may run definitions other than the proved ones"
+    s!"Import {plan.solution} in {program}, so that Lean refuses any second definition of a hole"]
+  return imports ++ (implemented.filter (!reached.contains ·)).map fun hole => lintProblem .unreached place
     s!"the main of {program} does not reach hole {hole}" "so the program does not run the code that is proved"
     s!"Make main compute through {hole}"
 
+def proves (env : Environment) (claim : Name) (proof : Expr) : Bool :=
+  proof.getAppFn.isConstOf claim || match env.find? proof.getAppFn.constName with
+    | some (.thmInfo aux) => aux.name.isInternalDetail && aux.value.getAppFn.isConstOf claim
+    | _ => false
+
+def decides (env : Environment) (claim name : Name) : Bool :=
+  ((env.find? name).bind (compiled env)).any fun value =>
+    (value.find? fun e => e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)).isSome
+
 def untested (plan : Plan) (claims : Array Stated) : IO (Array Problem × Array String) := do
-  let tested ← match plan.tests with
-    | some root => do
-      let (env, reached) ← reachedFromMain plan root
-      pure ((links env .tests).filter (reached.contains ·.1))
-    | none => pure #[]
+  let (env, reached) ← match plan.tests with
+    | some root => reachedFromMain plan root
+    | none => pure (← mkEmptyEnvironment, {})
   let runner := (plan.tests.map toString).getD "the lean_exe that testDriver names"
-  let assumed := claims.map fun claim =>
-    match (tested.filter (·.2 == claim.info.name)).map (toString ·.1) with
+  let mocked := fun (claim : Stated) => env.contains claim.info.name && moduleOf env claim.info.name != claim.module
+  let testsOf := fun (claim : Stated) =>
+    if mocked claim then #[] else (reached.toArray.filter (decides env claim.info.name)).qsort Name.lt
+  let assumed := claims.map fun claim => match testsOf claim with
     | #[] => s!"{claim.info.name}, untested"
-    | tests => s!"{claim.info.name}, tested by {", ".intercalate tests.toList}"
-  return ((claims.filter fun claim => !tested.any (·.2 == claim.info.name)).map fun claim =>
-    lintProblem .untested claim.place s!"world claim {claim.info.name} has no test that `lake test` runs"
-      "so nothing checks that the native code satisfies it"
-      s!"Add `@[tests {claim.info.name}] def … : IO Unit` to a module of {runner}, whose main is \
-        `SoftwareChallenge.testsMain`", assumed)
+    | tests => s!"{claim.info.name}, tested by {", ".intercalate (tests.map toString).toList}"
+  return (claims.filterMap fun claim =>
+    if mocked claim then
+      some (lintProblem .unreached claim.place s!"the tests' {claim.info.name} is declared in \
+        {moduleOf env claim.info.name}, not in {claim.module}" "so the tests do not check the code that the claim is about"
+        s!"Import {claim.module} in place of {moduleOf env claim.info.name} in the modules of {runner}")
+    else if (testsOf claim).isEmpty then
+      some (lintProblem .untested claim.place s!"world claim {claim.info.name} has no test that `lake test` runs"
+        "so nothing checks that the native code satisfies it"
+        s!"Add `@[tests] def … : IO Unit := SoftwareChallenge.holds ({claim.info.name} …) \"…\"` to a module of \
+          {runner}, whose main is `SoftwareChallenge.testsMain`")
+    else none, assumed)
 
 def listing (title : String) (problems : Array Problem) : Array String :=
   if problems.isEmpty then #[] else #[s!"{title}: {problems.size}"] ++ problems.map ("  " ++ ·.render)
@@ -129,7 +150,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
     let challenge ← Challenge.read plan
     let stated := fun (kind : String) (names : Array Name) => names.mapM fun name => do
       let info ← getConstInfo name
-      return { kind, info, statement := ← shown info.type, place := ← plan.place name : Stated }
+      return { kind, info, statement := ← shown info.type, place := ← plan.place name, module := moduleOf (← getEnv) name : Stated }
     return (challenge, (← stated "headline" challenge.headlines) ++ (← stated "kill" (challenge.kills.map (·.1))) ++
       (← stated "witness" (challenge.witnesses.map (·.1))) ++ (← stated "consistency theorem" challenge.consistent) ++
       (← stated "hole" challenge.holes) ++ (← stated "world claim" challenge.claims))

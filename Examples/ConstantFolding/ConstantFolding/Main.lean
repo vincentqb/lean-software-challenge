@@ -1,6 +1,6 @@
 module
 
-import ConstantFolding.Output
+import ConstantFolding.Solution
 
 public section
 
