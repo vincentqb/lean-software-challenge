@@ -27,8 +27,8 @@ def isUnsafeTerm (env : Environment) (name : Name) : CoreM Bool := do
   return (env.find? name).any (· matches .opaqueInfo _) && !(← isWritten name) &&
     (Compiler.getImplementedBy? env name).any fun impl => (env.find? impl).any (·.isUnsafe)
 
-def impurity (env : Environment) (foreign withUnsafeTerm : Array Name) (info : ConstantInfo) : Option String :=
-  if isExtern env info.name then if foreign.contains info.name then none else some "@[extern]"
+def impurity (env : Environment) (withUnsafeTerm : Array Name) (info : ConstantInfo) : Option String :=
+  if isExtern env info.name then some "@[extern]"
   else if (Compiler.getImplementedBy? env info.name).isSome then some "@[implemented_by]"
   else if info.isUnsafe || withUnsafeTerm.contains (privateToUserName info.name) then some "unsafe"
   else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then
@@ -83,18 +83,16 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
       else "which comparator.json does not permit, so the comparator rejects it")
     s!"Prove it without {used}, which `#print axioms {name}` traces"
 
-def purity (plan : Plan) (challenge : Challenge) (checked : NameSet) (hole : Name) : MetaM (Array Problem × NameSet) := do
+def purity (plan : Plan) (owned : Array Name) : MetaM (Array Problem) := do
   let env ← getEnv
-  let reached := reach plan env #[hole]
-  let withUnsafeTerm := (← reached.toArray.filterM (isUnsafeTerm env ·)).map (privateToUserName · |>.getPrefix)
-  let impure ← ((reached.toArray.filter (!checked.contains ·)).qsort Name.lt).filterMapM fun name => do
-    let some info := env.find? name | return none
-    let some reason := impurity env challenge.foreign withUnsafeTerm info | return none
-    unless ← isWritten name do return none
-    return some (lintProblem .impure (← plan.place name) s!"{name}, which hole {hole} computes through, is {reason}"
-      "so the program does not run the Lean definition that the proofs are about"
-      s!"Define {name} in plain Lean, without {reason}")
-  return (impure, reached.foldl NameSet.insert checked)
+  let declared ← (env.header.moduleNames.filter fun module => plan.owns module && !owned.contains module).flatMapM declaredIn
+  let withUnsafeTerm := (← declared.filterM (isUnsafeTerm env ·.name)).map (privateToUserName ·.name |>.getPrefix)
+  declared.filterMapM fun info => do
+    let some reason := impurity env withUnsafeTerm info | return none
+    unless ← isWritten info.name do return none
+    return some (lintProblem .impure (← plan.place info.name) s!"{info.name} is {reason}"
+      s!"so code that {plan.solution} imports does not run the Lean definition that the proofs are about"
+      s!"Define {info.name} in plain Lean, without {reason}")
 
 def reachedFromMain (plan : Plan) (module : Name) : IO (Environment × NameSet) := do
   let env ← importEnv module
@@ -156,10 +154,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
       (← stated "hole" challenge.holes) ++ (← stated "world claim" challenge.claims))
   let (standings, impure, implemented) ← inEnv (← importEnv plan.solution) do
     let implemented := challenge.holes.filter (isImplemented (← getEnv))
-    let (impure, _) ← implemented.foldlM (init := (#[], {})) fun (impure, checked) hole => do
-      let (found, checked) ← purity plan challenge checked hole
-      return (impure ++ found, checked)
-    return (← stated.mapM (standing plan (standardAxioms ++ challenge.claims)), impure, implemented)
+    return (← stated.mapM (standing plan (standardAxioms ++ challenge.claims)), ← purity plan challenge.owned, implemented)
   let (untestedClaims, assumed) ← untested plan (stated.filter (·.kind == "world claim"))
   let problems := standings.filterMap id ++ impure ++ (← plan.programs.flatMapM (unreached plan implemented)) ++
     untestedClaims

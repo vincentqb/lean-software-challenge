@@ -87,15 +87,14 @@ def fixtures : List Fixture := [
       theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  fold_idempotent_fact e",
       .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
   { rule := .impure, command := lint, code := 1
-    says := ["ConstantFolding.render, which hole ConstantFolding.output computes through, is @[implemented_by]",
-      "ConstantFolding.renderNat, which hole ConstantFolding.output computes through, is unsafe",
-      "ConstantFolding.settle, which hole ConstantFolding.fold computes through, is partial_fixpoint", "Errors: 3"]
+    says := ["ConstantFolding.render is @[implemented_by]", "ConstantFolding.renderNat is unsafe",
+      "ConstantFolding.settle is partial_fixpoint", "Errors: 3"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
         def render (n : Nat) : String := toString n\n\n@[expose] def output (e : Expr) : String := render",
       .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq",
-      .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr\n  | .lit n => .lit n" "def settle (n : Nat) : Option Nat :=\n  \
-        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr\n  | .lit n => let _ := settle n; .lit n"] },
+      .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr" "def settle (n : Nat) : Option Nat :=\n  \
+        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr"] },
   { rule := .unreached, command := lint, code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
       "the tests' ConstantFolding.addAgrees is declared in ConstantFolding.MockNative, not in ConstantFolding.Native",
@@ -238,10 +237,8 @@ theorem fold_leaves_no_literal_sum_rejects_identity :
 end ConstantFolding"]
 
 def coverageSays : List String := [
-  "Errors: 4", "Helpers.looping, which hole ConstantFolding.fold computes through, is partial",
-  "Helpers.viaUnsafe, which hole ConstantFolding.fold computes through, is @[implemented_by]",
-  "Helpers.unsafely, which hole ConstantFolding.fold computes through, is unsafe",
-  "Helpers.external, which hole ConstantFolding.fold computes through, is @[extern]",
+  "Errors: 4", "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
+  "Helpers.external is @[extern]",
   "Proved: 8 of 8 headlines, 8 of 8 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
 
 end SoftwareChallengeTests

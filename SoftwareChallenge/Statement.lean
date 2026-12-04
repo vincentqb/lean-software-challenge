@@ -13,6 +13,7 @@ structure Challenge where
   consistent : Array Name
   claims : Array Name
   foreign : Array Name
+  owned : Array Name
 
 def standardAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound]
 
@@ -77,14 +78,15 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
   let written ← (← declaredIn module).filterM (isWritten ·.name)
   let here := fun (kind : LinkKind) => (links env kind).filter (moduleOf env ·.1 == module)
   let marked := (here .kills ++ here .witness).map (·.1)
-  let owned ← (env.header.moduleNames.filter plan.owns).flatMapM declaredIn
+  let modules := env.header.moduleNames.filter plan.owns
+  let owned ← modules.flatMapM declaredIn
   let claims := (owned.filter (·.isAxiom)).map (·.name)
   let foreign := (owned.filter (isExtern env ·.name)).map (·.name)
   let theorems := (written.filter fun info => info.isTheorem && !marked.contains info.name).map (·.name)
   let expected ← consistency claims foreign
   let consistent ← if claims.isEmpty then pure #[] else theorems.filterM (sameStatement expected)
   return { holes := (written.filter isHole).map (·.name), headlines := theorems.filter (!consistent.contains ·)
-           kills := here .kills, witnesses := here .witness, consistent, claims, foreign }
+           kills := here .kills, witnesses := here .witness, consistent, claims, foreign, owned := modules }
 
 def Challenge.targets (challenge : Challenge) : Array Name :=
   challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1) ++ challenge.consistent
