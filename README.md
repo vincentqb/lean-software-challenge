@@ -8,6 +8,7 @@ the owner's.
 
 Owner, in a copy of `Examples/ConstantFolding`:
 
+- Write each headline in prose in formalization.yaml.
 - State each hole in `Challenge.lean` as `def … := sorry`, and each headline as `theorem … := by sorry`.
 - Kill each headline: `@[kills h] theorem … : ¬ …`, the headline with each hole replaced by a wrong
   closed term.
@@ -23,6 +24,7 @@ Agent:
 - Have every program import `Solution` and compute through every hole.
 - Test each assumption: `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) "…"`.
 - `lake lint`, `lake test`, `lake comparator`, then `lake exe grade <commit>`.
+- Have an independent agent review each statement in prose in formalization.yaml against its Challenge.lean equivalent.
 
 ## Rules Lean cannot check
 
