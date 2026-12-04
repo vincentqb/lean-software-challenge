@@ -57,8 +57,13 @@ def templateRun (context : Context) : Check String := do
   (Edit.replace "ConstantFolding/Native.lean" "axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
   (Edit.replace challenge "theorem addAgrees_consistent :\n    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), \
     nativeAdd a b = a + b := by\n  sorry\n\n" "").apply dir
+  (Edit.replace account "axioms = [\"ConstantFolding.addAgrees\"]" "axioms = []").apply dir
+  (Edit.replace account consistencyEntry "").apply dir
   discard <| step dir statement 0 []
-  discard <| step dir statement 0 []
+  let written ← IO.FS.readFile (dir / account)
+  IO.FS.removeFile (dir / account)
+  discard <| step dir statement 1 ["alignment.statements in formalization.toml does not list ConstantFolding.fold,"]
+  IO.FS.writeFile (dir / account) written
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
   discard <| step dir statement 1

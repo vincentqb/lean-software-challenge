@@ -6,15 +6,6 @@ meta import SoftwareChallenge
 
 public section
 
-/-!
-# Constant folding
-
-Folding preserves meaning, leaves no constant subexpression, removes every constant
-subexpression of a closed expression, keeps every literal, and is idempotent, and the output is
-the true value.
-Not claimed: anything about the native adder beyond `addAgrees`.
--/
-
 namespace ConstantFolding
 
 theorem addAgrees_consistent :

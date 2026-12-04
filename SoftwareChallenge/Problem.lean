@@ -3,7 +3,7 @@ namespace SoftwareChallenge
 inductive Rule where
   | kill | witness | consistent
   | pending | axiomUsed | impure | unreached | untested
-  | owned
+  | owned | formalization
   deriving BEq
 
 structure Problem where

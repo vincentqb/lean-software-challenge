@@ -37,6 +37,21 @@ def mutants : List Mutant := [
     check := "rule witness" },
   { file := statementFile, old := "(·.getUsedConstants.any holes.contains)", new := "(fun _ => true)"
     check := "template" },
+  { file := statementFile, old := "entry.find? `lean | other", new := "some (Lake.Toml.Value.table' .missing entry) | other"
+    check := "template" },
+  { file := statementFile, old := "| other => some other", new := "| _ => none", check := "template" },
+  { file := statementFile, old := "some (name.toName, (fileMap.toPosition (ref.getPos?.getD 0)).line)"
+    new := "some (name.toName, 0)", check := "rule formalization" },
+  { file := statementFile, old := "let text ← if ← file.pathExists then IO.FS.readFile file else pure \"\""
+    new := "let text ← IO.FS.readFile file", check := "template" },
+  { file := statementFile, old := "(expected.filter fun name => !listed.any (·.1 == name))"
+    new := "(expected.filter fun _ => false)", check := "rule formalization" },
+  { file := statementFile, old := "(listed.filter (!expected.contains ·.1))", new := "(listed.filter fun _ => false)"
+    check := "rule formalization" },
+  { file := statementFile, old := "(challenge.holes ++ challenge.targets)", new := "challenge.targets", check := "template" },
+  { file := statementFile, old := "\"world claims\" challenge.claims", new := "\"world claims\" #[]", check := "template" },
+  { file := statementFile, old := " ++ (← formalizationProblems plan challenge)", new := ""
+    check := "rule formalization" },
   { file := attributesFile, old := "let hypotheses := if conclusion.isFalse then binders.pop else binders"
     new := "let hypotheses := binders", check := "coverage" },
   { file := attributesFile, old := "findM? fun binder => do isProp (← inferType binder)", new := "findM? fun _ => pure true"
@@ -152,16 +167,25 @@ def mutants : List Mutant := [
   { file := "lakefile.lean"
     old := "    for file in owned.map (·.leanFile) |>.push runner do addTrace (← computeTrace (TextFilePath.mk file))\n"
     new := "", check := "template" },
-  { file := "lakefile.lean", old := "      addTrace (← computeTrace (TextFilePath.mk (pkg.dir / \"comparator.json\")))\n"
-    new := "      pure ()\n", check := "grade stages" },
+  { file := "lakefile.lean", old := "      addTrace (← computeTrace (TextFilePath.mk (pkg.dir / \"formalization.toml\")))\n"
+    new := "      pure ()\n", check := "template" },
+  { file := "lakefile.lean", old := "    if ← (pkg.dir / \"formalization.toml\").pathExists then", new := "    if true then"
+    check := "template" },
+  { file := "lakefile.lean"
+    old := "    IO.FS.writeFile (pkg.dir / \"comparator.json\") (← IO.FS.readFile (stepDir pkg / \"comparator.json\"))\n"
+    new := "", check := "grade stages" },
+  { file := "lakefile.lean"
+    old := "      IO.FS.writeFile (stepDir pkg / \"comparator.json\") (← IO.FS.readFile (pkg.dir / \"comparator.json\"))\n"
+    new := "", check := "template" },
   { file := "SoftwareChallenge/Tests.lean", old := "unless decide P do throw", new := "unless true do throw"
     check := "template" },
   { file := "SoftwareChallenge/Tests.lean", old := "return if failed == 0 then 0 else 1", new := "return 0"
     check := "template" },
   { file := "SoftwareChallenge/Grade.lean", old := "let owned := (configs ++ facts.owned).map fun path =>"
     new := "let owned := configs.map fun path =>", check := "rule owned" },
-  { file := "SoftwareChallenge/Grade.lean", old := "\"lean-toolchain\", \"comparator.json\"]", new := "\"lean-toolchain\"]"
+  { file := "SoftwareChallenge/Grade.lean", old := "\"lean-toolchain\", \"comparator.json\",", new := "\"lean-toolchain\","
     check := "grade stages" },
+  { file := "SoftwareChallenge/Grade.lean", old := "\n    \"formalization.toml\"]", new := "]", check := "rule owned" },
   { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[\"HEAD\"] with", new := "  match (0 : UInt32) with"
     check := "grade stages" },
   { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[candidate] with"

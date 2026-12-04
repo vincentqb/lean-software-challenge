@@ -71,12 +71,14 @@ package_facet softwareChallengeStatement pkg : Unit := do
   ((← challenge.olean.fetch).mix (← stepsJob)).mapM fun _ => do
     addPureTrace plan.compress "plan"
     for file in owned.map (·.leanFile) |>.push runner do addTrace (← computeTrace (TextFilePath.mk file))
-    if ← (pkg.dir / "comparator.json").pathExists then
-      addTrace (← computeTrace (TextFilePath.mk (pkg.dir / "comparator.json")))
-    buildUnlessUpToDate (pkg.dir / "comparator.json") (← getTrace) (stepDir pkg / "statement.trace") do
+    if ← (pkg.dir / "formalization.toml").pathExists then
+      addTrace (← computeTrace (TextFilePath.mk (pkg.dir / "formalization.toml")))
+    buildUnlessUpToDate (stepDir pkg / "comparator.json") (← getTrace) (stepDir pkg / "statement.trace") do
       let out ← IO.Process.output (← stepProcess pkg "statement" plan (← getLean) (← getAugmentedEnv))
       unless out.exitCode == 0 do error (out.stdout ++ out.stderr)
       unless (out.stdout ++ out.stderr).trimAscii.isEmpty do logInfo (out.stdout ++ out.stderr)
+      IO.FS.writeFile (stepDir pkg / "comparator.json") (← IO.FS.readFile (pkg.dir / "comparator.json"))
+    IO.FS.writeFile (pkg.dir / "comparator.json") (← IO.FS.readFile (stepDir pkg / "comparator.json"))
 
 def testDriverOf (pkg : Package) : Option Name :=
   match pkg.testDriver.splitOn "/" with

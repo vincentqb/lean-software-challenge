@@ -8,14 +8,15 @@ the owner's.
 
 Owner, in a copy of `Examples/ConstantFolding`:
 
-- Write each headline in prose in formalization.yaml.
 - State each hole in `Challenge.lean` as `def … := sorry`, and each headline as `theorem … := by sorry`.
-- Kill each headline: `@[kills h] theorem … : ¬ …`, the headline with each hole replaced by a wrong
-  closed term.
-- Witness each headline with a hypothesis about a hole: `@[witness h] theorem … : ∃ …`.
+- Kill each headline: `theorem … : kill h (hole := wrong) := by sorry`, with `wrong` a closed term the
+  headline must reject (`kill` and `witness` are keywords wherever `SoftwareChallenge` is imported).
+- Witness each headline with a hypothesis about a hole: `theorem … : witness h := by sorry`.
 - State each assumption about native code as an `axiom` on an `@[extern] opaque`, in a module
   that `Challenge.lean` imports, and their consistency as a theorem of `Challenge.lean`.
-- `lake build`: each message gives the exact fix.
+- Describe the challenge and each target in prose in `formalization.toml`, Palomar's formalization.yaml
+  v0.4 in TOML.
+- `lake build`, whose messages give the exact fix, then commit with `comparator.json`.
 
 Agent:
 
@@ -24,7 +25,8 @@ Agent:
 - Have every program import `Solution` and compute through every hole.
 - Test each assumption: `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) "…"`.
 - `lake lint`, `lake test`, `lake comparator`, then `lake exe grade <commit>`.
-- Have an independent agent review each statement in prose in formalization.yaml against its Challenge.lean equivalent.
+- Have an independent agent review each statement in prose in `formalization.toml` against its
+  `Challenge.lean` equivalent.
 
 ## Rules Lean cannot check
 

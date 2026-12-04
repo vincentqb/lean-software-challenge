@@ -5,7 +5,7 @@ namespace SoftwareChallengeTests
 
 open Lean
 
-def lineBudget : Nat := 939
+def lineBudget : Nat := 969
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do
@@ -52,20 +52,11 @@ partial def commentLine (line : Nat) (previous : Char) : List Lexing → List Ch
     | '{', _ => commentLine line c ((if interpolated then [.code 0] else []) ++ .text interpolated :: below) rest
     | _, _ => commentLine line c (.text interpolated :: below) rest
 
-def withoutModuleDoc (text : String) : String :=
-  match text.splitOn "/-!" with
-  | [before, after] => match after.splitOn "-/" with
-    | doc :: rest => before ++ String.ofList (doc.toList.filter (· == '\n')) ++ "-/".intercalate rest
-    | [] => text
-  | _ => text
-
 def noComments (lsc : System.FilePath) : ExceptT String IO Unit := do
   let files := (← libraryFiles lsc) ++ #[lsc / "SoftwareChallengeTests.lean"] ++
     (← leanFiles (lsc / "SoftwareChallengeTests")) ++ (← leanFiles (lsc / "Examples"))
   let found ← files.filterMapM fun file => do
-    let text ← IO.FS.readFile file
-    let text := if file.fileName == some "Challenge.lean" then withoutModuleDoc text else text
-    return (commentLine 1 ' ' [.code 0] text.toList).map fun line => s!"{file}:{line}"
+    return (commentLine 1 ' ' [.code 0] (← IO.FS.readFile file).toList).map fun line => s!"{file}:{line}"
   unless found.isEmpty do
     throw s!"{found.toList} hold a comment, so names and structure no longer carry the meaning alone. Say it in a \
       name or a definition, delete the comment, then run `lake test`"
