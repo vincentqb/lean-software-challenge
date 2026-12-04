@@ -49,16 +49,15 @@ def witnessTemplate (holes : Array Name) (headline : Expr) : MetaM (Option Expr)
       some <$> (binders.takeWhile (· != last)).foldrM (init := ← inferType last) fun binder body => do
         mkAppM ``Exists #[← mkLambdaFVars #[binder] body]
 
-partial def asExported (expr : Expr) : Expr :=
+partial def withoutMData (expr : Expr) : Expr :=
   expr.replace fun
-    | .mdata _ inner => some (asExported inner)
-    | .letE name type value body _ => some (.letE name (asExported type) (asExported value) (asExported body) false)
+    | .mdata _ inner => some (withoutMData inner)
     | _ => none
 
 partial def existsModels (claims : Array Expr) : List Name → Array (Name × Expr) → MetaM Expr
   | [], bound => return mkAndN (claims.map (replaceBound bound)).toList
   | name :: rest, bound => do
-    let type := replaceBound bound (asExported (← typeOf name))
+    let type := replaceBound bound (withoutMData (← typeOf name))
     withLocalDeclD (.mkSimple name.getString!) type fun model => do
       mkAppM ``Exists #[← mkLambdaFVars #[model] (← existsModels claims rest (bound.push (name, model)))]
 where
@@ -70,14 +69,13 @@ def consistency (claims foreign : Array Name) : MetaM Expr := do
   existsModels types (foreign.filter fun name => types.any (·.getUsedConstants.contains name)).toList #[]
 
 def sameStatement (expected : Expr) (name : Name) : MetaM Bool :=
-  return asExported (← typeOf name) == asExported expected
+  return withoutMData (← typeOf name) == withoutMData expected
 
 def Challenge.read (plan : Plan) : MetaM Challenge := do
   let env ← getEnv
   let module := plan.challenge.module
   let written ← (← declaredIn module).filterM (isWritten ·.name)
-  let here := fun (kind : LinkKind) => (links env kind).filter (moduleOf env ·.1 == module)
-  let marked := (here .kills ++ here .witness).map (·.1)
+  let marked := (links env .kills ++ links env .witness).map (·.1)
   let modules := env.header.moduleNames.filter plan.owns
   let owned ← modules.flatMapM declaredIn
   let claims := (owned.filter (·.isAxiom)).map (·.name)
@@ -86,7 +84,7 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
   let expected ← consistency claims foreign
   let consistent ← theorems.filterM (sameStatement expected)
   return { holes := (written.filter isHole).map (·.name), headlines := theorems.filter (!consistent.contains ·)
-           kills := here .kills, witnesses := here .witness, consistent, claims, foreign, owned := modules }
+           kills := links env .kills, witnesses := links env .witness, consistent, claims, foreign, owned := modules }
 
 def Challenge.targets (challenge : Challenge) : Array Name :=
   challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1) ++ challenge.consistent
@@ -103,10 +101,10 @@ def replacements (holes : Array Name) : Expr → Expr → Array (Name × Expr) �
   | _, _, found => found
 
 def rejects (holes : Array Name) (headline kill : Expr) : MetaM (Array Name) := do
-  let headline := asExported headline
-  let some rejected := (asExported kill).not? | return #[]
+  let headline := withoutMData headline
+  let some rejected := (withoutMData kill).not? | return #[]
   let found := replacements holes headline rejected #[]
-  if found.isEmpty || found.any (·.2.hasLooseBVars) then return #[]
+  if found.any (·.2.hasLooseBVars) then return #[]
   let wrong := headline.replace fun | .const name _ => (found.find? (·.1 == name)).map (·.2) | _ => none
   return if ← withReducible (isDefEq wrong rejected) then found.map (·.1) else #[]
 

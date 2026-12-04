@@ -35,7 +35,7 @@ partial def copyTree (source destination : System.FilePath) : IO Unit := do
   if ← source.isDir then
     IO.FS.createDirAll destination
     for entry in ← source.readDir do
-      unless [".lake", "comparator.json"].contains entry.fileName do copyTree entry.path (destination / entry.fileName)
+      unless [".lake", ".git", "comparator.json"].contains entry.fileName do copyTree entry.path (destination / entry.fileName)
   else IO.FS.writeBinFile destination (← IO.FS.readBinFile source)
 
 def overrides (lsc : System.FilePath) : String :=
@@ -43,12 +43,15 @@ def overrides (lsc : System.FilePath) : String :=
     \"manifestFile\": \"lake-manifest.json\", \"inherited\": false, \"dir\": \"{lsc}\", \"copy\": false, \
     \"configFile\": \"lakefile.lean\"}]}"
 
-def templateCopy (lsc dir : System.FilePath) (edits : List Edit) : IO Unit := do
+def freshCopy (source dir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dir
   for entry in ← dir.readDir do
     unless [".lake", ".git"].contains entry.fileName do
       if ← entry.path.isDir then IO.FS.removeDirAll entry.path else IO.FS.removeFile entry.path
-  copyTree (lsc / "Examples" / "ConstantFolding") dir
+  copyTree source dir
+
+def templateCopy (lsc dir : System.FilePath) (edits : List Edit) : IO Unit := do
+  freshCopy (lsc / "Examples" / "ConstantFolding") dir
   IO.FS.createDirAll (dir / ".lake")
   IO.FS.writeFile (dir / ".lake" / "package-overrides.json") (overrides lsc)
   for edit in edits do edit.apply dir

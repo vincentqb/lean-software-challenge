@@ -9,7 +9,9 @@
   propose changes instead.
 - Every rule is a constructor of `SoftwareChallenge.Rule` with exactly one fixture in
   `SoftwareChallengeTests/Fixtures.lean`, which it rejects with its message.
-- Validate with `lake build && lake lint && lake test`.
+- Validate with `lake build && lake lint && lake test && lake test -- mutants`.
+- Every check has a mutant in `SoftwareChallengeTests/Mutants.lean` that its paired check fails on; a
+  surviving mutant marks code that no check needs: add a fixture that fails without it, or delete it.
 - Every message names the declaration, file, and line, says why it matters in one clause, gives the
   exact fix, and the command to run next.
 - Names and structure carry the meaning: no comments or doc comments in Lean code, except the

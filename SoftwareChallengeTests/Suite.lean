@@ -1,5 +1,5 @@
 import SoftwareChallengeTests.Guards
-import SoftwareChallengeTests.Runs
+import SoftwareChallengeTests.Mutants
 
 namespace SoftwareChallengeTests
 
@@ -34,23 +34,15 @@ def pool (jobs : Nat) (tasks : Array (IO Outcome)) : IO (Array Outcome) := do
 
 def seconds (ms : Nat) : String := s!"{ms / 1000}.{ms % 1000 / 100} s"
 
-def run (lsc : System.FilePath) : IO UInt32 := do
-  let start ← IO.monoMsNow
-  let context : Context := { lsc, root := lsc / ".lake" / "build" / "tests" }
-  IO.FS.createDirAll context.root
-  let env ← importModules #[{ module := `SoftwareChallenge.Problem }] {}
-  let some (.inductInfo rule) := env.find? ``SoftwareChallenge.Rule | throw (.userError "SoftwareChallenge.Rule is missing")
-  let quiet := fun (check : ExceptT String IO Unit) => do check; return ""
-  let runs ← IO.asTask (prio := .dedicated) <| pool 6 <|
-    #[timed "grade accepts the printed fix of a SHA candidate" (gradeRun context),
-      timed "template run" (templateRun context), timed "coverage" (quiet (coverageRun context)),
-      timed "lint exits 1 when Lean's lints fail beside a pending headline" (quiet (builtinLintRun context))] ++
-    fixtures.toArray.map fun fixture =>
-      let name := (rule.ctors[fixture.rule.ctorIdx]?.map (·.getString!)).getD "rule"
-      timed s!"rule {name}" (quiet (fixtureRun context fixture name))
-  let guards ← [timed s!"library within {lineBudget} lines" (quiet (withinBudget lsc)),
-    timed "no dead code" (quiet noDeadCode), timed "one fixture per rule" (quiet (onePerRule rule))].mapM id
-  let outcomes := (← IO.ofExcept runs.get) ++ guards.toArray
+def checks (rule : InductiveVal) : Array (String × (Context → Check String)) :=
+  let quiet := fun (check : Context → Check Unit) (context : Context) => do check context; return ""
+  #[("grade", gradeRun), ("template", templateRun), ("coverage", quiet coverageRun),
+    ("builtin lint", quiet builtinLintRun), ("grade stages", quiet stagesRun)] ++
+  fixtures.toArray.map fun fixture =>
+    let name := (rule.ctors[fixture.rule.ctorIdx]?.map (·.getString!)).getD "rule"
+    (s!"rule {name}", quiet (fixtureRun · fixture name))
+
+def report (start : Nat) (outcomes : Array Outcome) : IO UInt32 := do
   for outcome in outcomes do
     IO.println s!"{if outcome.failure?.isSome then "FAILED" else "held  "} {outcome.name}  {seconds outcome.elapsed}"
     unless outcome.shown.isEmpty do IO.println ("  " ++ outcome.shown.replace "\n" "\n  ")
@@ -59,5 +51,27 @@ def run (lsc : System.FilePath) : IO UInt32 := do
   let failed := (outcomes.filter (·.failure?.isSome)).size
   IO.println s!"{outcomes.size - failed} of {outcomes.size} checks held in {seconds ((← IO.monoMsNow) - start)}"
   return if failed == 0 then 0 else 1
+
+def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
+  let start ← IO.monoMsNow
+  let context : Context := { lsc, root := lsc / ".lake" / "build" / "tests" }
+  IO.FS.createDirAll context.root
+  let env ← importModules #[{ module := `SoftwareChallenge.Problem }] {}
+  let some (.inductInfo rule) := env.find? ``SoftwareChallenge.Rule | throw (.userError "SoftwareChallenge.Rule is missing")
+  let checks := checks rule
+  match mode with
+  | [] =>
+    let runs ← IO.asTask (prio := .dedicated) <| pool 6 (checks.map fun (name, check) => timed name (check context))
+    let guards ← [timed s!"library within {lineBudget} lines" (withinBudget lsc *> pure ""),
+      timed "no comments" (noComments lsc *> pure ""), timed "no dead code" (noDeadCode *> pure ""),
+      timed "one fixture per rule" (onePerRule rule *> pure "")].mapM id
+    report start ((← IO.ofExcept runs.get) ++ guards.toArray)
+  | ["mutants"] =>
+    report start (← pool 32 (mutants.toArray.mapIdx fun index mutant =>
+      timed s!"mutant {index} of {mutant.file} breaks {mutant.check}" (mutantRun context checks index mutant)))
+  | _ =>
+    IO.eprintln "usage: `lake test` runs every check, and `lake test -- mutants` runs each mutant of the library \
+      against the check that must fail on it"
+    return 3
 
 end SoftwareChallengeTests

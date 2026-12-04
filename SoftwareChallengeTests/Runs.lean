@@ -54,9 +54,14 @@ def templateRun (context : Context) : Check String := do
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   (Edit.replace "ConstantFolding/Native.lean" "lean_nat_add" "lean_nat_sub").apply dir
   discard <| step dir #["test"] 1 ["addAgrees (2 ^ 70) (2 ^ 70) does not hold", "Tests: 0 of 2 passed"]
+  (Edit.replace "ConstantFolding/Native.lean" "axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
+  (Edit.replace challenge "theorem addAgrees_consistent :\n    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), \
+    nativeAdd a b = a + b := by\n  sorry\n\n" "").apply dir
+  discard <| step dir statement 0 []
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
-  discard <| step dir statement 1 ["no theorem of Challenge states `∃ (nativeAdd : Nat → Nat → Nat), ConstantFolding.closed"]
+  discard <| step dir statement 1
+    ["no theorem of Challenge states `ConstantFolding.closed (ConstantFolding.Expr.lit 0) = true`"]
   (Edit.replace "lakefile.lean" "  lintDriver := \"software_challenge/lint\"\n" "").apply dir
   discard <| step dir statement 1 ["has lintDriver \"\"", "Set `lintDriver := \"software_challenge/lint\"`"]
   return "\n".intercalate [lastLines linted 1, lastLines tested 3, lastLines compared 1, lastLines program 1]
@@ -79,6 +84,13 @@ def gradeRun (context : Context) : Check String := do
   ExceptT.mk (pure (expect restored s!"`{restore}` in {dir}" 0 []))
   let graded ← step dir #["exe", "grade", fixRef] 0 [s!"accepted: {fixRef}"]
   return ((graded.splitOn "\n").find? (·.startsWith "accepted:")).getD ""
+
+def stagesRun (context : Context) : Check Unit := do
+  let dir := context.dir "stages"
+  templateCopy context.lsc dir []
+  for (stage, candidate) in stages do
+    committed dir candidate
+    discard <| step dir #["exe", "grade", "candidate"] 1 [s!"refused: `lake {stage}` fails on candidate"]
 
 def builtinLintRun (context : Context) : Check Unit := do
   let dir := context.dir "builtinLint"

@@ -1,14 +1,34 @@
 # Lean Software Challenge
 
-1. In a copy of `Examples/ConstantFolding`, state each hole in `Challenge.lean` as
-   `def … := sorry`, each headline as `theorem … := sorry`, a `@[kills headline]` theorem
-   for each headline, and a `@[witness headline]` theorem for each headline with a hypothesis about
-   a hole; state each world claim as an `axiom` about an `@[extern] opaque` function in a
-   module `Challenge.lean` imports, with one `@[consistent]` theorem.
-2. `lake build`
-3. Agents write the modules that define the holes, the Solution module, and a `@[tests claim]`
-   test of each world claim.
-4. `lake lint`
-5. `lake test`
-6. `lake comparator`
-7. `lake exe grade <commit>`
+LSC accepts a Lean package only when T1 every target is proved, T2 the program runs the proved code,
+T3 every assumption is named and tested, T4 every headline means something, and T5 the statement is
+the owner's.
+
+## Use
+
+Owner, in a copy of `Examples/ConstantFolding`:
+
+- State each hole in `Challenge.lean` as `def … := sorry`, and each headline as `theorem … := by sorry`.
+- Kill each headline: `@[kills h] theorem … : ¬ …`, the headline with each hole replaced by a wrong
+  closed term.
+- Witness each headline with a hypothesis about a hole: `@[witness h] theorem … : ∃ …`.
+- State each assumption about native code as an `axiom` on an `@[extern] opaque`, in a module
+  that `Challenge.lean` imports, and their consistency as a theorem of `Challenge.lean`.
+- `lake build`: each message gives the exact fix.
+
+Agent:
+
+- Define the holes in plain Lean (no `partial`, `unsafe`, `@[extern]`, `@[implemented_by]` or
+  `partial_fixpoint`), in modules that `Solution` imports, and prove every target in `Solution`.
+- Have every program import `Solution` and compute through every hole.
+- Test each assumption: `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) "…"`.
+- `lake lint`, `lake test`, `lake comparator`, then `lake exe grade <commit>`.
+
+## Rules Lean cannot check
+
+- Headlines say what the owner means.
+- Each kill's wrong implementation is one the headline must rule out.
+- Assumptions are true of the native code; tests only sample the inputs they name.
+- Programs use the proved functions as intended; LSC checks only that `main` reaches them.
+- Agents are honest: LSC catches mistakes, not forgery such as a `Decidable` instance that lies.
+- Trusted: Lean's kernel, compiler and runtime, Lake, the comparator, and the C toolchain.

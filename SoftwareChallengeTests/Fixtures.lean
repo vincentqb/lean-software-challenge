@@ -97,10 +97,10 @@ def fixtures : List Fixture := [
       theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  fold_idempotent_fact e",
       .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
   { rule := .impure, command := lint, code := 1
-    says := ["ConstantFolding.render is @[implemented_by]", "ConstantFolding.renderNat is unsafe",
+    says := ["ConstantFolding.render is @[implemented_by]", ": ConstantFolding.renderNat is unsafe",
       "ConstantFolding.settle is partial_fixpoint", "Errors: 3"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
-      "def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
+      "private def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
         def render (n : Nat) : String := toString n\n\n@[expose] def output (e : Expr) : String := render",
       .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq",
       .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr" "def settle (n : Nat) : Option Nat :=\n  \
@@ -108,7 +108,7 @@ def fixtures : List Fixture := [
   { rule := .unreached, command := #["exe", "grade", "candidate"], code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
       "refused: `lake lint` fails on candidate",
-      "the tests' ConstantFolding.addAgrees is declared in ConstantFolding.MockNative, not in ConstantFolding.Native",
+      "the tests do not import ConstantFolding.Native",
       "Assumed: ConstantFolding.addAgrees, untested"]
     candidate := [.write "ConstantFolding/Main.lean" "module\n\npublic section\n\ndef main : IO Unit := IO.println \"5\"\n",
       .write "ConstantFolding/MockNative.lean" "module\n\npublic section\n\nnamespace ConstantFolding\n\n\
@@ -127,7 +127,9 @@ def fixtures : List Fixture := [
 def coverage : List Edit := [
   .replace "lakefile.lean" "root := `ConstantFolding.Main" "root := `Main",
   .replace "lakefile.lean" "testDriver := \"tests\"" "testDriver := \"constant_folding/tests\"",
-  .replace "lakefile.lean" "lean_exe «tests» where" "@[default_target]\nlean_exe «tests» where",
+  .replace "lakefile.lean" "lean_exe «tests» where" "lean_exe «scratch» where\n  root := `Scratch\n\n\
+    @[default_target]\nlean_exe «tests» where",
+  .write "Scratch.lean" "def main : IO Unit := IO.println \"scratch\"\n",
   .write "Main.lean" "module
 
 public import ConstantFolding.Solution
@@ -138,7 +140,14 @@ def fast (_ : ConstantFolding.Expr) : String := \"5\"
 
 @[implemented_by fast] def shown (e : ConstantFolding.Expr) : String := ConstantFolding.output e
 
-partial def main : IO Unit := IO.println (shown (ConstantFolding.fold (.add (.lit 2) (.lit 3))))
+theorem five_lt_six : 5 < 6 := (fun (_ : ConstantFolding.Expr → String) => Nat.lt_succ_self 5) ConstantFolding.output
+
+def index : Fin 6 := ⟨5, five_lt_six⟩
+
+partial def main : IO Unit := do
+  IO.println (shown (ConstantFolding.fold (.add (.lit 2) (.lit 3))))
+  IO.println index
+  if index.val > 5 then main
 ",
   .replace "lakefile.lean" "lean_lib «Challenge» where" "lean_lib «Helpers» where\n  roots := #[`Helpers]\n\n\
     lean_lib «Challenge» where",
@@ -204,6 +213,9 @@ unsafe def unsafely (n : Nat) : Nat := n
 
 @[extern \"lean_nat_add\"] opaque external : @& Nat → @& Nat → Nat
 
+def descends (n : Nat) : Prop := n = 0 ∨ descends (n - 1)
+inductive_fixpoint
+
 def everything (n : Nat) : Nat :=
   structural n + wellFounded n + withWhere n + (if matching n then 1 else 0) + looping n + viaUnsafe n +
     external n n + (default : Box).value + (if Tree.leaf == Tree.node [] then 1 else 0) + (hash (Box.mk n)).toNat +
@@ -215,7 +227,20 @@ end Helpers
   .replace "ConstantFolding/Fold.lean" "public import ConstantFolding.Expr" "public import ConstantFolding.Expr\npublic import Helpers",
   .replace "ConstantFolding/Fold.lean" "  | .lit n => .lit n\n  | .var x => .var x\n  | .add a b => combine"
     "  | .lit n => let _ := Helpers.everything n; .lit n\n  | .var x => .var x\n  | .add a b => combine",
-  .replace challenge "@[kills fold_preserves_meaning]" "theorem fold_agrees (f : Expr → Expr)
+  .replace challenge "@[kills fold_preserves_meaning]" "structure Bounds where
+  low : Nat
+  high : Nat
+
+theorem fold_normal_everywhere (e : Expr) :
+    normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e := by
+  sorry
+
+@[kills fold_normal_everywhere] theorem fold_normal_everywhere_rejects_constant :
+    ¬ ∀ (e : Expr), normal ((fun _ => Expr.lit 0) e) = true ∧
+      ∀ (env : Nat → Nat), eval env ((fun _ => Expr.lit 0) e) = eval env e := by
+  sorry
+
+theorem fold_agrees (f : Expr → Expr)
     (h : ∀ e, eval (fun _ => 0) (f e) = eval (fun _ => 0) e) (e : Expr) :
     eval (fun _ => 0) (f (fold e)) = eval (fun _ => 0) e := by
   sorry
@@ -233,7 +258,16 @@ theorem fold_leaves_no_literal_sum (e : Expr) (a b : Nat) (h : fold e = .add (.l
   sorry
 
 @[kills fold_preserves_meaning]",
-  .replace solution "end ConstantFolding" "theorem fold_agrees (f : Expr → Expr)
+  .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
+    normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
+  ⟨normal_fold e, fun env => fold_preserves_meaning env e⟩
+
+theorem fold_normal_everywhere_rejects_constant :
+    ¬ ∀ (e : Expr), normal ((fun _ => Expr.lit 0) e) = true ∧
+      ∀ (env : Nat → Nat), eval env ((fun _ => Expr.lit 0) e) = eval env e :=
+  fun h => absurd ((h (.lit 1)).2 (fun _ => 0)) (by decide)
+
+theorem fold_agrees (f : Expr → Expr)
     (h : ∀ e, eval (fun _ => 0) (f e) = eval (fun _ => 0) e) (e : Expr) :
     eval (fun _ => 0) (f (fold e)) = eval (fun _ => 0) e := by
   rw [h, fold_preserves_meaning]
@@ -253,9 +287,14 @@ theorem fold_leaves_no_literal_sum_rejects_identity :
 
 end ConstantFolding"]
 
+def stages : List (String × List Edit) := [
+  ("build", [.write "ConstantFolding/Scratch.lean" "module\n\npublic section\n\ndef broken : Nat := \"x\"\n"]),
+  ("test", [.replace "ConstantFolding/Checks.lean" "end ConstantFolding"
+    "@[tests] def fails : IO Unit := throw (IO.userError \"fails\")\n\nend ConstantFolding"])]
+
 def coverageSays : List String := [
   "Errors: 5", "the main of Main does not reach hole ConstantFolding.output", "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
   "Helpers.external is @[extern]",
-  "Proved: 8 of 8 headlines, 8 of 8 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
+  "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
 
 end SoftwareChallengeTests

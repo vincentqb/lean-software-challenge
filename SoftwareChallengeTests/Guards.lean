@@ -5,11 +5,12 @@ namespace SoftwareChallengeTests
 
 open Lean
 
-def lineBudget : Nat := 3000
+def lineBudget : Nat := 948
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do
-    if ← entry.path.isDir then leanFiles entry.path
+    if entry.fileName == ".lake" then return #[]
+    else if ← entry.path.isDir then leanFiles entry.path
     else return if entry.path.extension == some "lean" then #[entry.path] else #[]
 
 def libraryFiles (lsc : System.FilePath) : IO (Array System.FilePath) := do
@@ -21,8 +22,53 @@ def lineCount (files : Array System.FilePath) : IO Nat :=
 
 def withinBudget (lsc : System.FilePath) : ExceptT String IO Unit := do
   let lines ← lineCount (← libraryFiles lsc)
-  unless lines ≤ lineBudget do
-    throw s!"the library has {lines} lines, over the budget of {lineBudget}, so it no longer serves only T1–T5"
+  if lines > lineBudget then
+    throw s!"the library has {lines} lines, over the budget of {lineBudget}, so it no longer serves only T1–T5. \
+      Delete code that no check needs, then run `lake test`"
+  if lines < lineBudget then
+    throw s!"the library has {lines} lines, under the budget of {lineBudget}, so the budget would let it grow back. \
+      Set lineBudget to {lines} in SoftwareChallengeTests/Guards.lean, then run `lake test`"
+
+inductive Lexing where
+  | code (braces : Nat)
+  | text (interpolated : Bool)
+
+partial def commentLine (line : Nat) (previous : Char) : List Lexing → List Char → Option Nat
+  | _, [] | [], _ => none
+  | modes, '\n' :: rest => commentLine (line + 1) '\n' modes rest
+  | .code braces :: below, c :: rest =>
+    match c, rest with
+    | '-', '-' :: _ | '/', '-' :: _ => some line
+    | '"', _ => commentLine line c (.text (previous == '!') :: .code braces :: below) rest
+    | '\'', '\\' :: _ :: '\'' :: more | '\'', _ :: '\'' :: more => commentLine line '\'' (.code braces :: below) more
+    | '{', _ => commentLine line c (.code (braces + 1) :: below) rest
+    | '}', _ => commentLine line c (if braces == 0 && !below.isEmpty then below else .code (braces - 1) :: below) rest
+    | _, _ => commentLine line c (.code braces :: below) rest
+  | .text interpolated :: below, c :: rest =>
+    match c, rest with
+    | '\\', escaped :: more =>
+      commentLine (if escaped == '\n' then line + 1 else line) escaped (.text interpolated :: below) more
+    | '"', _ => commentLine line c below rest
+    | '{', _ => commentLine line c ((if interpolated then [.code 0] else []) ++ .text interpolated :: below) rest
+    | _, _ => commentLine line c (.text interpolated :: below) rest
+
+def withoutModuleDoc (text : String) : String :=
+  match text.splitOn "/-!" with
+  | [before, after] => match after.splitOn "-/" with
+    | doc :: rest => before ++ String.ofList (doc.toList.filter (· == '\n')) ++ "-/".intercalate rest
+    | [] => text
+  | _ => text
+
+def noComments (lsc : System.FilePath) : ExceptT String IO Unit := do
+  let files := (← libraryFiles lsc) ++ #[lsc / "SoftwareChallengeTests.lean"] ++
+    (← leanFiles (lsc / "SoftwareChallengeTests")) ++ (← leanFiles (lsc / "Examples"))
+  let found ← files.filterMapM fun file => do
+    let text ← IO.FS.readFile file
+    let text := if file.fileName == some "Challenge.lean" then withoutModuleDoc text else text
+    return (commentLine 1 ' ' [.code 0] text.toList).map fun line => s!"{file}:{line}"
+  unless found.isEmpty do
+    throw s!"{found.toList} hold a comment, so names and structure no longer carry the meaning alone. Say it in a \
+      name or a definition, delete the comment, then run `lake test`"
 
 def isLibrary (module : Name) : Bool :=
   module.getRoot == `SoftwareChallenge || module == `SoftwareChallengeRun

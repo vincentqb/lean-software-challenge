@@ -99,7 +99,7 @@ script lint do
   let builtin ← IO.Process.output { cmd := (← getLake).toString, args := #["lint", "--builtin-only"], cwd := pkg.dir }
   return if builtin.exitCode == 0 then code else 1
 
-script test do
+script test args do
   let pkg ← getRootPackage
   runBuild do
     let some suite ← findModule? `SoftwareChallengeTests.Suite | error "SoftwareChallengeTests.Suite is missing"
@@ -108,5 +108,5 @@ script test do
     let objects ← linked.mapM fun mod => return (← mod.o.fetch).map fun _ => ()
     return ((((← suite.irArts.fetch).mix (← run.irArts.fetch)).mix (← stepsJob)).mix ((← grade.fetch).map fun _ => ())).mix
       (Job.mixArray objects)
-  (← IO.Process.spawn { cmd := (← getLean).toString, args := #["--run", (pkg.dir / "SoftwareChallengeTests.lean").toString]
-                        cwd := pkg.dir, env := ← getAugmentedEnv }).wait
+  (← IO.Process.spawn { cmd := (← getLean).toString, cwd := pkg.dir, env := ← getAugmentedEnv
+                        args := #["--run", (pkg.dir / "SoftwareChallengeTests.lean").toString] ++ args.toArray }).wait

@@ -1,0 +1,181 @@
+import SoftwareChallengeTests.Runs
+
+namespace SoftwareChallengeTests
+
+structure Mutant where
+  file : String
+  old : String
+  new : String
+  check : String
+
+def statementFile : String := "SoftwareChallenge/Statement.lean"
+
+def lintFile : String := "SoftwareChallenge/Lint.lean"
+
+def mutants : List Mutant := [
+  { file := statementFile, old := "    unless challenge.kills.any (·.2 == headline) do", new := "    unless true do"
+    check := "rule kill" },
+  { file := statementFile, old := "    if holes.isEmpty then", new := "    if false then", check := "rule killShape" },
+  { file := statementFile, old := "  if found.any (·.2.hasLooseBVars) then return #[]\n", new := ""
+    check := "rule killShape" },
+  { file := statementFile, old := "return if ← withReducible (isDefEq wrong rejected) then found.map (·.1) else #[]"
+    new := "return found.map (·.1)", check := "rule killShape" },
+  { file := statementFile, old := "then found.map (·.1) else #[]", new := "then holes else #[]", check := "rule kill" },
+  { file := statementFile, old := "let holes ← if challenge.headlines.contains headline then rejects"
+    new := "let holes ← if true then rejects", check := "rule killShape" },
+  { file := statementFile, old := "    unless replaced.contains hole do", new := "    unless true do", check := "rule kill" },
+  { file := statementFile, old := "    if ← nestsHypothesis challenge.holes (← typeOf headline) then"
+    new := "    if false then", check := "rule witness" },
+  { file := statementFile, old := "    | .forallE _ type _ _ => type.getUsedConstants.any holes.contains"
+    new := "    | .forallE _ _ _ _ => true", check := "coverage" },
+  { file := statementFile, old := "    unless challenge.witnesses.any (·.2 == headline) do", new := "    unless true do"
+    check := "rule witness" },
+  { file := statementFile, old := "    | none => problems := problems.push (← problem .witness witness"
+    new := "    | none => discard <| (problem .witness witness", check := "rule witness" },
+  { file := statementFile, old := "    | some template => unless ← sameStatement template witness do"
+    new := "    | some template => unless true do", check := "rule witness" },
+  { file := statementFile, old := "let hypotheses := if conclusion.isFalse then binders.pop else binders"
+    new := "let hypotheses := binders", check := "coverage" },
+  { file := statementFile, old := "return type.getUsedConstants.any holes.contains && (← isProp type)"
+    new := "return type.getUsedConstants.any holes.contains", check := "rule witness" },
+  { file := statementFile, old := "  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then"
+    new := "  if false then", check := "rule consistent" },
+  { file := statementFile, old := "  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then"
+    new := "  if challenge.consistent.isEmpty then", check := "template" },
+  { file := statementFile, old := "  let consistent ← theorems.filterM (sameStatement expected)"
+    new := "  let consistent := (#[] : Array Name)", check := "template" },
+  { file := statementFile, old := "  return withoutMData (← typeOf name) == withoutMData expected", new := "  return true"
+    check := "template" },
+  { file := statementFile, old := "    | .mdata _ inner => some (withoutMData inner)\n", new := "", check := "template" },
+  { file := statementFile, old := "  let written ← (← declaredIn module).filterM (isWritten ·.name)"
+    new := "  let written ← declaredIn module", check := "coverage" },
+  { file := statementFile, old := "  let claims := (owned.filter (·.isAxiom)).map (·.name)"
+    new := "  let claims := (#[] : Array Name)", check := "template" },
+  { file := statementFile, old := "  let foreign := (owned.filter (isExtern env ·.name)).map (·.name)"
+    new := "  let foreign := (#[] : Array Name)", check := "template" },
+  { file := statementFile
+    old := "existsModels types (foreign.filter fun name => types.any (·.getUsedConstants.contains name)).toList #[]"
+    new := "existsModels types foreign.toList #[]", check := "template" },
+  { file := statementFile, old := "(\"permitted_axioms\", toJson (standardAxioms ++ challenge.claims))"
+    new := "(\"permitted_axioms\", toJson standardAxioms)", check := "template" },
+  { file := lintFile, old := "  if isHole stated.info && !isImplemented (← getEnv) name then", new := "  if false then"
+    check := "rule pending" },
+  { file := lintFile, old := "  if isHole stated.info && !isImplemented (← getEnv) name then"
+    new := "  if !isImplemented (← getEnv) name then", check := "rule pending" },
+  { file := lintFile, old := "  let some found := (← getEnv).find? name | return"
+    new := "  let some found := ((← getEnv).find? name).or ((← getEnv).find? ``Nat) | return", check := "rule pending" },
+  { file := lintFile, old := "if declaredAs found != declaredAs stated.info || !(← sameStatement stated.info.type name) then"
+    new := "if !(← sameStatement stated.info.type name) then", check := "rule pending" },
+  { file := lintFile, old := "if declaredAs found != declaredAs stated.info || !(← sameStatement stated.info.type name) then"
+    new := "if declaredAs found != declaredAs stated.info then", check := "rule pending" },
+  { file := lintFile, old := "  if axioms.contains ``sorryAx then", new := "  if false then", check := "rule pending" },
+  { file := lintFile, old := "return (axioms.find? (!allowed.contains ·)).map fun used =>"
+    new := "return (axioms.find? fun _ => false).map fun used =>", check := "rule axiomUsed" },
+  { file := lintFile, old := "let allowed := if stated.kind == \"consistency theorem\" then standardAxioms else permitted"
+    new := "let allowed := permitted", check := "rule axiomUsed" },
+  { file := lintFile, old := "  if isExtern env info.name then some \"@[extern]\""
+    new := "  if false then some \"@[extern]\"", check := "coverage" },
+  { file := lintFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""
+    new := "  else if false then some \"@[implemented_by]\"", check := "rule impure" },
+  { file := lintFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
+    new := "  else if unsafeParents.contains (privateToUserName info.name) then", check := "coverage" },
+  { file := lintFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
+    new := "  else if info.isUnsafe then", check := "rule impure" },
+  { file := lintFile, old := "unsafeParents.contains (privateToUserName info.name)", new := "unsafeParents.contains info.name"
+    check := "rule impure" },
+  { file := lintFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
+    new := "let unsafeParents := declared.map (privateToUserName ·.name |>.getPrefix)", check := "coverage" },
+  { file := lintFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
+    new := "let unsafeParents := (declared.filter (·.isUnsafe)).map (·.name.getPrefix)", check := "rule impure" },
+  { file := lintFile, old := "    let name := privateToUserName info.name", new := "    let name := info.name"
+    check := "rule impure" },
+  { file := lintFile
+    old := "  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then"
+    new := "  else if (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then", check := "coverage" },
+  { file := lintFile
+    old := "  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then"
+    new := "  else if false then", check := "coverage" },
+  { file := lintFile
+    old := "  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then"
+    new := "  else if false then", check := "rule impure" },
+  { file := lintFile, old := "(· matches .partialFixpoint)", new := "(fun _ => true)", check := "coverage" },
+  { file := lintFile, old := "    unless ← isWritten info.name do return none\n", new := "", check := "rule impure" },
+  { file := lintFile, old := "plan.owns module && !owned.contains module", new := "plan.owns module", check := "template" },
+  { file := lintFile, old := "if reached.contains name || info.isTheorem || !plan.inPackage env name then continue"
+    new := "if reached.contains name || !plan.inPackage env name then continue", check := "coverage" },
+  { file := lintFile, old := "  let runs := ((Compiler.getImplementedBy? env info.name).bind env.find?).getD info"
+    new := "  let runs := info", check := "coverage" },
+  { file := lintFile, old := "((env.find? (Compiler.mkUnsafeRecName runs.name)).getD runs).value?"
+    new := "runs.value?", check := "coverage" },
+  { file := lintFile, old := "(implemented.filter (!reached.contains ·))", new := "(implemented.filter fun _ => false)"
+    check := "rule unreached" },
+  { file := lintFile, old := "if env.header.moduleNames.contains plan.solution then #[] else"
+    new := "if true then #[] else", check := "rule unreached" },
+  { file := lintFile, old := "let imported := fun (claim : Stated) => env.header.moduleNames.contains claim.module"
+    new := "let imported := fun (_ : Stated) => true", check := "rule unreached" },
+  { file := lintFile, old := "(value.find? fun e => e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)).isSome"
+    new := "true", check := "rule untested" },
+  { file := lintFile, old := "e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)", new := "e.isAppOf ``holds"
+    check := "rule untested" },
+  { file := lintFile, old := "(reached.toArray.filter (decides env claim.info.name))"
+    new := "(env.constants.toList.toArray.map (·.1) |>.filter (decides env claim.info.name))", check := "rule untested" },
+  { file := lintFile, old := "    | some (.thmInfo lemma) => lemma.value.getAppFn.isConstOf claim"
+    new := "    | some (.thmInfo _) => false", check := "template" },
+  { file := lintFile, old := "  proof.getAppFn.isConstOf claim || match", new := "  match", check := "template" },
+  { file := lintFile, old := "let implemented := challenge.holes.filter (isImplemented (← getEnv))"
+    new := "let implemented := challenge.holes", check := "rule pending" },
+  { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"
+    new := "return if !errors.isEmpty then 1 else 0", check := "rule pending" },
+  { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"
+    new := "return if !pending.isEmpty then 2 else 0", check := "rule axiomUsed" },
+  { file := "lakefile.lean", old := "unless pkg.lintDriver == \"software_challenge/lint\" do error"
+    new := "unless true do error", check := "template" },
+  { file := "lakefile.lean", old := "unless code == 2 && pkg.config.builtinLint? == some true do return code"
+    new := "unless false do return code", check := "builtin lint" },
+  { file := "lakefile.lean", old := "return if builtin.exitCode == 0 then code else 1", new := "return code"
+    check := "builtin lint" },
+  { file := "lakefile.lean", old := "pkg.defaultTargets.contains exe.name && !tests.any (·.name == exe.name)"
+    new := "pkg.defaultTargets.contains exe.name", check := "coverage" },
+  { file := "lakefile.lean", old := "pkg.defaultTargets.contains exe.name && !tests.any (·.name == exe.name)"
+    new := "!tests.any (·.name == exe.name)", check := "coverage" },
+  { file := "lakefile.lean", old := "      unless out.exitCode == 0 do error (out.stdout ++ out.stderr)"
+    new := "      unless true do error (out.stdout ++ out.stderr)", check := "rule kill" },
+  { file := "lakefile.lean"
+    old := "    for file in owned.map (·.leanFile) |>.push runner do addTrace (← computeTrace (TextFilePath.mk file))\n"
+    new := "", check := "template" },
+  { file := "SoftwareChallenge/Tests.lean", old := "unless decide P do throw", new := "unless true do throw"
+    check := "template" },
+  { file := "SoftwareChallenge/Tests.lean", old := "return if failed == 0 then 0 else 1", new := "return 0"
+    check := "template" },
+  { file := "SoftwareChallenge/Grade.lean", old := "let owned := (configs ++ facts.owned).map fun path =>"
+    new := "let owned := configs.map fun path =>", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[candidate] with"
+    new := "  match (0 : UInt32) with", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "for step in [\"build\", \"lint\", \"test\"] do"
+    new := "for step in [\"build\", \"test\"] do", check := "rule unreached" },
+  { file := "SoftwareChallenge/Grade.lean", old := "for step in [\"build\", \"lint\", \"test\"] do"
+    new := "for step in [\"build\", \"lint\"] do", check := "grade stages" },
+  { file := "SoftwareChallenge/Grade.lean", old := "for step in [\"build\", \"lint\", \"test\"] do"
+    new := "for step in [\"lint\", \"test\"] do", check := "grade stages" }]
+
+def lineOfText (text old : String) : Nat := (((text.splitOn old).headD "").splitOn "\n").length
+
+def mutantRun (context : Context) (checks : Array (String × (Context → Check String))) (index : Nat)
+    (mutant : Mutant) : Check String := do
+  let some (_, check) := checks.find? (·.1 == mutant.check) | throw s!"no check is named {mutant.check}"
+  let text ← IO.FS.readFile (context.lsc / mutant.file)
+  unless (text.splitOn mutant.old).length == 2 do
+    throw s!"{mutant.file} contains `{mutant.old}` {(text.splitOn mutant.old).length - 1} times, so the mutant names \
+      no single place. Quote one place exactly, then run `lake test -- mutants`"
+  let root := context.dir s!"mutant{index}"
+  let lsc := root / "lsc"
+  freshCopy context.lsc lsc
+  (Edit.replace mutant.file mutant.old mutant.new).apply lsc
+  discard <| step lsc #["build"] 0 []
+  match ← (check { lsc, root }).run.toBaseIO with
+  | .ok (.ok _) => throw s!"{mutant.file}:{lineOfText text mutant.old}: with `{mutant.old.trimAscii}` replaced by \
+      `{mutant.new.trimAscii}`, {mutant.check} still holds, so no check needs that code. Add a fixture that fails \
+      without it, or delete it, then run `lake test -- mutants`"
+  | _ => return ""
+
+end SoftwareChallengeTests
