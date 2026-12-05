@@ -62,6 +62,13 @@ def fixtures : List Fixture := [
         sorry\n\ntheorem fold_normal_and_lit_rejects_identity : kill fold_normal_and_lit (fold := id) := by\n  sorry\n\n\
         theorem fold_fin (e : Expr) (i : Fin (eval (fun _ => 0) (fold e) + 1)) : i.val ≤ eval (fun _ => 0) (fold e) := by\n  \
         sorry\n\nend ConstantFolding"] },
+  { rule := .native, command := statement, code := 1
+    says := ["ConstantFolding/Native.lean:7: ConstantFolding.nativeAdd is @[extern], so the program does not run the Lean \
+        definition that the headlines are about", "ConstantFolding.countdown is partial"]
+    edits := [.replace "ConstantFolding/Native.lean" "opaque nativeAdd : @& Nat → @& Nat → Nat"
+        "def nativeAdd (a b : Nat) : Nat := a + b",
+      .replace "ConstantFolding/Expr.lean" "end ConstantFolding"
+        "partial def countdown (n : Nat) : Nat := if n = 0 then 0 else countdown (n - 1)\n\nend ConstantFolding"] },
   { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
     edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
   { rule := .pending, command := lint, code := 2
@@ -91,13 +98,16 @@ def fixtures : List Fixture := [
       .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
   { rule := .impure, command := lint, code := 1
     says := ["ConstantFolding.render is @[implemented_by]", ": ConstantFolding.renderNat is unsafe",
-      "ConstantFolding.settle is partial_fixpoint", "Errors: 3"]
+      "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial", "Errors: 4"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "private def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
         def render (n : Nat) : String := toString n\n\n@[expose] def output (e : Expr) : String := render",
       .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq",
       .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr" "def settle (n : Nat) : Option Nat :=\n  \
-        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr"] },
+        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr",
+      .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.Output",
+      .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
+        "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\nend ConstantFolding"] },
   { rule := .unreached, command := #["exe", "grade", "candidate"], code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
       "refused: `lake lint` fails on candidate",
@@ -140,18 +150,17 @@ public import ConstantFolding.Solution
 
 public section
 
-def fast (_ : ConstantFolding.Expr) : String := \"5\"
+def fast (n : Nat) : Nat := n
 
-@[implemented_by fast] def shown (e : ConstantFolding.Expr) : String := ConstantFolding.output e
+@[implemented_by fast] def shown (n : Nat) : Nat := n
 
 theorem five_lt_six : 5 < 6 := (fun (_ : ConstantFolding.Expr → String) => Nat.lt_succ_self 5) ConstantFolding.output
 
 def index : Fin 6 := ⟨5, five_lt_six⟩
 
-partial def main : IO Unit := do
-  IO.println (shown (ConstantFolding.fold (.add (.lit 2) (.lit 3))))
+def main : IO Unit := do
+  IO.println (shown (ConstantFolding.eval (fun _ => 0) (ConstantFolding.fold (.add (.lit 2) (.lit 3)))))
   IO.println index
-  if index.val > 5 then main
 ",
   .replace "lakefile.lean" "lean_lib «Challenge» where" "lean_lib «Helpers» where\n  roots := #[`Helpers]\n\n\
     lean_lib «Challenge» where",
@@ -295,7 +304,8 @@ def stages : List (String × List Edit) := [
     "@[tests] def fails : IO Unit := throw (IO.userError \"fails\")\n\nend ConstantFolding"])]
 
 def coverageSays : List String := [
-  "Errors: 5", "the main of Main does not reach hole ConstantFolding.output", "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
+  "Errors: 6", "the main of Main does not reach hole ConstantFolding.output", ": shown is @[implemented_by]",
+  "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
   "Helpers.external is @[extern]",
   "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
 

@@ -30,6 +30,27 @@ def isHole : ConstantInfo → Bool
   | .defnInfo info => info.value.hasSorry
   | _ => false
 
+def impurity (env : Environment) (unsafeParents : Array Name) (info : ConstantInfo) : Option String :=
+  if isExtern env info.name then some "@[extern]"
+  else if (Compiler.getImplementedBy? env info.name).isSome then some "@[implemented_by]"
+  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then some "unsafe"
+  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then
+    some "partial"
+  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then
+    some "partial_fixpoint"
+  else none
+
+def impurities (plan : Plan) (modules : Array Name) (native : ConstantInfo → Bool) :
+    MetaM (Array (String × Name × String)) := do
+  let env ← getEnv
+  let declared ← modules.flatMapM declaredIn
+  let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)
+  declared.filterMapM fun info => do
+    let some reason := impurity env unsafeParents info | return none
+    unless ← isWritten info.name do return none
+    if native info then return none
+    return some (← plan.place info.name, privateToUserName info.name, reason)
+
 def typeOf (name : Name) : MetaM Expr := return (← getConstInfo name).type
 
 def needsWitness (holes : Array Name) (headline : Expr) : MetaM Bool :=
@@ -127,6 +148,12 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
       problems := problems.push (← problem .witness name s!"witness {name} names {headline}, which is not a headline \
         with a hypothesis about a hole" "so it shows nothing, and escapes the kill a headline needs"
         s!"Name in `witness` the headline whose hypotheses {name} meets, or state {name} as a headline")
+  let env ← getEnv
+  for (place, name, reason) in ← impurities plan challenge.owned (fun info => info matches .opaqueInfo _ && isExtern env info.name) do
+    problems := problems.push
+      { rule := .native, place, what := s!"{name} is {reason}", next := "lake build"
+        why := "so the program does not run the Lean definition that the headlines are about"
+        fix := "Define it in plain Lean, and declare native code only as an `@[extern] opaque` that axioms describe" }
   if !challenge.claims.isEmpty && challenge.consistent.isEmpty then
     let expected ← consistency challenge.claims challenge.foreign
     problems := problems.push (← problem .consistent challenge.claims[0]! s!"no theorem of {plan.challenge.module} \

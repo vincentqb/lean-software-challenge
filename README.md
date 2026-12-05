@@ -12,16 +12,16 @@ Owner, in a copy of `Examples/ConstantFolding`:
 - Kill each headline: `theorem … : kill h (hole := wrong) := by sorry`, with `wrong` a closed term the
   headline must reject (`kill` and `witness` are keywords wherever `SoftwareChallenge` is imported).
 - Witness each headline with a hypothesis about a hole: `theorem … : witness h := by sorry`.
-- State each assumption about native code as an `axiom` on an `@[extern] opaque`, in a module
-  that `Challenge.lean` imports, and their consistency as a theorem of `Challenge.lean`.
+- Declare native code only as an `@[extern] opaque`, in a module that `Challenge.lean` imports, state
+  each assumption about it as an `axiom`, and their consistency as a theorem of `Challenge.lean`.
 - Describe the challenge and each target in prose in `formalization.toml`, Palomar's formalization.yaml
   v0.4 in TOML.
 - `lake build`, whose messages give the exact fix, then commit with `comparator.json`.
 
 Agent:
 
-- Define the holes in plain Lean (no `partial`, `unsafe`, `@[extern]`, `@[implemented_by]` or
-  `partial_fixpoint`), in modules that `Solution` imports, and prove every target in `Solution`.
+- Write every module, programs and tests included, in plain Lean (no `partial`, `unsafe`, `@[extern]`,
+  `@[implemented_by]` or `partial_fixpoint`), and prove every target in `Solution`.
 - Have every program import `Solution` and compute through every hole.
 - Test each assumption: `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) "…"`.
 - `lake lint`, `lake test`, `lake comparator`, then `lake exe grade <commit>`.

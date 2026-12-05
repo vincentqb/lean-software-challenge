@@ -97,40 +97,49 @@ def mutants : List Mutant := [
     new := "return (axioms.find? fun _ => false).map fun used =>", check := "rule axiomUsed" },
   { file := lintFile, old := "let allowed := if stated.kind == \"consistency theorem\" then standardAxioms else permitted"
     new := "let allowed := permitted", check := "rule axiomUsed" },
-  { file := lintFile, old := "  if isExtern env info.name then some \"@[extern]\""
+  { file := statementFile, old := "  if isExtern env info.name then some \"@[extern]\""
     new := "  if false then some \"@[extern]\"", check := "coverage" },
-  { file := lintFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""
+  { file := statementFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""
     new := "  else if false then some \"@[implemented_by]\"", check := "rule impure" },
-  { file := lintFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
+  { file := statementFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
     new := "  else if unsafeParents.contains (privateToUserName info.name) then", check := "coverage" },
-  { file := lintFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
+  { file := statementFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
     new := "  else if info.isUnsafe then", check := "rule impure" },
-  { file := lintFile, old := "unsafeParents.contains (privateToUserName info.name)", new := "unsafeParents.contains info.name"
+  { file := statementFile, old := "unsafeParents.contains (privateToUserName info.name)", new := "unsafeParents.contains info.name"
     check := "rule impure" },
-  { file := lintFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
+  { file := statementFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
     new := "let unsafeParents := declared.map (privateToUserName ·.name |>.getPrefix)", check := "coverage" },
-  { file := lintFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
+  { file := statementFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
     new := "let unsafeParents := (declared.filter (·.isUnsafe)).map (·.name.getPrefix)", check := "rule impure" },
-  { file := lintFile, old := "    let name := privateToUserName info.name", new := "    let name := info.name"
+  { file := statementFile, old := "privateToUserName info.name, reason)", new := "info.name, reason)"
     check := "rule impure" },
-  { file := lintFile
+  { file := statementFile, old := "    if native info then return none\n", new := "", check := "template" },
+  { file := statementFile, old := "(fun info => info matches .opaqueInfo _ && isExtern env info.name)"
+    new := "(fun info => isExtern env info.name)", check := "rule native" },
+  { file := statementFile, old := "(fun info => info matches .opaqueInfo _ && isExtern env info.name)"
+    new := "(fun info => info matches .opaqueInfo _)", check := "rule native" },
+  { file := statementFile, old := "impurities plan challenge.owned (fun", new := "impurities plan #[] (fun"
+    check := "rule native" },
+  { file := lintFile, old := "(← impurities plan modules fun _ => false)", new := "(← impurities plan modules fun info => info matches .opaqueInfo _)"
+    check := "coverage" },
+  { file := lintFile, old := "if kept.any (·.render == problem.render) then kept else kept.push problem"
+    new := "kept.push problem", check := "rule impure" },
+  { file := lintFile, old := "  return impure ++ imports ++", new := "  return imports ++", check := "coverage" },
+  { file := lintFile, old := "  return (impure ++ claims.filterMap", new := "  return (claims.filterMap", check := "rule impure" },
+  { file := lintFile, old := "    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]"
+    new := "    pending := pending", check := "template" },
+  { file := statementFile
     old := "  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then"
     new := "  else if (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then", check := "coverage" },
-  { file := lintFile
+  { file := statementFile
     old := "  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then"
     new := "  else if false then", check := "coverage" },
-  { file := lintFile
+  { file := statementFile
     old := "  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then"
     new := "  else if false then", check := "rule impure" },
-  { file := lintFile, old := "(· matches .partialFixpoint)", new := "(fun _ => true)", check := "coverage" },
-  { file := lintFile, old := "    unless ← isWritten info.name do return none\n", new := "", check := "rule impure" },
+  { file := statementFile, old := "(· matches .partialFixpoint)", new := "(fun _ => true)", check := "coverage" },
+  { file := statementFile, old := "    unless ← isWritten info.name do return none\n", new := "", check := "rule impure" },
   { file := lintFile, old := "plan.owns module && !owned.contains module", new := "plan.owns module", check := "template" },
-  { file := lintFile, old := "if reached.contains name || info.isTheorem || !plan.inPackage env name then continue"
-    new := "if reached.contains name || !plan.inPackage env name then continue", check := "coverage" },
-  { file := lintFile, old := "  let runs := ((Compiler.getImplementedBy? env info.name).bind env.find?).getD info"
-    new := "  let runs := info", check := "coverage" },
-  { file := lintFile, old := "((env.find? (Compiler.mkUnsafeRecName runs.name)).getD runs).value?"
-    new := "runs.value?", check := "coverage" },
   { file := lintFile, old := "(implemented.filter (!reached.contains ·))", new := "(implemented.filter fun _ => false)"
     check := "rule unreached" },
   { file := lintFile, old := "if env.header.moduleNames.contains plan.solution then #[] else"

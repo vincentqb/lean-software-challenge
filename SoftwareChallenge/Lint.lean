@@ -4,13 +4,6 @@ namespace SoftwareChallenge
 
 open Lean Meta
 
-def compiled (env : Environment) (info : ConstantInfo) : Option Expr :=
-  let runs := ((Compiler.getImplementedBy? env info.name).bind env.find?).getD info
-  ((env.find? (Compiler.mkUnsafeRecName runs.name)).getD runs).value? (allowOpaque := true)
-
-def callees (env : Environment) (info : ConstantInfo) : Array Name :=
-  ((compiled env info).map (·.getUsedConstants)).getD #[]
-
 def reach (plan : Plan) (env : Environment) (roots : Array Name) : NameSet := Id.run do
   let mut pending := roots
   let mut reached : NameSet := {}
@@ -18,20 +11,10 @@ def reach (plan : Plan) (env : Environment) (roots : Array Name) : NameSet := Id
     let name := pending.back!
     pending := pending.pop
     let some info := env.find? name | continue
-    if reached.contains name || info.isTheorem || !plan.inPackage env name then continue
+    if reached.contains name || !plan.inPackage env name then continue
     reached := reached.insert name
-    pending := pending ++ callees env info
+    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]
   return reached
-
-def impurity (env : Environment) (unsafeParents : Array Name) (info : ConstantInfo) : Option String :=
-  if isExtern env info.name then some "@[extern]"
-  else if (Compiler.getImplementedBy? env info.name).isSome then some "@[implemented_by]"
-  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then some "unsafe"
-  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then
-    some "partial"
-  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then
-    some "partial_fixpoint"
-  else none
 
 structure Stated where
   kind : String
@@ -78,28 +61,22 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
     s!"Prove it without {used}, which `#print axioms {name}` traces"
 
 def purity (plan : Plan) (owned : Array Name) : MetaM (Array Problem) := do
-  let env ← getEnv
-  let declared ← (env.header.moduleNames.filter fun module => plan.owns module && !owned.contains module).flatMapM declaredIn
-  let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)
-  declared.filterMapM fun info => do
-    let some reason := impurity env unsafeParents info | return none
-    unless ← isWritten info.name do return none
-    let name := privateToUserName info.name
-    return some (lintProblem .impure (← plan.place info.name) s!"{name} is {reason}"
-      s!"so code that {plan.solution} imports does not run the Lean definition that the proofs are about"
-      s!"Define {name} in plain Lean, without {reason}")
+  let modules := (← getEnv).header.moduleNames.filter fun module => plan.owns module && !owned.contains module
+  return (← impurities plan modules fun _ => false).map fun (place, name, reason) => lintProblem .impure place
+    s!"{name} is {reason}" "so the code that runs is not the Lean definition that the proofs are about"
+    s!"Define {name} in plain Lean, without {reason}"
 
-def reachedFromMain (plan : Plan) (module : Name) : IO (Environment × NameSet) := do
+def reachedFromMain (plan : Plan) (owned : Array Name) (module : Name) : IO (Environment × NameSet × Array Problem) := do
   let env ← importEnv module
-  return (env, reach plan env #[`main])
+  return (env, reach plan env #[`main], ← inEnv env (purity plan owned))
 
-def unreached (plan : Plan) (implemented : Array Name) (program : Name) : IO (Array Problem) := do
-  let (env, reached) ← reachedFromMain plan program
+def unreached (plan : Plan) (owned implemented : Array Name) (program : Name) : IO (Array Problem) := do
+  let (env, reached, impure) ← reachedFromMain plan owned program
   let place ← inEnv env (plan.place `main)
   let imports := if env.header.moduleNames.contains plan.solution then #[] else #[lintProblem .unreached place
     s!"{program} does not import {plan.solution}" "so its main may run definitions other than the proved ones"
     s!"Import {plan.solution} in {program}, so that Lean refuses any second definition of a hole"]
-  return imports ++ (implemented.filter (!reached.contains ·)).map fun hole => lintProblem .unreached place
+  return impure ++ imports ++ (implemented.filter (!reached.contains ·)).map fun hole => lintProblem .unreached place
     s!"the main of {program} does not reach hole {hole}" "so the program does not run the code that is proved"
     s!"Make main compute through {hole}"
 
@@ -109,13 +86,13 @@ def proves (env : Environment) (claim : Name) (proof : Expr) : Bool :=
     | _ => false
 
 def decides (env : Environment) (claim name : Name) : Bool :=
-  ((env.find? name).bind (compiled env)).any fun value =>
+  ((env.find? name).bind (·.value?)).any fun value =>
     (value.find? fun e => e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)).isSome
 
-def untested (plan : Plan) (claims : Array Stated) : IO (Array Problem × Array String) := do
-  let (env, reached) ← match plan.tests with
-    | some root => reachedFromMain plan root
-    | none => pure (← mkEmptyEnvironment, {})
+def untested (plan : Plan) (owned : Array Name) (claims : Array Stated) : IO (Array Problem × Array String) := do
+  let (env, reached, impure) ← match plan.tests with
+    | some root => reachedFromMain plan owned root
+    | none => pure (← mkEmptyEnvironment, {}, #[])
   let runner := (plan.tests.map toString).getD "the lean_exe that testDriver names"
   let imported := fun (claim : Stated) => env.header.moduleNames.contains claim.module
   let testsOf := fun (claim : Stated) =>
@@ -123,7 +100,7 @@ def untested (plan : Plan) (claims : Array Stated) : IO (Array Problem × Array 
   let assumed := claims.map fun claim => match testsOf claim with
     | #[] => s!"{claim.info.name}, untested"
     | tests => s!"{claim.info.name}, tested by {", ".intercalate (tests.map toString).toList}"
-  return (claims.filterMap fun claim =>
+  return (impure ++ claims.filterMap fun claim =>
     if !imported claim then
       some (lintProblem .unreached claim.place s!"the tests do not import {claim.module}"
         s!"so they do not check the code that {claim.info.name} is about"
@@ -147,12 +124,12 @@ def lintStep (plan : Plan) : IO UInt32 := do
     return (challenge, (← stated "headline" challenge.headlines) ++ (← stated "kill" (challenge.kills.map (·.1))) ++
       (← stated "witness" (challenge.witnesses.map (·.1))) ++ (← stated "consistency theorem" challenge.consistent) ++
       (← stated "hole" challenge.holes) ++ (← stated "world claim" challenge.claims))
-  let (standings, impure, implemented) ← inEnv (← importEnv plan.solution) do
+  let (standings, implemented) ← inEnv (← importEnv plan.solution) do
     let implemented := challenge.holes.filter (isImplemented (← getEnv))
-    return (← stated.mapM (standing plan (standardAxioms ++ challenge.claims)), ← purity plan challenge.owned, implemented)
-  let (untestedClaims, assumed) ← untested plan (stated.filter (·.kind == "world claim"))
-  let problems := standings.filterMap id ++ impure ++ (← plan.programs.flatMapM (unreached plan implemented)) ++
-    untestedClaims
+    return (← stated.mapM (standing plan (standardAxioms ++ challenge.claims)), implemented)
+  let (untestedClaims, assumed) ← untested plan challenge.owned (stated.filter (·.kind == "world claim"))
+  let problems := (standings.filterMap id ++ (← plan.programs.flatMapM (unreached plan challenge.owned implemented)) ++
+    untestedClaims).foldl (fun kept problem => if kept.any (·.render == problem.render) then kept else kept.push problem) #[]
   let errors := problems.filter (·.rule != .pending)
   let pending := problems.filter (·.rule == .pending)
   let proved := [("headline", "headlines"), ("kill", "kills"), ("witness", "witnesses"),
