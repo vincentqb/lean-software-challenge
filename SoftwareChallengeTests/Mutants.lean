@@ -40,7 +40,7 @@ def mutants : List Mutant := [
   { file := statementFile, old := "entry.find? `lean | other", new := "some (Lake.Toml.Value.table' .missing entry) | other"
     check := "template" },
   { file := statementFile, old := "| other => some other", new := "| _ => none", check := "template" },
-  { file := statementFile, old := "some (name.toName, (fileMap.toPosition (ref.getPos?.getD 0)).line)"
+  { file := statementFile, old := "some (name.toName, (account.1.toPosition (ref.getPos?.getD 0)).line)"
     new := "some (name.toName, 0)", check := "rule formalization" },
   { file := statementFile, old := "let text ← if ← file.pathExists then IO.FS.readFile file else pure \"\""
     new := "let text ← IO.FS.readFile file", check := "template" },
@@ -187,9 +187,9 @@ def mutants : List Mutant := [
     old := "      IO.FS.writeFile (stepDir pkg / \"comparator.json\") (← IO.FS.readFile (pkg.dir / \"comparator.json\"))\n"
     new := "", check := "template" },
   { file := "SoftwareChallenge/Tests.lean", old := "unless decide P do throw", new := "unless true do throw"
-    check := "template" },
+    check := "claim externRuns" },
   { file := "SoftwareChallenge/Tests.lean", old := "return if failed == 0 then 0 else 1", new := "return 0"
-    check := "template" },
+    check := "claim externRuns" },
   { file := "SoftwareChallenge/Grade.lean", old := "let owned := (configs ++ facts.owned).map fun path =>"
     new := "let owned := configs.map fun path =>", check := "rule owned" },
   { file := "SoftwareChallenge/Grade.lean", old := "\"lean-toolchain\", \"comparator.json\",", new := "\"lean-toolchain\","

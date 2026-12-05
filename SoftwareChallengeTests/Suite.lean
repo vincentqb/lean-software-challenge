@@ -1,3 +1,4 @@
+import SoftwareChallengeTests.Claims
 import SoftwareChallengeTests.Guards
 import SoftwareChallengeTests.Mutants
 
@@ -34,13 +35,15 @@ def pool (jobs : Nat) (tasks : Array (IO Outcome)) : IO (Array Outcome) := do
 
 def seconds (ms : Nat) : String := s!"{ms / 1000}.{ms % 1000 / 100} s"
 
-def checks (rule : InductiveVal) : Array (String × (Context → Check String)) :=
+def ctorName (kind : InductiveVal) (index : Nat) : String := (kind.ctors[index]?.map (·.getString!)).getD kind.name.toString
+
+def checks (rule claim : InductiveVal) : Array (String × (Context → Check String)) :=
   let quiet := fun (check : Context → Check Unit) (context : Context) => do check context; return ""
   #[("grade", gradeRun), ("template", templateRun), ("coverage", quiet coverageRun),
     ("builtin lint", quiet builtinLintRun), ("grade stages", quiet stagesRun)] ++
-  fixtures.toArray.map fun fixture =>
-    let name := (rule.ctors[fixture.rule.ctorIdx]?.map (·.getString!)).getD "rule"
-    (s!"rule {name}", quiet (fixtureRun · fixture name))
+  fixtures.toArray.map (fun fixture => (s!"rule {ctorName rule fixture.rule.ctorIdx}",
+    quiet (fixtureRun · fixture (ctorName rule fixture.rule.ctorIdx)))) ++
+  probes.toArray.map fun (probed, probe) => (s!"claim {ctorName claim probed.ctorIdx}", quiet probe)
 
 def report (start : Nat) (outcomes : Array Outcome) : IO UInt32 := do
   for outcome in outcomes do
@@ -56,15 +59,19 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
   let start ← IO.monoMsNow
   let context : Context := { lsc, root := lsc / ".lake" / "build" / "tests" }
   IO.FS.createDirAll context.root
-  let env ← importModules #[{ module := `SoftwareChallenge.Problem }] {}
+  let env ← importModules #[{ module := `SoftwareChallengeTests.Claims }] {}
   let some (.inductInfo rule) := env.find? ``SoftwareChallenge.Rule | throw (.userError "SoftwareChallenge.Rule is missing")
-  let checks := checks rule
+  let some (.inductInfo claim) := env.find? ``Claim | throw (.userError "SoftwareChallengeTests.Claim is missing")
+  let checks := checks rule claim
+  let trusted := (List.range claim.ctors.length).filter fun index => !probes.any (·.1.ctorIdx == index)
   match mode with
   | [] =>
     let runs ← IO.asTask (prio := .dedicated) <| pool 6 (checks.map fun (name, check) => timed name (check context))
     let guards ← [timed s!"library within {lineBudget} lines" (withinBudget lsc *> pure ""),
       timed "no comments" (noComments lsc *> pure ""), timed "no dead code" (noDeadCode *> pure ""),
-      timed "one fixture per rule" (onePerRule rule *> pure "")].mapM id
+      timed "one fixture per rule" (onePerRule rule *> pure ""),
+      timed "formalization.toml lists every rule and claim" (accountMatches lsc rule claim *>
+        pure s!"trusted, with no probe: {", ".intercalate (trusted.map (ctorName claim))}")].mapM id
     report start ((← IO.ofExcept runs.get) ++ guards.toArray)
   | ["mutants"] =>
     report start (← pool 32 (mutants.toArray.mapIdx fun index mutant =>

@@ -1,11 +1,12 @@
 import Lean
+import SoftwareChallenge.Statement
 import SoftwareChallengeTests.Fixtures
 
 namespace SoftwareChallengeTests
 
 open Lean
 
-def lineBudget : Nat := 973
+def lineBudget : Nat := 975
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do
@@ -115,6 +116,19 @@ def noDeadCode : ExceptT String IO Unit := do
   let dead := (steps.filter (!gradeSeen.contains ·)) ++ (grade.filter (!stepsSeen.contains ·))
   unless dead.isEmpty do
     throw s!"no entry point or test reaches {dead.toList}, so they serve none of T1–T5; delete them"
+
+def accountMatches (lsc : System.FilePath) (rule claim : InductiveVal) : ExceptT String IO Unit := do
+  let account ← SoftwareChallenge.readAccount (lsc / "formalization.toml")
+  let wrong := [(`alignment, `statements, rule.ctors ++ claim.ctors), (`status, `axioms, claim.ctors)].flatMap
+    fun (part, key, expected) =>
+      let found := SoftwareChallenge.listed account part key
+      (expected.filter fun name => !found.any (·.1 == name)).map (s!"{part}.{key} does not list {·}") ++
+        (found.filter (!expected.contains ·.1)).toList.map fun (name, line) =>
+          s!"line {line}: {part}.{key} lists {name}, which is no constructor of {rule.name} or {claim.name}"
+  unless wrong.isEmpty do
+    throw s!"formalization.toml: {wrong}, so LSC's account differs from the rules and world claims that Lean holds. \
+      List each constructor of {rule.name} and {claim.name} in alignment.statements, and each of {claim.name} in \
+      status.axioms, then run `lake test`"
 
 def onePerRule (rule : InductiveVal) : ExceptT String IO Unit := do
   let counts := (List.range rule.ctors.length).map fun index =>

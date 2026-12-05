@@ -14,5 +14,7 @@
   surviving mutant marks code that no check needs: add a fixture that fails without it, or delete it.
 - Every message names the declaration, file, and line, says why it matters in one clause, gives the
   exact fix, and the command to run next.
-- Names and structure carry the meaning: no comments or doc comments in Lean code; a challenge's prose
-  is its `formalization.toml`.
+- Every world claim LSC rests on is a constructor of `SoftwareChallengeTests.Claim`, probed in `probes`
+  or trusted, and the root `formalization.toml` lists every `Rule` and `Claim`, which `lake test` checks.
+- Names and structure carry the meaning: no comments or doc comments in Lean code; prose lives only in
+  a `formalization.toml`, LSC's at the root and each challenge's beside its `Challenge.lean`.

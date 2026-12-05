@@ -1,0 +1,234 @@
+version = "v0.4"
+acknowledgements = "Palomar Registry and its comparator, Lean 4 and Lake."
+
+[project]
+name = "Lean Software Challenge"
+description = """
+LSC judges agent-written Lean software. It accepts a package only when T1 every target is proved, T2 the program \
+runs the proved code, T3 every assumption is named and tested, T4 every headline means something, and T5 the \
+statement is the owner's. The owner, in a copy of Examples/ConstantFolding, states each hole in Challenge.lean as \
+`def … := sorry` and each headline as `theorem … := by sorry`; kills each headline with \
+`theorem … : kill h (hole := wrong) := by sorry`, where wrong is a closed term the headline must reject; witnesses \
+each headline that has a hypothesis about a hole with `theorem … : witness h := by sorry`; declares native code only \
+as an `@[extern] opaque` in a module that Challenge.lean imports, each assumption about it as an axiom, and their \
+consistency as a theorem of Challenge.lean; describes the challenge and each target in formalization.toml; then runs \
+`lake build` and commits with comparator.json. The agent writes every module, programs and tests included, in plain \
+Lean; proves every target in Solution; has every program import Solution and compute through every hole; tests each \
+assumption with `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) \"…\"`; runs `lake lint`, \
+`lake test`, `lake comparator` and `lake exe grade <commit>`; and has an independent agent review each statement of \
+formalization.toml against Challenge.lean. Each refusal names the declaration, file and line, says why it matters, \
+and gives the exact fix and the command to run next. `kill` and `witness` are keywords wherever SoftwareChallenge \
+is imported."""
+authors = ["Vincent Quenneville-Bélair"]
+license = "none yet: the repository has no LICENSE file"
+responsible_maintainers = ["Vincent Quenneville-Bélair"]
+
+[classification]
+arxiv = ["cs.LO", "cs.SE"]
+msc2020 = ["68V15", "68N30"]
+
+[[sources]]
+title = "Palomar Registry: challenges stated in Lean with sorry, judged by the comparator, described by formalization.yaml v0.4"
+type = "software"
+location = "https://github.com/PalomarRegistry/PalomarTemplate"
+relationship = "adapts"
+note = """
+LSC adapts Palomar's challenges from theorems to programs: holes that a solution defines, kills and witnesses that \
+show each headline means something, world claims about native code that tests sample, and checks that the program \
+runs the proved code."""
+license = "unknown"
+author_endorsement = "not-contacted"
+
+[status]
+scope = """
+Guaranteed of every package that `lake exe grade` accepts: T1 to T5, each through the rules in alignment. Assumed: \
+the world claims in axioms, each described in alignment, of which `lake test` probes externRuns, namesAreUnique and \
+comparatorReplays and trusts the rest. Not claimed: that headlines say what the owner means; that each kill's wrong \
+implementation is one the headline must rule out; that world claims hold beyond the inputs their tests sample; that a \
+program uses the proved functions as intended, beyond its main reaching every hole; or anything about a package whose \
+agent forges rather than errs, such as with a Decidable instance that lies or an edit outside grade."""
+sorry_count = 0
+sorry_in_definitions = 0
+axioms = ["SoftwareChallengeTests.Claim.kernelChecks", "SoftwareChallengeTests.Claim.compiledAsDefined",
+  "SoftwareChallengeTests.Claim.toolsWork", "SoftwareChallengeTests.Claim.externRuns",
+  "SoftwareChallengeTests.Claim.namesAreUnique", "SoftwareChallengeTests.Claim.comparatorReplays"]
+
+[automation]
+spend_usd = "not tracked"
+notes = """
+A person directs; agents write the library, its fixtures and its mutants; each change passes `lake build`, \
+`lake lint`, `lake test` and `lake test -- mutants`."""
+
+[[automation.methods]]
+method = "agent"
+models = ["Claude"]
+framework = "Claude Code"
+tool_setup = "Lean 4 and Lake, with the checks of this repository"
+prompting_notes = "n/a"
+
+[automation.methods.cost]
+wall_time = "not tracked"
+spend_usd = "not tracked"
+hardware = "local machine"
+
+[fidelity]
+divergences = """
+Palomar judges a theorem and LSC judges a program with its theorems, so LSC adds holes, kills, witnesses, world \
+claims and the checks that the program runs the proved code. Its challenges write formalization.yaml v0.4 as TOML, \
+and `lake build`, not only a reviewer, checks that a challenge's formalization.toml lists exactly its targets and \
+world claims."""
+
+[review]
+status = "self-assessed"
+reviewers = ["Vincent Quenneville-Bélair", "Claude, as an agent reviewer"]
+notes = """
+Each round tries to build a package in which an honest mistake breaks one of T1 to T5 and that LSC accepts. Each one \
+found becomes the fixture of a rule, and each check gets a mutant that `lake test -- mutants` runs. LSC is done when a \
+round finds none. The round of 2026-12-05 found an owner's @[extern] def, whose Lean body the proofs use while the \
+program runs its native code; the native rule now refuses it."""
+
+[alignment]
+namespace = "SoftwareChallenge"
+
+[[alignment.statements]]
+source = "T1 every target is proved"
+lean = "SoftwareChallenge.Rule.pending"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake lint"
+note = "Reports a hole or target that Solution lacks, states differently, or proves with sorry."
+
+[[alignment.statements]]
+source = "T1 every target is proved"
+lean = "SoftwareChallenge.Rule.axiomUsed"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake lint"
+note = """
+Refuses a target that uses an axiom comparator.json does not permit, and a consistency theorem that uses a world \
+claim."""
+
+[[alignment.statements]]
+source = "T2 the program runs the proved code"
+lean = "SoftwareChallenge.Rule.native"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake build"
+note = """
+Refuses, in the owner's modules, @[extern] on anything but an opaque, and any @[implemented_by], unsafe, partial or \
+partial_fixpoint declaration, so native code runs only through an @[extern] opaque that axioms describe."""
+
+[[alignment.statements]]
+source = "T2 the program runs the proved code"
+lean = "SoftwareChallenge.Rule.impure"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake lint"
+note = """
+Refuses any @[extern], @[implemented_by], unsafe, partial or partial_fixpoint declaration in every other module of \
+the package, programs and tests included."""
+
+[[alignment.statements]]
+source = "T2 the program runs the proved code"
+lean = "SoftwareChallenge.Rule.unreached"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake lint"
+note = """
+Refuses a program that does not import Solution or whose main does not reach every hole, and tests that do not \
+import the module of a world claim."""
+
+[[alignment.statements]]
+source = "T3 every assumption is named and tested"
+lean = "SoftwareChallenge.Rule.consistent"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake build"
+note = "Refuses world claims with no theorem of Challenge.lean stating that some functions satisfy them all."
+
+[[alignment.statements]]
+source = "T3 every assumption is named and tested"
+lean = "SoftwareChallenge.Rule.untested"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake lint"
+note = "Refuses a world claim that no test run by `lake test` decides through SoftwareChallenge.holds."
+
+[[alignment.statements]]
+source = "T4 every headline means something"
+lean = "SoftwareChallenge.Rule.kill"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake build"
+note = """
+Refuses a headline with no kill, a kill of anything but a headline, a kill that replaces anything but a hole, and a \
+hole that no kill replaces."""
+
+[[alignment.statements]]
+source = "T4 every headline means something"
+lean = "SoftwareChallenge.Rule.witness"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake build"
+note = """
+Refuses a headline that has a hypothesis about a hole and no witness, a witness of any other theorem, and a \
+hypothesis about a hole nested in a conclusion."""
+
+[[alignment.statements]]
+source = "T4 every headline means something"
+lean = "SoftwareChallenge.Rule.formalization"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake build"
+note = """
+Refuses a formalization.toml whose alignment.statements or status.axioms differ from the targets and world claims of \
+Challenge.lean, so the account that reviewers audit covers exactly what Lean checks."""
+
+[[alignment.statements]]
+source = "T5 the statement is the owner's"
+lean = "SoftwareChallenge.Rule.owned"
+module = "SoftwareChallenge.Problem"
+status = "checked by lake exe grade"
+note = """
+Refuses a candidate that changes the owner's modules, comparator.json, formalization.toml or the package \
+configuration."""
+
+[[alignment.statements]]
+source = "world claim"
+lean = "SoftwareChallengeTests.Claim.kernelChecks"
+module = "SoftwareChallengeTests.Claims"
+status = "trusted"
+note = "Lean's kernel accepts only theorems that hold."
+
+[[alignment.statements]]
+source = "world claim"
+lean = "SoftwareChallengeTests.Claim.compiledAsDefined"
+module = "SoftwareChallengeTests.Claims"
+status = "trusted"
+note = """
+Lean's compiler and runtime compute each declaration's kernel definition, except for one that is @[extern], \
+@[implemented_by], unsafe, partial or partial_fixpoint; the template's program printing 5 samples it."""
+
+[[alignment.statements]]
+source = "world claim"
+lean = "SoftwareChallengeTests.Claim.toolsWork"
+module = "SoftwareChallengeTests.Claims"
+status = "trusted"
+note = "Lake, git and the C toolchain do what they document."
+
+[[alignment.statements]]
+source = "world claim"
+lean = "SoftwareChallengeTests.Claim.externRuns"
+module = "SoftwareChallengeTests.Claims"
+status = "probed by lake test"
+note = """
+An @[extern] opaque runs its native symbol, so a test of a world claim checks the native code: with lean_nat_sub in \
+place of lean_nat_add, the template's tests fail."""
+
+[[alignment.statements]]
+source = "world claim"
+lean = "SoftwareChallengeTests.Claim.namesAreUnique"
+module = "SoftwareChallengeTests.Claims"
+status = "probed by lake test"
+note = """
+Lean refuses a second declaration of a name, so a program that imports Solution runs Solution's holes: a module that \
+imports Solution and declares ConstantFolding.fold does not build."""
+
+[[alignment.statements]]
+source = "world claim"
+lean = "SoftwareChallengeTests.Claim.comparatorReplays"
+module = "SoftwareChallengeTests.Claims"
+status = "probed by lake test"
+note = """
+The comparator accepts a Solution only if its targets have Challenge's statements over Challenge's definitions and use \
+only permitted axioms: it refuses a Solution whose Expr.lean differs from Challenge's, which `lake lint` accepts."""

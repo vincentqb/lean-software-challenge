@@ -30,13 +30,14 @@ def fixtureRun (context : Context) (fixture : Fixture) (name : String) : Check U
   unless fixture.candidate.isEmpty do committed dir fixture.candidate
   discard <| step dir fixture.command fixture.code fixture.says
 
-def comparatorIn (dir : System.FilePath) : Check String := do
+def comparatorIn (dir : System.FilePath) (code : UInt32 := 0) (says : List String := ["Your solution is okay!"]) :
+    Check String := do
   let mut ran ← lakeIn dir #["comparator"]
   for _ in [0:3] do
     unless ran.code != 0 && ran.output.contains "bwrap: Can't bind mount" do break
     IO.sleep 20000
     ran ← lakeIn dir #["comparator"]
-  ExceptT.mk (pure (expect ran s!"`lake comparator` in {dir}" 0 ["Your solution is okay!"]))
+  ExceptT.mk (pure (expect ran s!"`lake comparator` in {dir}" code says))
   return ran.output
 
 def lastLines (output : String) (count : Nat) : String :=
@@ -52,8 +53,6 @@ def templateRun (context : Context) : Check String := do
   let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
   let compared ← comparatorIn dir
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
-  (Edit.replace "ConstantFolding/Native.lean" "lean_nat_add" "lean_nat_sub").apply dir
-  discard <| step dir #["test"] 1 ["addAgrees (2 ^ 70) (2 ^ 70) does not hold", "Tests: 0 of 2 passed"]
   (Edit.replace "ConstantFolding/Native.lean" "axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
   (Edit.replace challenge "theorem addAgrees_consistent :\n    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), \
     nativeAdd a b = a + b := by\n  sorry\n\n" "").apply dir

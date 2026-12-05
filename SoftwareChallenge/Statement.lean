@@ -161,22 +161,24 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
       s!"State `theorem world_consistent : {← shown expected} := by sorry` in {plan.challenge.file}")
   return problems
 
-def listed (fileMap : FileMap) (table : Lake.Toml.Table) (part key : Name) : Array (Name × Nat) :=
+def readAccount (file : System.FilePath) : IO (FileMap × Lake.Toml.Table) := do
+  let text ← if ← file.pathExists then IO.FS.readFile file else pure ""
+  match ← (Lake.Toml.loadToml (Parser.mkInputContext text file.toString)).toBaseIO with
+  | .ok table => return (FileMap.ofString text, table)
+  | .error log => throw (.userError ("\n".intercalate (← log.toList.mapM (·.toString))))
+
+def listed (account : FileMap × Lake.Toml.Table) (part key : Name) : Array (Name × Nat) :=
   let named := fun | Lake.Toml.Value.table' _ entry => entry.find? `lean | other => some other
-  match (table.find? part).bind fun | .table' _ inner => inner.find? key | _ => none with
+  match (account.2.find? part).bind fun | .table' _ inner => inner.find? key | _ => none with
   | some (.array _ values) => values.filterMap fun value => match named value with
-    | some (.string ref name) => some (name.toName, (fileMap.toPosition (ref.getPos?.getD 0)).line)
+    | some (.string ref name) => some (name.toName, (account.1.toPosition (ref.getPos?.getD 0)).line)
     | _ => none
   | _ => #[]
 
 def formalizationProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
-  let file := System.FilePath.mk plan.packageDir / "formalization.toml"
-  let text ← if ← file.pathExists then IO.FS.readFile file else pure ""
-  let table ← match ← (Lake.Toml.loadToml (Parser.mkInputContext text file.toString)).toBaseIO with
-    | .ok table => pure table
-    | .error log => throwError ("\n".intercalate (← log.toList.mapM (·.toString)))
+  let account ← readAccount (System.FilePath.mk plan.packageDir / "formalization.toml")
   let check := fun (part key : Name) (noun : String) (expected : Array Name) => do
-    let listed := listed (FileMap.ofString text) table part key
+    let listed := listed account part key
     let problem := fun place what why fix => { rule := .formalization, place, what, why, fix, next := "lake build" : Problem }
     let missing ← (expected.filter fun name => !listed.any (·.1 == name)).mapM fun name => do
       return problem (← plan.place name) s!"{part}.{key} in formalization.toml does not list {name}, one of the {noun}"
