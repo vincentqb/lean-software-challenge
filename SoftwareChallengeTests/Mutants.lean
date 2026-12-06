@@ -32,12 +32,25 @@ def mutants : List Mutant := [
     new := "none", check := "rule kill" },
   { file := statementFile, old := "    unless challenge.replaced.any (·.2.2 == hole) do", new := "    unless true do"
     check := "rule kill" },
-  { file := statementFile, old := "    if ← nestsHypothesis challenge.holes (← typeOf headline) then"
+  { file := statementFile, old := "    if ← nestsHypothesis plan challenge.holes (← typeOf headline) then"
     new := "    if false then", check := "rule witness" },
-  { file := statementFile, old := ".forallE _ type _ _ => aboutHole type", new := ".forallE _ _ _ _ => true"
+  { file := statementFile, old := ".forallE _ type _ _, _ => aboutHole type", new := ".forallE _ _ _ _, _ => true"
     check := "coverage" },
-  { file := statementFile, old := "forallTelescopeReducing headline", new := "forallTelescope headline"
+  { file := statementFile, old := "    return typed || hides (← getEnv) (plan.inPackage (← getEnv)) aboutHole [] conclusion"
+    new := "    return typed", check := "rule witness" },
+  { file := statementFile, old := "!seen.contains info.name && owned", new := "owned", check := "rule witness" },
+  { file := statementFile, old := " && owned info.name && ", new := " && ", check := "coverage" },
+  { file := statementFile, old := " && info.type.getForallBody.isProp &&", new := " &&", check := "coverage" },
+  { file := statementFile, old := "    | .defnInfo definition => [definition.value.beta args]"
+    new := "    | .defnInfo _ => []", check := "rule witness" },
+  { file := statementFile, old := "    | .inductInfo induct => induct.ctors.flatMap", new := "    | .inductInfo induct => [].flatMap"
     check := "rule witness" },
+  { file := statementFile, old := "fieldTypes ((args.toList.take induct.numParams).foldl (·.bindingBody!.instantiate1 ·) ctor.type)"
+    new := "fieldTypes ctor.type", check := "rule witness" },
+  { file := statementFile, old := "  | .forallE _ type body _ => type :: fieldTypes body"
+    new := "  | .forallE _ type _ _ => [type]", check := "rule witness" },
+  { file := statementFile, old := "forallTelescopeReducing headline", new := "forallTelescope headline"
+    check := "coverage" },
   { file := statementFile, old := "aboutHole (← inferType binder) && !(← isProp (← inferType binder))", new := "false"
     check := "rule witness" },
   { file := statementFile, old := " && !(← isProp (← inferType binder))", new := "", check := "template" },

@@ -108,7 +108,10 @@ the theorem that the world claims are consistent, since each twin satisfies its 
 accepts @[implemented_by], @[export] and @[init] beside @[extern] on one opaque, now refused by native. It also \
 found a kill that replaces two holes, so that a hole its headline does not constrain counts as killed, now refused by \
 kill; and a noncomputable main, for which the linker takes lean4export's main, so that the program prints its \
-metadata and `lake test` runs no test, now refused by impure."""
+metadata and `lake test` runs no test, now refused by impure; and a hypothesis about a hole hidden in a structure, \
+which witness did not see, as it read only the definitions at a headline's head; witness now reads the owner's \
+predicates wherever they occur in a conclusion, which also refuses one hidden in an inductive predicate or in a \
+definition inside a conjunction."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -196,7 +199,8 @@ status = "checked by lake build"
 note = """
 Refuses a headline that has a hypothesis about a hole and no witness, a witness of any other theorem, and a \
 hypothesis about a hole nested in a conclusion or in the type of a binder that is not a proposition, reading each \
-headline through the definitions and lets at its head."""
+headline through the definitions and lets at its head, and its conclusion through the owner's predicates, the \
+definitions, structures and inductive types in Prop of the package, wherever they occur."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"

@@ -62,15 +62,24 @@ def fixtures : List Fixture := [
         hypothesis about a hole",
       "headline ConstantFolding.fold_normal_and_lit states a hypothesis about a hole inside its conclusion",
       "headline ConstantFolding.fold_keeps has no witness",
-      "headline ConstantFolding.fold_ranges states a hypothesis about a hole inside its conclusion or the type of a binder"]
+      "headline ConstantFolding.fold_ranges states a hypothesis about a hole inside its conclusion or the type of a binder",
+      "headline ConstantFolding.fold_reads states a hypothesis about a hole inside its conclusion",
+      "headline ConstantFolding.fold_normal_keeps states a hypothesis about a hole inside its conclusion"]
     edits := [.replace challenge "witness fold_keeps_literal :=" "witness fold_keeps_literal_rejects_zero :=",
       .replace challenge "end ConstantFolding" "theorem fold_lit_zero : witness fold_normalizes := by\n  sorry\n\n\
         theorem fold_normal_and_lit (e : Expr) :\n    normal (fold e) = true ∧ ∀ n m, fold (.lit n) = .var m → n = 7 := by\n  \
         sorry\n\ntheorem fold_normal_and_lit_rejects_identity : kill fold_normal_and_lit (fold := id) := by\n  sorry\n\n\
-        theorem fold_keeps : Keeps fold := by\n  sorry\n\ntheorem fold_ranges : Ranges fold := by\n  sorry\n\nend ConstantFolding",
+        theorem fold_keeps : Keeps fold := by\n  sorry\n\ntheorem fold_ranges : Ranges fold := by\n  sorry\n\n\
+        theorem fold_reads : Reads fold := by\n  sorry\n\n\
+        theorem fold_normal_keeps (e : Expr) : normal (fold e) = true ∧ Keeps fold := by\n  sorry\n\n\
+        theorem fold_literals (e : Expr) (h : closed e = true) : Literals (fold e) := by\n  sorry\n\nend ConstantFolding",
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[expose] def Keeps (f : Expr → Expr) : Prop := \
         ∀ n m, f (.lit n) = .lit m → m = n\n\n@[expose] def Ranges (f : Expr → Expr) : Prop :=\n  \
-        ∀ (e : Expr) (i : Fin (eval (fun _ => 0) (f e) + 1)), i.val ≤ eval (fun _ => 0) (f e)\n\nend ConstantFolding"] },
+        ∀ (e : Expr) (i : Fin (eval (fun _ => 0) (f e) + 1)), i.val ≤ eval (fun _ => 0) (f e)\n\n\
+        structure Reads (f : Expr → Expr) : Prop where\n  total : f (.lit 0) = .lit 0\n  \
+        reads : ∀ n m, f (.lit n) = .lit m → m = n\n\ninductive Literals : Expr → Prop where\n  \
+        | lit (n : Nat) : Literals (.lit n)\n  | add (a b : Expr) : Literals a → Literals b → Literals (.add a b)\n\n\
+        end ConstantFolding"] },
   { rule := .native, command := statement, code := 1
     says := ["ConstantFolding/Native.lean:7: ConstantFolding.nativeAdd is @[extern], so the program may run other code \
         than the proofs and axioms describe", "ConstantFolding.countdown is partial",
@@ -312,10 +321,33 @@ theorem fold_leaves_no_literal_sum (e : Expr) (a b : Nat) (h : fold e = .add (.l
 theorem fold_leaves_no_literal_sum_rejects_identity : kill fold_leaves_no_literal_sum (fold := id) := by
   sorry
 
+theorem fold_literal_iff (e : Expr) (h : closed e = true) :
+    (∃ n, fold e = .lit n) ↔ literalsNormal fold 3 = true := by
+  sorry
+
+theorem fold_literal_iff_rejects_identity : kill fold_literal_iff (fold := id) := by
+  sorry
+
+theorem fold_keeps_literals : keepsLiterals fold := by
+  sorry
+
+theorem fold_keeps_literals_rejects_zero : kill fold_keeps_literals (fold := fun _ => Expr.lit 0) := by
+  sorry
+
+theorem fold_keeps_literals_applies : witness fold_keeps_literals := by
+  sorry
+
 theorem fold_preserves_meaning_rejects_constant",
+  .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[expose] def literalsNormal (f : Expr → Expr) (k : Nat) : Bool :=
+  decide (∀ n, n < k → closed (f (.lit n)) = true → normal (f (.lit n)) = true)
+
+@[expose] def keepsLiterals (f : Expr → Expr) : Prop := ∀ n m, f (.lit n) = .lit m → m = n
+
+end ConstantFolding",
   .replace account "not vacuous.\"\n" ("not vacuous.\"\n" ++ String.join (["fold_normal_everywhere", "fold_agrees",
     "fold_leaves_no_literal_sum", "fold_normal_everywhere_rejects_constant", "fold_agrees_rejects_constant",
-    "fold_leaves_no_literal_sum_rejects_identity"].map (s!"\n[[alignment.statements]]\nlean = \"ConstantFolding.{·}\"\n"))),
+    "fold_leaves_no_literal_sum_rejects_identity", "fold_literal_iff", "fold_literal_iff_rejects_identity",
+    "fold_keeps_literals", "fold_keeps_literals_rejects_zero", "fold_keeps_literals_applies"].map (s!"\n[[alignment.statements]]\nlean = \"ConstantFolding.{·}\"\n"))),
   .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
   ⟨normal_fold e, fun env => fold_preserves_meaning env e⟩
@@ -343,6 +375,24 @@ theorem fold_leaves_no_literal_sum_rejects_identity :
     ¬ ∀ (e : Expr) (a b : Nat), id e = .add (.lit a) (.lit b) → False :=
   fun h => h (.add (.lit 0) (.lit 0)) 0 0 rfl
 
+theorem fold_literal_iff (e : Expr) (h : closed e = true) :
+    (∃ n, fold e = .lit n) ↔ literalsNormal fold 3 = true :=
+  ⟨fun _ => by simp [literalsNormal, normal_fold], fun _ => fold_eq_lit_of_closed e h⟩
+
+theorem fold_literal_iff_rejects_identity :
+    ¬ ∀ (e : Expr), closed e = true → ((∃ n, id e = .lit n) ↔ literalsNormal id 3 = true) :=
+  fun h => match (h (.add (.lit 0) (.lit 0)) rfl).2 (by decide) with
+    | ⟨_, h⟩ => Expr.noConfusion h
+
+theorem fold_keeps_literals : keepsLiterals fold := fold_keeps_literal
+
+theorem fold_keeps_literals_rejects_zero : kill fold_keeps_literals (fold := fun _ => Expr.lit 0) := by
+  intro h
+  exact absurd (h 1 0 rfl) (by decide)
+
+theorem fold_keeps_literals_applies : witness fold_keeps_literals :=
+  ⟨0, 0, fold_eq_self_of_normal _ rfl⟩
+
 end ConstantFolding"]
 
 def stages : List (String × List Edit) := [
@@ -355,6 +405,6 @@ def coverageSays : List String := [
   "Scratch.lean:1: Scratch does not import ConstantFolding.Solution", "the main of Scratch does not reach hole ConstantFolding.fold",
   "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
   "Helpers.external is @[extern]",
-  "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses"]
+  "Proved: 11 of 11 headlines, 11 of 11 kills, 2 of 2 witnesses"]
 
 end SoftwareChallengeTests

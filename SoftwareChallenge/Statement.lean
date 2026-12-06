@@ -59,11 +59,29 @@ def killFix (headline hole : Name) : String :=
   s!"Add `theorem {headline.getString!}_rejects : kill {headline} ({hole} := …) := by sorry`, with … a closed term \
     the headline rejects"
 
-def nestsHypothesis (holes : Array Name) (headline : Expr) : MetaM Bool :=
+def fieldTypes : Expr → List Expr
+  | .forallE _ type body _ => type :: fieldTypes body
+  | _ => []
+
+partial def hides (env : Environment) (owned : Name → Bool) (aboutHole : Expr → Bool) (seen : List Name) (expr : Expr) :
+    Bool :=
+  (expr.find? fun sub => match sub, sub.getAppFn.constName?.bind env.find? with
+    | .forallE _ type _ _, _ => aboutHole type
+    | _, some info => !seen.contains info.name && owned info.name && info.type.getForallBody.isProp &&
+      (meaning info sub.getAppArgs).any (hides env owned aboutHole (info.name :: seen))
+    | _, none => false).isSome
+where
+  meaning (info : ConstantInfo) (args : Array Expr) : List Expr := match info with
+    | .defnInfo definition => [definition.value.beta args]
+    | .inductInfo induct => induct.ctors.flatMap fun ctor => ((env.find? ctor).map fun ctor =>
+      fieldTypes ((args.toList.take induct.numParams).foldl (·.bindingBody!.instantiate1 ·) ctor.type)).getD []
+    | _ => []
+
+def nestsHypothesis (plan : Plan) (holes : Array Name) (headline : Expr) : MetaM Bool :=
   forallTelescopeReducing headline fun binders conclusion => do
     let aboutHole := fun (type : Expr) => type.getUsedConstants.any holes.contains
     let typed ← binders.anyM fun binder => return aboutHole (← inferType binder) && !(← isProp (← inferType binder))
-    return typed || (conclusion.find? fun | .forallE _ type _ _ => aboutHole type | _ => false).isSome
+    return typed || hides (← getEnv) (plan.inPackage (← getEnv)) aboutHole [] conclusion
 
 def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
   let problem := fun (rule : Rule) (name : Name) (what why fix : String) => do
@@ -130,7 +148,7 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
       problems := problems.push (← problem .kill hole s!"no kill replaces hole {hole}"
         "so nothing shows that the headlines reject a wrong implementation of it" fix)
   for headline in challenge.headlines do
-    if ← nestsHypothesis challenge.holes (← typeOf headline) then
+    if ← nestsHypothesis plan challenge.holes (← typeOf headline) then
       problems := problems.push (← problem .witness headline s!"headline {headline} states a hypothesis about a hole \
         inside its conclusion or the type of a binder" "so no witness shows that it can hold"
         "State each such hypothesis as `(h : …)` before the colon, over binders whose types mention no hole, in a \
