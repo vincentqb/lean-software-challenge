@@ -1,5 +1,5 @@
 import Lake.Toml.Load
-import SoftwareChallenge.Plan
+import SoftwareChallenge.Runs
 import SoftwareChallenge.Problem
 
 namespace SoftwareChallenge
@@ -20,37 +20,9 @@ structure Challenge where
 
 def standardAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound]
 
-def declaredIn (module : Name) : MetaM (Array ConstantInfo) := do
-  let env ← getEnv
-  let some index := env.getModuleIdx? module | return #[]
-  let found := env.header.moduleData[index.toNat]!.constNames.filterMap env.find?
-  let lines ← found.mapM (lineOf ·.name)
-  return ((found.zip lines).qsort (·.2 < ·.2)).map (·.1)
-
 def isHole : ConstantInfo → Bool
   | .defnInfo info => info.value.hasSorry
   | _ => false
-
-def impurity (env : Environment) (written : Bool) (info : ConstantInfo) : Option String :=
-  if info.isUnsafe then some "unsafe"
-  else if !written then none
-  else if isExtern env info.name then some "@[extern]"
-  else if (Compiler.getImplementedBy? env info.name).isSome then some "@[implemented_by]"
-  else if hasInitAttr env info.name then some "@[init]"
-  else if info matches .opaqueInfo _ then some "partial or opaque"
-  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then
-    some "partial_fixpoint"
-  else none
-
-def impurities (plan : Plan) (modules : Array Name) (judge : ConstantInfo → Option String → MetaM (Option String)) :
-    MetaM (Array (String × Name × String)) := do
-  let env ← getEnv
-  (← modules.flatMapM declaredIn).filterMapM fun info => do
-    let written ← isWritten info.name
-    let some reason ← judge info (impurity env written info) | return none
-    let name := if written then info.name else info.name.getPrefix
-    unless ← isWritten name do return none
-    return some (← plan.place name, privateToUserName name, reason)
 
 def typeOf (name : Name) : MetaM Expr := return (← getConstInfo name).type
 
@@ -124,7 +96,7 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
     if ← statesResult info.type then return some "an @[extern] opaque whose result type states a proposition or \
       depends on an argument"
     return none
-  for (place, name, reason) in ← impurities plan challenge.owned native do
+  for (place, name, reason) in ← overrides plan challenge.owned native do
     problems := problems.push
       { rule := .native, place, what := s!"{name} is {reason}", next := "lake build"
         why := "so the program may run other code than the proofs and axioms describe"

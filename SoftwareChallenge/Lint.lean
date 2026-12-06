@@ -4,18 +4,6 @@ namespace SoftwareChallenge
 
 open Lean Meta
 
-def reach (plan : Plan) (env : Environment) (roots : Array Name) : NameSet := Id.run do
-  let mut pending := roots
-  let mut reached : NameSet := {}
-  while !pending.isEmpty do
-    let name := pending.back!
-    pending := pending.pop
-    let some info := env.find? name | continue
-    if reached.contains name || !plan.inPackage env name then continue
-    reached := reached.insert name
-    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]
-  return reached
-
 structure Stated where
   kind : String
   info : ConstantInfo
@@ -62,7 +50,7 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
 
 def purity (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
   let modules := (← getEnv).header.moduleNames.filter fun module => plan.owns module && !challenge.owned.contains module
-  let impure := (← impurities plan modules fun _ reason => pure reason).map fun (place, name, reason) => lintProblem .impure place
+  let impure := (← overrides plan modules fun _ reason => pure reason).map fun (place, name, reason) => lintProblem .impure place
     s!"{name} is {reason}" "so the code that runs is not the Lean definition that the proofs are about"
     s!"Define {name} in plain Lean, without {reason}{if reason.startsWith "partial" then ", by structural or \
       well-founded recursion, or, in IO, with a `repeat` or `while` loop" else ""}"
@@ -140,9 +128,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
   let (standings, implemented, unimported, loops) ← inEnv (← importEnv plan.solution) do
     let env ← getEnv
     let implemented := challenge.holes.filter (isImplemented env)
-    let looping := (reach plan env implemented).toArray.filter fun name =>
-      ((env.find? name).bind (·.value?)).any (·.getUsedConstants.contains ``Lean.Loop)
-    let loops ← looping.mapM fun name => do
+    let loops ← (loopsReached plan env implemented).mapM fun name => do
       return lintProblem .impure (← plan.place name) s!"{privateToUserName name}, which a hole runs, loops with `repeat` \
         or `while`" "so core runs it as a partial loop, which no proof shows ends" s!"Compute {privateToUserName name} \
         by structural or well-founded recursion, or with `for … in` over a list or range"

@@ -52,6 +52,13 @@ def Plan.place (plan : Plan) (name : Name) : CoreM String := do
 def isWritten (name : Name) : CoreM Bool := do
   return (← findDeclarationRangesCore? name).any fun ranges => ranges.range != ranges.selectionRange
 
+def declaredIn (module : Name) : MetaM (Array ConstantInfo) := do
+  let env ← getEnv
+  let some index := env.getModuleIdx? module | return #[]
+  let found := env.header.moduleData[index.toNat]!.constNames.filterMap env.find?
+  let lines ← found.mapM (lineOf ·.name)
+  return ((found.zip lines).qsort (·.2 < ·.2)).map (·.1)
+
 def shown (expr : Expr) : MetaM String := do
   return (← withOptions (·.setBool `pp.funBinderTypes true) (ppExpr expr)).pretty 10000
 

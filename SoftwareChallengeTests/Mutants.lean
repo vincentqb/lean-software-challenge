@@ -12,6 +12,8 @@ def statementFile : String := "SoftwareChallenge/Statement.lean"
 
 def lintFile : String := "SoftwareChallenge/Lint.lean"
 
+def runsFile : String := "SoftwareChallenge/Runs.lean"
+
 def attributesFile : String := "SoftwareChallenge/Attributes.lean"
 
 def mutants : List Mutant := [
@@ -108,21 +110,21 @@ def mutants : List Mutant := [
     new := "return (axioms.find? fun _ => false).map fun used =>", check := "rule axiomUsed" },
   { file := lintFile, old := "let allowed := if stated.kind == \"consistency theorem\" then standardAxioms else permitted"
     new := "let allowed := permitted", check := "rule axiomUsed" },
-  { file := statementFile, old := "  else if isExtern env info.name then some \"@[extern]\""
+  { file := runsFile, old := "  else if isExtern env info.name then some \"@[extern]\""
     new := "  else if false then some \"@[extern]\"", check := "coverage" },
-  { file := statementFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""
+  { file := runsFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""
     new := "  else if false then some \"@[implemented_by]\"", check := "rule impure" },
-  { file := statementFile, old := "  if info.isUnsafe then some \"unsafe\"", new := "  if false then some \"unsafe\""
+  { file := runsFile, old := "  if info.isUnsafe then some \"unsafe\"", new := "  if false then some \"unsafe\""
     check := "rule impure" },
-  { file := statementFile, old := "  else if !written then none\n", new := "", check := "rule impure" },
-  { file := statementFile, old := "  else if hasInitAttr env info.name then some \"@[init]\""
+  { file := runsFile, old := "  else if !written then none\n", new := "", check := "rule impure" },
+  { file := runsFile, old := "  else if hasInitAttr env info.name then some \"@[init]\""
     new := "  else if false then some \"@[init]\"", check := "rule impure" },
-  { file := statementFile, old := "  else if info matches .opaqueInfo _ then some \"partial or opaque\""
+  { file := runsFile, old := "  else if info matches .opaqueInfo _ then some \"partial or opaque\""
     new := "  else if false then some \"partial or opaque\"", check := "rule impure" },
-  { file := statementFile, old := "let name := if written then info.name else info.name.getPrefix"
+  { file := runsFile, old := "let name := if written then info.name else info.name.getPrefix"
     new := "let name := info.name", check := "rule impure" },
-  { file := statementFile, old := "    unless ← isWritten name do return none\n", new := "", check := "template" },
-  { file := statementFile, old := "privateToUserName name, reason)", new := "name, reason)", check := "rule impure" },
+  { file := runsFile, old := "    unless ← isWritten name do return none\n", new := "", check := "template" },
+  { file := runsFile, old := "privateToUserName name, reason)", new := "name, reason)", check := "rule impure" },
   { file := statementFile, old := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason"
     new := "    unless isExtern env info.name do return reason", check := "rule native" },
   { file := statementFile, old := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason"
@@ -133,7 +135,7 @@ def mutants : List Mutant := [
   { file := statementFile
     old := "(← result.getUsedConstants.anyM fun name => return (← typeOf name).getForallBody.isProp)", new := "false"
     check := "rule native" },
-  { file := statementFile, old := "impurities plan challenge.owned native", new := "impurities plan #[] native"
+  { file := statementFile, old := "overrides plan challenge.owned native", new := "overrides plan #[] native"
     check := "rule native" },
   { file := lintFile
     old := "unless (← isWritten info.name) && !(challenge.holes ++ challenge.targets).contains info.name do return none"
@@ -146,10 +148,10 @@ def mutants : List Mutant := [
     new := "(used.find? fun _ => false)", check := "rule axiomUsed" },
   { file := lintFile, old := "(used.find? (!(standardAxioms ++ challenge.claims).contains ·))"
     new := "(used.find? (!standardAxioms.contains ·))", check := "template" },
-  { file := lintFile, old := "(·.getUsedConstants.contains ``Lean.Loop)", new := "(fun _ => false)", check := "rule impure" },
-  { file := lintFile, old := "(reach plan env implemented)", new := "(reach plan env #[])", check := "rule impure" },
-  { file := lintFile, old := "(← impurities plan modules fun _ reason => pure reason)"
-    new := "(← impurities plan modules fun info reason => pure (if info matches .opaqueInfo _ then none else reason))"
+  { file := runsFile, old := "(·.getUsedConstants.contains ``Lean.Loop)", new := "(fun _ => false)", check := "rule impure" },
+  { file := lintFile, old := "(loopsReached plan env implemented)", new := "(loopsReached plan env #[])", check := "rule impure" },
+  { file := lintFile, old := "(← overrides plan modules fun _ reason => pure reason)"
+    new := "(← overrides plan modules fun info reason => pure (if info matches .opaqueInfo _ then none else reason))"
     check := "coverage" },
   { file := lintFile, old := "!env.header.moduleNames.contains module, loops)", new := "false, loops)"
     check := "rule unreached" },
@@ -158,12 +160,12 @@ def mutants : List Mutant := [
     new := "kept.push problem", check := "rule impure" },
   { file := lintFile, old := "  return impure ++ imports ++", new := "  return imports ++", check := "coverage" },
   { file := lintFile, old := "  return (impure ++ claims.filterMap", new := "  return (claims.filterMap", check := "rule impure" },
-  { file := lintFile, old := "    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]"
+  { file := runsFile, old := "    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]"
     new := "    pending := pending", check := "template" },
-  { file := statementFile
+  { file := runsFile
     old := "  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then"
     new := "  else if false then", check := "rule impure" },
-  { file := statementFile, old := "(· matches .partialFixpoint)", new := "(fun _ => true)", check := "coverage" },
+  { file := runsFile, old := "(· matches .partialFixpoint)", new := "(fun _ => true)", check := "coverage" },
   { file := lintFile, old := "plan.owns module && !challenge.owned.contains module", new := "plan.owns module"
     check := "template" },
   { file := lintFile, old := "(implemented.filter (!reached.contains ·))", new := "(implemented.filter fun _ => false)"
