@@ -21,6 +21,7 @@ def gitIn (dir : System.FilePath) (args : Array String) : IO Ran :=
 inductive Edit where
   | replace (file old new : String)
   | write (file text : String)
+  | remove (file : String)
 
 def Edit.apply (dir : System.FilePath) : Edit → IO Unit
   | .replace file old new => do
@@ -30,6 +31,7 @@ def Edit.apply (dir : System.FilePath) : Edit → IO Unit
   | .write file text => do
     if let some parent := (dir / file).parent then IO.FS.createDirAll parent
     IO.FS.writeFile (dir / file) text
+  | .remove file => IO.FS.removeFile (dir / file)
 
 partial def copyTree (source destination : System.FilePath) : IO Unit := do
   if ← source.isDir then

@@ -214,8 +214,10 @@ lean = "SoftwareChallenge.Rule.owned"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake exe grade"
 note = """
-Refuses a candidate that changes the owner's modules, comparator.json, formalization.toml or the package \
-configuration."""
+Refuses a candidate that changes, adds or deletes any file of the package but a .lean file outside Challenge.lean and \
+its imports: the owner's modules, lakefile.lean, comparator.json, formalization.toml and every other file that is not \
+Lean, such as the C sources of native code and the data an owner's module reads, which the agent could otherwise \
+change under the owner's statement."""
 
 [[alignment.statements]]
 source = "world claim"

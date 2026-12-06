@@ -147,10 +147,11 @@ def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
   let gitFails := s!"cannot judge: `git diff {candidate}` fails in {base}, as printed above, so grade cannot compare \
     the owned files. Fix what git reports, {context.again}."
   let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] base).stdout
-  let configs ← #["lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain", "comparator.json",
-    "formalization.toml"].filterM
-    fun (file : String) => (base / file).pathExists
-  let owned := (configs ++ facts.owned).map fun path =>
+  let listed := fun (args : Array String) => do
+    return ((← output "git" args base).stdout.splitOn "\x00").toArray.filter fun file =>
+      !file.isEmpty && (!file.endsWith ".lean" || file == "lakefile.lean")
+  let others := (← listed #["ls-files", "-z"]) ++ (← listed #["ls-tree", "-r", "-z", "--name-only", candidate])
+  let owned := (others ++ facts.owned).map fun path =>
     ":(top,literal)" ++ "/".intercalate (components packagePrefix ++ components path)
   let differ := fun (revisions : Array String) => run "git" (#["diff", "--quiet"] ++ revisions ++ #["--"] ++ owned) base
   match ← differ #[candidate] with
@@ -175,7 +176,8 @@ def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
   let changed : Problem := {
     rule := .owned, place := s!"{files.headD facts.challenge}:1", next := s!"lake exe grade {context.fixRef}"
     what := s!"{candidate} changes the owned files {", ".intercalate files}"
-    why := s!"which Challenge.lean and its imports state, so {candidate} solves another challenge"
+    why := s!"which the owner wrote, as Challenge.lean and its imports, the configuration and every file but Lean's, \
+      so {candidate} solves another challenge or runs other native code"
     fix := s!"Restore them on {context.fixRef} (`{context.checkoutFix} && git restore --source={context.baseRef} \
       --staged --worktree -- {restore} && git commit -m 'Restore the owned files' && git checkout {context.baseRef}`)" }
   stop .refuse ("refused: " ++ changed.render)

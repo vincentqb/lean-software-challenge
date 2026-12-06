@@ -158,10 +158,13 @@ def fixtures : List Fixture := [
     edits := [.replace "ConstantFolding/Tests.lean" "def main := SoftwareChallenge.testsMain" "def main : IO UInt32 := \
       SoftwareChallenge.runTests #[(\"Tests.lean:9\", \"trivially\", SoftwareChallenge.holds (rfl : 1 = 1) \"1 = 1\")]"] },
   { rule := .owned, command := #["exe", "grade", "candidate"], code := 1
-    says := ["changes the owned files ConstantFolding/Expr.lean, formalization.toml"]
+    says := ["changes the owned files ConstantFolding/Expr.lean, ConstantFolding/inputs.txt, comparator.json, \
+      formalization.toml, lakefile.lean"]
     candidate := [.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
       "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding",
-      .replace account "divergences = \"none known\"" "divergences = \"none\""] },
+      .replace account "divergences = \"none known\"" "divergences = \"none\"", .remove "comparator.json",
+      .replace "lakefile.lean" "testDriver := \"tests\"" "testDriver := \"tests\"\n  moreLinkArgs := #[]",
+      .write "ConstantFolding/inputs.txt" "2 3\n"] },
   { rule := .formalization, command := statement, code := 1
     says := ["alignment.statements in formalization.toml does not list ConstantFolding.fold_idempotent, one of the \
         targets of the challenge",

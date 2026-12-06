@@ -238,11 +238,16 @@ def mutants : List Mutant := [
     check := "claim externRuns" },
   { file := "SoftwareChallenge/Tests.lean", old := "return if failed == 0 then 0 else 1", new := "return 0"
     check := "claim externRuns" },
-  { file := "SoftwareChallenge/Grade.lean", old := "let owned := (configs ++ facts.owned).map fun path =>"
-    new := "let owned := configs.map fun path =>", check := "rule owned" },
-  { file := "SoftwareChallenge/Grade.lean", old := "\"lean-toolchain\", \"comparator.json\",", new := "\"lean-toolchain\","
-    check := "grade stages" },
-  { file := "SoftwareChallenge/Grade.lean", old := "\n    \"formalization.toml\"]", new := "]", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "let owned := (others ++ facts.owned).map fun path =>"
+    new := "let owned := others.map fun path =>", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "(!file.endsWith \".lean\" || file == \"lakefile.lean\")"
+    new := "(file == \"lakefile.lean\")", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "(!file.endsWith \".lean\" || file == \"lakefile.lean\")"
+    new := "(!file.endsWith \".lean\")", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "let others := (← listed #[\"ls-files\", \"-z\"]) ++"
+    new := "let others := (#[] : Array String) ++", check := "rule owned" },
+  { file := "SoftwareChallenge/Grade.lean", old := "++ (← listed #[\"ls-tree\", \"-r\", \"-z\", \"--name-only\", candidate])"
+    new := "", check := "rule owned" },
   { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[\"HEAD\"] with", new := "  match (0 : UInt32) with"
     check := "grade stages" },
   { file := "SoftwareChallenge/Grade.lean", old := "  match ← differ #[candidate] with"
