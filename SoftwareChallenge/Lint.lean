@@ -67,7 +67,12 @@ def purity (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
 
 def reachedFromMain (plan : Plan) (challenge : Challenge) (module : Name) : IO (Environment × NameSet × Array Problem) := do
   let env ← importEnv module
-  return (env, reach plan env #[`main], ← inEnv env (purity plan challenge))
+  let uncompiled ← if isNoncomputable env `main then inEnv env do
+      return #[lintProblem .impure (← plan.place `main) s!"the main of {module} is noncomputable"
+        "so Lean compiles no code for it, and the program runs another main, such as lean4export's"
+        "Delete `noncomputable` from main, and compute only through definitions that Lean compiles"]
+    else pure #[]
+  return (env, reach plan env #[`main], (← inEnv env (purity plan challenge)) ++ uncompiled)
 
 def unreached (plan : Plan) (challenge : Challenge) (implemented : Array Name) (program : Name) : IO (Array Problem) := do
   let (env, reached, impure) ← reachedFromMain plan challenge program

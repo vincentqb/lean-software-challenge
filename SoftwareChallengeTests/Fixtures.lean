@@ -127,7 +127,8 @@ def fixtures : List Fixture := [
       "ConstantFolding.magic is @[init]", "ConstantFolding.countDown, which a hole runs, loops with `repeat` or `while`",
       "ConstantFolding.mirror is @[export]",
       "ConstantFolding.swapped is an equation `@f = @g`, which @[csimp] swaps into compiled code",
-      "State ConstantFolding.swapped of applications, as `∀ x, f x = g x`", "Errors: 8",
+      "State ConstantFolding.swapped of applications, as `∀ x, f x = g x`", "Errors: 9",
+      "ConstantFolding/Tests.lean:9: the main of ConstantFolding.Tests is noncomputable, so Lean compiles no code for it",
       "without partial or opaque, by structural or well-founded recursion, or, in IO, with a `repeat` or `while` loop"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "private def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
@@ -138,6 +139,7 @@ def fixtures : List Fixture := [
         let mut k := n\n  while k > 0 do\n    k := k - 1\n  return k\n\ndef fold : Expr → Expr",
       .replace "ConstantFolding/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := countDown n; .lit n\n",
       .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.Output",
+      .replace "ConstantFolding/Tests.lean" "def main :=" "noncomputable def main :=",
       .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
         "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\ndef magicInit : IO Nat := pure 42\n\n\
         @[init magicInit] def magic : Nat := 0\n\n@[export lsc_mirror] def mirror (n : Nat) : Nat := n\n\n\

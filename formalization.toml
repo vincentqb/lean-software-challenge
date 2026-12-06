@@ -107,7 +107,8 @@ which requires each @[extern] opaque to agree with Lean code, from which such a 
 the theorem that the world claims are consistent, since each twin satisfies its claim. Closing them showed that Lean \
 accepts @[implemented_by], @[export] and @[init] beside @[extern] on one opaque, now refused by native. It also \
 found a kill that replaces two holes, so that a hole its headline does not constrain counts as killed, now refused by \
-kill."""
+kill; and a noncomputable main, for which the linker takes lean4export's main, so that the program prints its \
+metadata and `lake test` runs no test, now refused by impure."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -153,8 +154,9 @@ status = "checked by lake lint"
 note = """
 Refuses the same declarations, with no exception, in every other module of the package, programs and tests included, \
 an opaque among them, as `partial def`, `opaque` and `initialize` make one, and an @[export], which could take the \
-symbol of the owner's native code; and a `repeat` or `while` loop in code that a hole runs, which core runs as a \
-partial loop."""
+symbol of the owner's native code; a noncomputable main, for which Lean compiles no code, so that the program or \
+the tests run another main, such as lean4export's; and a `repeat` or `while` loop in code that a hole runs, which core \
+runs as a partial loop."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"

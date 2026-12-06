@@ -150,6 +150,7 @@ def mutants : List Mutant := [
   { file := lintFile, old := "(used.find? (!(standardAxioms ++ challenge.claims).contains ·))"
     new := "(used.find? (!standardAxioms.contains ·))", check := "template" },
   { file := runsFile, old := "(·.getUsedConstants.contains ``Lean.Loop)", new := "(fun _ => false)", check := "rule impure" },
+  { file := lintFile, old := "if isNoncomputable env `main then", new := "if false then", check := "rule impure" },
   { file := lintFile, old := "(loopsReached plan env implemented)", new := "(loopsReached plan env #[])", check := "rule impure" },
   { file := lintFile, old := "(← overrides plan modules fun _ reason => pure reason)"
     new := "(← overrides plan modules fun info reason => pure (if info matches .opaqueInfo _ then none else reason))"
