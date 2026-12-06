@@ -73,7 +73,7 @@ def fixtures : List Fixture := [
   { rule := .native, command := statement, code := 1
     says := ["ConstantFolding/Native.lean:7: ConstantFolding.nativeAdd is @[extern], so the program may run other code \
         than the proofs and axioms describe", "ConstantFolding.countdown is partial",
-      "ConstantFolding.seed is an opaque without @[extern]",
+      "ConstantFolding.seed is partial or opaque",
       "ConstantFolding.checked is an @[extern] opaque whose result type states a proposition or depends on an argument",
       "ConstantFolding.bounded is an @[extern] opaque whose result type states"]
     edits := [.replace "ConstantFolding/Native.lean" "opaque nativeAdd : @& Nat → @& Nat → Nat"
@@ -91,7 +91,8 @@ def fixtures : List Fixture := [
       "headline ConstantFolding.fold_closed_literal is the def",
       "hole ConstantFolding.simplify is not implemented yet", "hole ConstantFolding.evaluate is not implemented yet",
       "Declare ConstantFolding.simplify_folds : `∀ (e : ConstantFolding.Expr), \
-        (ConstantFolding.simplify e).fst = ConstantFolding.fold e` there"]
+        (ConstantFolding.simplify e).fst = ConstantFolding.fold e` there",
+      "ConstantFolding.fastFold uses sorry", "ConstantFolding.fold_eq_fastFold uses sorry", "Pending: 10"]
     edits := [.replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
         "fold (fold e) = fold e := by\n  sorry",
       .replace solution "theorem fold_normalizes (e : Expr) : normal (fold e) = true :=\n  normal_fold e"
@@ -101,27 +102,35 @@ def fixtures : List Fixture := [
         def simplify (e : Expr) : Expr × Nat := sorry\n\ndef evaluate (e : Expr) : Nat := sorry",
       .replace challenge "end ConstantFolding" "theorem simplify_folds (e : Expr) : (simplify e).1 = fold e := by\n  \
         sorry\n\nend ConstantFolding",
-      .replace "ConstantFolding/Fold.lean" "end ConstantFolding" "def evaluate (e : Expr) : Nat := sorry\n\nend ConstantFolding"] },
+      .replace "ConstantFolding/Fold.lean" "end ConstantFolding" "def evaluate (e : Expr) : Nat := sorry\n\n\
+        def fastFold : Expr → Expr\n  | .add a b => .add (fastFold a) (fastFold b)\n  | _ => sorry\n\n\
+        @[csimp] theorem fold_eq_fastFold : @fold = @fastFold := by\n  sorry\n\nend ConstantFolding"] },
   { rule := .axiomUsed, command := lint, code := 1
     says := ["headline ConstantFolding.fold_idempotent uses the axiom ConstantFolding.fold_idempotent_fact",
-      "consistency theorem ConstantFolding.addAgrees_consistent uses the axiom ConstantFolding.addAgrees"]
+      "consistency theorem ConstantFolding.addAgrees_consistent uses the axiom ConstantFolding.addAgrees",
+      "ConstantFolding.fold_idempotent_fact uses the axiom ConstantFolding.fold_idempotent_fact"]
     edits := [.replace solution "theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  \
       fold_eq_self_of_normal (fold e) (normal_fold e)" "axiom fold_idempotent_fact (e : Expr) : fold (fold e) = fold e\n\n\
       theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  fold_idempotent_fact e",
       .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
   { rule := .impure, command := lint, code := 1
     says := ["ConstantFolding.render is @[implemented_by]", ": ConstantFolding.renderNat is unsafe",
-      "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial", "Errors: 4",
-      "without partial, by structural or well-founded recursion, or with a `repeat` or `while` loop in `do`"]
+      "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial or opaque",
+      "ConstantFolding.magic is @[init]", "ConstantFolding.countDown, which a hole runs, loops with `repeat` or `while`",
+      "Errors: 6",
+      "without partial or opaque, by structural or well-founded recursion, or, in IO, with a `repeat` or `while` loop"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "private def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
         def render (n : Nat) : String := toString n\n\n@[expose] def output (e : Expr) : String := render",
       .replace solution "simp only [output, evalNative_eq" "simp only [output, render, evalNative_eq",
       .replace "ConstantFolding/Fold.lean" "def fold : Expr → Expr" "def settle (n : Nat) : Option Nat :=\n  \
-        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef fold : Expr → Expr",
+        if n = 0 then some 0 else settle (n - 1)\npartial_fixpoint\n\ndef countDown (n : Nat) : Nat := Id.run do\n  \
+        let mut k := n\n  while k > 0 do\n    k := k - 1\n  return k\n\ndef fold : Expr → Expr",
+      .replace "ConstantFolding/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := countDown n; .lit n\n",
       .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.Output",
       .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
-        "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\nend ConstantFolding"] },
+        "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\n\
+        initialize magic : Nat ← pure 42\n\nend ConstantFolding"] },
   { rule := .unreached, command := #["exe", "grade", "candidate"], code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
       "ConstantFolding/Solution.lean:1: ConstantFolding.Solution does not import ConstantFolding.Native",

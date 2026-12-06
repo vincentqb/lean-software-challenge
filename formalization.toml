@@ -91,9 +91,13 @@ result type states its contract, now refused by native; a Solution that imports 
 refused by unreached; a test that catches the failure of holds, which `lake test` now fails; a hypothesis about a hole \
 hidden in a predicate, a let or a binder's type, now refused by witness; a def of Challenge.lean that uses a hole, now \
 refused by kill; a lean_exe that is not a default target, now checked as a program; and an `example` with sorry in \
-Challenge.lean, which Lean drops silently, still open. Its near misses now get exact messages: an opaque without \
-@[extern], a kill that replaces a hole its headline does not mention, a partial loop, and a missing entry of \
-formalization.toml."""
+Challenge.lean, which Lean drops silently, still open. Its near misses now get exact messages: a kill that replaces a \
+hole its headline does not mention, a partial loop, and a missing entry of formalization.toml. The third, of \
+2026-12-06, found a @[csimp] theorem proved with sorry, which swaps the code a hole runs while lint checked only \
+targets, now refused by pending; and an `initialize`, whose value is not its kernel definition, now refused by \
+impure. It replaced the checks that read compiler internals with an allowlist: an opaque is refused as one, so no \
+_unsafe_rec is read, and a declaration is unsafe if Lean writes an unsafe one directly under it, as `unsafe (e)` \
+does, so no private name is matched; and it refuses a `repeat` or `while` loop in code that a hole runs."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -103,7 +107,9 @@ source = "T1 every target is proved"
 lean = "SoftwareChallenge.Rule.pending"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
-note = "Reports a hole or target that Solution lacks, states differently, or proves with sorry."
+note = """
+Reports a hole or target that Solution lacks, states differently, or proves with sorry, and any other declaration of \
+the agent's modules that uses sorry, so no unfinished lemma, such as a @[csimp] that swaps the code a hole runs, stays."""
 
 [[alignment.statements]]
 source = "T1 every target is proved"
@@ -111,8 +117,8 @@ lean = "SoftwareChallenge.Rule.axiomUsed"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
-Refuses a target that uses an axiom comparator.json does not permit, and a consistency theorem that uses a world \
-claim."""
+Refuses a target that uses an axiom comparator.json does not permit, a consistency theorem that uses a world claim, \
+and any other declaration of the agent's modules that uses an axiom but a world claim."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"
@@ -120,9 +126,10 @@ lean = "SoftwareChallenge.Rule.native"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
-Refuses, in the owner's modules, @[extern] on anything but an opaque, an opaque without @[extern], an @[extern] \
-opaque whose result type mentions a proposition or an argument, and any @[implemented_by], unsafe, partial or \
-partial_fixpoint declaration, so native code runs only through an @[extern] opaque that axioms describe."""
+Refuses, in the owner's modules, any declaration that is unsafe or that Lean writes unsafe code for, as for \
+`unsafe (e)`, and any written one that is opaque, @[extern], @[implemented_by], @[init] or partial_fixpoint, but an \
+@[extern] opaque whose result type mentions no proposition and no argument, so native code runs only through an \
+@[extern] opaque that axioms describe."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"
@@ -130,8 +137,9 @@ lean = "SoftwareChallenge.Rule.impure"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
-Refuses any @[extern], @[implemented_by], unsafe, partial or partial_fixpoint declaration in every other module of \
-the package, programs and tests included."""
+Refuses the same declarations, with no exception, in every other module of the package, programs and tests included, \
+an opaque among them, as `partial def`, `opaque` and `initialize` make one; and a `repeat` or `while` loop in code \
+that a hole runs, which core runs as a partial loop."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"
@@ -210,8 +218,10 @@ lean = "SoftwareChallengeTests.Claim.compiledAsDefined"
 module = "SoftwareChallengeTests.Claims"
 status = "trusted"
 note = """
-Lean's compiler and runtime compute each declaration's kernel definition, except for one that is @[extern], \
-@[implemented_by], unsafe, partial or partial_fixpoint; the template's program printing 5 samples it."""
+Lean's compiler and runtime compute the kernel definition of each declaration that is safe and not opaque and has no \
+@[extern], @[implemented_by] or @[init], up to the proved equalities that @[csimp] swaps in, and the declarations \
+that Lean itself writes with them, in core and for each inductive, such as its ctorIdx, compute theirs wherever they \
+return; the template's program printing 5 samples it."""
 
 [[alignment.statements]]
 source = "world claim"

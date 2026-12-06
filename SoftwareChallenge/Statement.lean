@@ -31,12 +31,13 @@ def isHole : ConstantInfo → Bool
   | .defnInfo info => info.value.hasSorry
   | _ => false
 
-def impurity (env : Environment) (unsafeParents : Array Name) (info : ConstantInfo) : Option String :=
-  if isExtern env info.name then some "@[extern]"
+def impurity (env : Environment) (written : Bool) (info : ConstantInfo) : Option String :=
+  if info.isUnsafe then some "unsafe"
+  else if !written then none
+  else if isExtern env info.name then some "@[extern]"
   else if (Compiler.getImplementedBy? env info.name).isSome then some "@[implemented_by]"
-  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then some "unsafe"
-  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then
-    some "partial"
+  else if hasInitAttr env info.name then some "@[init]"
+  else if info matches .opaqueInfo _ then some "partial or opaque"
   else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then
     some "partial_fixpoint"
   else none
@@ -44,12 +45,12 @@ def impurity (env : Environment) (unsafeParents : Array Name) (info : ConstantIn
 def impurities (plan : Plan) (modules : Array Name) (judge : ConstantInfo → Option String → MetaM (Option String)) :
     MetaM (Array (String × Name × String)) := do
   let env ← getEnv
-  let declared ← modules.flatMapM declaredIn
-  let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)
-  declared.filterMapM fun info => do
-    unless ← isWritten info.name do return none
-    let some reason ← judge info (impurity env unsafeParents info) | return none
-    return some (← plan.place info.name, privateToUserName info.name, reason)
+  (← modules.flatMapM declaredIn).filterMapM fun info => do
+    let written ← isWritten info.name
+    let some reason ← judge info (impurity env written info) | return none
+    let name := if written then info.name else info.name.getPrefix
+    unless ← isWritten name do return none
+    return some (← plan.place name, privateToUserName name, reason)
 
 def typeOf (name : Name) : MetaM Expr := return (← getConstInfo name).type
 
@@ -119,9 +120,7 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
   let mut problems := #[]
   let env ← getEnv
   let native := fun (info : ConstantInfo) (reason : Option String) => do
-    unless info matches .opaqueInfo _ do return reason
-    if reason.isNone then return some "an opaque without @[extern]"
-    unless isExtern env info.name do return reason
+    unless info matches .opaqueInfo _ && isExtern env info.name do return reason
     if ← statesResult info.type then return some "an @[extern] opaque whose result type states a proposition or \
       depends on an argument"
     return none

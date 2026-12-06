@@ -108,28 +108,25 @@ def mutants : List Mutant := [
     new := "return (axioms.find? fun _ => false).map fun used =>", check := "rule axiomUsed" },
   { file := lintFile, old := "let allowed := if stated.kind == \"consistency theorem\" then standardAxioms else permitted"
     new := "let allowed := permitted", check := "rule axiomUsed" },
-  { file := statementFile, old := "  if isExtern env info.name then some \"@[extern]\""
-    new := "  if false then some \"@[extern]\"", check := "coverage" },
+  { file := statementFile, old := "  else if isExtern env info.name then some \"@[extern]\""
+    new := "  else if false then some \"@[extern]\"", check := "coverage" },
   { file := statementFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""
     new := "  else if false then some \"@[implemented_by]\"", check := "rule impure" },
-  { file := statementFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
-    new := "  else if unsafeParents.contains (privateToUserName info.name) then", check := "coverage" },
-  { file := statementFile, old := "  else if info.isUnsafe || unsafeParents.contains (privateToUserName info.name) then"
-    new := "  else if info.isUnsafe then", check := "rule impure" },
-  { file := statementFile, old := "unsafeParents.contains (privateToUserName info.name)", new := "unsafeParents.contains info.name"
+  { file := statementFile, old := "  if info.isUnsafe then some \"unsafe\"", new := "  if false then some \"unsafe\""
     check := "rule impure" },
-  { file := statementFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
-    new := "let unsafeParents := declared.map (privateToUserName ·.name |>.getPrefix)", check := "coverage" },
-  { file := statementFile, old := "let unsafeParents := (declared.filter (·.isUnsafe)).map (privateToUserName ·.name |>.getPrefix)"
-    new := "let unsafeParents := (declared.filter (·.isUnsafe)).map (·.name.getPrefix)", check := "rule impure" },
-  { file := statementFile, old := "privateToUserName info.name, reason)", new := "info.name, reason)"
-    check := "rule impure" },
-  { file := statementFile, old := "    unless info matches .opaqueInfo _ do return reason", new := "    unless true do return reason"
-    check := "template" },
-  { file := statementFile, old := "    if reason.isNone then return some", new := "    if false then return some"
-    check := "rule native" },
-  { file := statementFile, old := "    unless isExtern env info.name do return reason", new := "    unless true do return reason"
-    check := "rule native" },
+  { file := statementFile, old := "  else if !written then none\n", new := "", check := "rule impure" },
+  { file := statementFile, old := "  else if hasInitAttr env info.name then some \"@[init]\""
+    new := "  else if false then some \"@[init]\"", check := "rule impure" },
+  { file := statementFile, old := "  else if info matches .opaqueInfo _ then some \"partial or opaque\""
+    new := "  else if false then some \"partial or opaque\"", check := "rule impure" },
+  { file := statementFile, old := "let name := if written then info.name else info.name.getPrefix"
+    new := "let name := info.name", check := "rule impure" },
+  { file := statementFile, old := "    unless ← isWritten name do return none\n", new := "", check := "template" },
+  { file := statementFile, old := "privateToUserName name, reason)", new := "name, reason)", check := "rule impure" },
+  { file := statementFile, old := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason"
+    new := "    unless isExtern env info.name do return reason", check := "rule native" },
+  { file := statementFile, old := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason"
+    new := "    unless info matches .opaqueInfo _ do return reason", check := "rule native" },
   { file := statementFile, old := "    if ← statesResult info.type then", new := "    if false then", check := "rule native" },
   { file := statementFile, old := "arguments.any (result.containsFVar ·.fvarId!) ||", new := "false ||"
     check := "rule native" },
@@ -138,10 +135,24 @@ def mutants : List Mutant := [
     check := "rule native" },
   { file := statementFile, old := "impurities plan challenge.owned native", new := "impurities plan #[] native"
     check := "rule native" },
+  { file := lintFile
+    old := "unless (← isWritten info.name) && !(challenge.holes ++ challenge.targets).contains info.name do return none"
+    new := "unless !(challenge.holes ++ challenge.targets).contains info.name do return none", check := "rule pending" },
+  { file := lintFile
+    old := "unless (← isWritten info.name) && !(challenge.holes ++ challenge.targets).contains info.name do return none"
+    new := "unless (← isWritten info.name) do return none", check := "rule pending" },
+  { file := lintFile, old := "    if used.contains ``sorryAx then", new := "    if false then", check := "rule pending" },
+  { file := lintFile, old := "(used.find? (!(standardAxioms ++ challenge.claims).contains ·))"
+    new := "(used.find? fun _ => false)", check := "rule axiomUsed" },
+  { file := lintFile, old := "(used.find? (!(standardAxioms ++ challenge.claims).contains ·))"
+    new := "(used.find? (!standardAxioms.contains ·))", check := "template" },
+  { file := lintFile, old := "(·.getUsedConstants.contains ``Lean.Loop)", new := "(fun _ => false)", check := "rule impure" },
+  { file := lintFile, old := "(reach plan env implemented)", new := "(reach plan env #[])", check := "rule impure" },
   { file := lintFile, old := "(← impurities plan modules fun _ reason => pure reason)"
     new := "(← impurities plan modules fun info reason => pure (if info matches .opaqueInfo _ then none else reason))"
     check := "coverage" },
-  { file := lintFile, old := "!env.header.moduleNames.contains module)", new := "false)", check := "rule unreached" },
+  { file := lintFile, old := "!env.header.moduleNames.contains module, loops)", new := "false, loops)"
+    check := "rule unreached" },
   { file := lintFile, old := "module != plan.challenge.module && ", new := "", check := "template" },
   { file := lintFile, old := "if kept.any (·.render == problem.render) then kept else kept.push problem"
     new := "kept.push problem", check := "rule impure" },
@@ -150,17 +161,11 @@ def mutants : List Mutant := [
   { file := lintFile, old := "    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]"
     new := "    pending := pending", check := "template" },
   { file := statementFile
-    old := "  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then"
-    new := "  else if (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then", check := "coverage" },
-  { file := statementFile
-    old := "  else if info matches .opaqueInfo _ && (env.find? (Compiler.mkUnsafeRecName info.name)).any (·.isPartial) then"
-    new := "  else if false then", check := "coverage" },
-  { file := statementFile
     old := "  else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then"
     new := "  else if false then", check := "rule impure" },
   { file := statementFile, old := "(· matches .partialFixpoint)", new := "(fun _ => true)", check := "coverage" },
-  { file := statementFile, old := "    unless ← isWritten info.name do return none\n", new := "", check := "rule impure" },
-  { file := lintFile, old := "plan.owns module && !owned.contains module", new := "plan.owns module", check := "template" },
+  { file := lintFile, old := "plan.owns module && !challenge.owned.contains module", new := "plan.owns module"
+    check := "template" },
   { file := lintFile, old := "(implemented.filter (!reached.contains ·))", new := "(implemented.filter fun _ => false)"
     check := "rule unreached" },
   { file := lintFile, old := "if env.header.moduleNames.contains plan.solution then #[] else"
