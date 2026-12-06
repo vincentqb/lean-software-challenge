@@ -10,8 +10,9 @@ statement is the owner's. The owner, in a copy of Examples/ConstantFolding, stat
 `def … := sorry`, with no other def there that uses a hole, and each headline as `theorem … := by sorry`; kills each \
 headline with `theorem … : kill h (hole := wrong) := by sorry`, where wrong is a closed term the headline must reject; \
 witnesses each headline that has a hypothesis about a hole with `theorem … : witness h := by sorry`; declares native \
-code only as an `@[extern] opaque` whose result type mentions no proposition and no argument, in a module that \
-Challenge.lean imports, each assumption about it as an axiom, and their consistency as a theorem of Challenge.lean; \
+code only as an `@[extern \"symbol\"] opaque` whose result type is built from Bool, Nat, Int, UInt8 to UInt64, USize, \
+Float, ByteArray, Unit, Array, List, Option and Prod, in a module that Challenge.lean imports, each assumption about \
+it as an axiom, and their consistency as a theorem of Challenge.lean; \
 describes the challenge and each target in formalization.toml; then runs `lake build` and commits with \
 comparator.json. The agent writes every module, programs and tests included, in plain Lean; proves every target in \
 Solution, which imports every module that Challenge.lean imports; has every program, which is each lean_exe but the \
@@ -97,7 +98,13 @@ hole its headline does not mention, a partial loop, and a missing entry of forma
 targets, now refused by pending; and an @[init] def, whose initializer the program runs in place of the value the \
 proofs use, so that a theorem says 0 of what the program prints as 42, now refused by impure. It replaced the checks that read compiler internals with an allowlist: an opaque is refused as one, so no \
 _unsafe_rec is read, and a declaration is unsafe if Lean writes an unsafe one directly under it, as `unsafe (e)` \
-does, so no private name is matched; and it refuses a `repeat` or `while` loop in code that a hole runs."""
+does, so no private name is matched; and it refuses a `repeat` or `while` loop in code that a hole runs. The fourth, \
+of 2026-12-06, found ways around the native code: an @[export] under the symbol of an owner's @[extern], and a \
+@[csimp] proved from a world claim that swaps the native adder for Nat.add in the tests, both now refused by impure, \
+the second as an equation `@f = @g` so that a local attribute, which leaves no trace in the imports, is refused too; \
+and an @[extern] opaque whose result type, such as Fin 256, states its contract in a structure, now refused by native, \
+whose plain types replace the search for propositions. Closing them showed that Lean accepts @[implemented_by], \
+@[export] and @[init] beside @[extern] on one opaque, now refused by native."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -109,7 +116,7 @@ module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
 Reports a hole or target that Solution lacks, states differently, or proves with sorry, and any other declaration of \
-the agent's modules that uses sorry, so no unfinished lemma, such as a @[csimp] that swaps the code a hole runs, stays."""
+the agent's modules that uses sorry, so no unfinished helper or lemma stays."""
 
 [[alignment.statements]]
 source = "T1 every target is proved"
@@ -127,9 +134,13 @@ module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
 Refuses, in the owner's modules, any declaration that is unsafe or that Lean writes unsafe code for, as for \
-`unsafe (e)`, and any written one that is opaque, @[extern], @[implemented_by], @[init] or partial_fixpoint, but an \
-@[extern] opaque whose result type mentions no proposition and no argument, so native code runs only through an \
-@[extern] opaque that axioms describe."""
+`unsafe (e)`, and any written one that is opaque, @[export], @[extern], @[implemented_by], @[init] or \
+partial_fixpoint, or an equation `@f = @g`, which @[csimp] swaps into compiled code even as a local attribute, but an \
+`@[extern \"symbol\"] opaque` with none of the others, whose result type is built from Bool, Nat, Int, UInt8 to \
+UInt64, USize, Float, ByteArray, Unit, Array, List, Option and Prod, so native code runs only through an @[extern] \
+opaque that axioms describe, and returns no value whose type states a proposition that the native code could break, \
+as Char, String, Fin and subtypes do. The inline, adhoc and per-backend forms of @[extern], which the reference manual \
+does not document, are refused."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"
@@ -138,8 +149,9 @@ module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
 Refuses the same declarations, with no exception, in every other module of the package, programs and tests included, \
-an opaque among them, as `partial def`, `opaque` and `initialize` make one; and a `repeat` or `while` loop in code \
-that a hole runs, which core runs as a partial loop."""
+an opaque among them, as `partial def`, `opaque` and `initialize` make one, and an @[export], which could take the \
+symbol of the owner's native code; and a `repeat` or `while` loop in code that a hole runs, which core runs as a \
+partial loop."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"

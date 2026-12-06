@@ -73,15 +73,22 @@ def fixtures : List Fixture := [
   { rule := .native, command := statement, code := 1
     says := ["ConstantFolding/Native.lean:7: ConstantFolding.nativeAdd is @[extern], so the program may run other code \
         than the proofs and axioms describe", "ConstantFolding.countdown is partial",
-      "ConstantFolding.seed is partial or opaque",
-      "ConstantFolding.checked is an @[extern] opaque whose result type states a proposition or depends on an argument",
-      "ConstantFolding.bounded is an @[extern] opaque whose result type states"]
+      "ConstantFolding.seed is partial or opaque", "ConstantFolding.mirrored is @[implemented_by]",
+      "ConstantFolding.inlined is an @[extern] opaque not of the form `@[extern \"symbol\"]`",
+      "ConstantFolding.checked is an @[extern] opaque whose result type is not plain data",
+      "ConstantFolding.byte is an @[extern] opaque whose result type is not plain data",
+      "ConstantFolding.pick is an @[extern] opaque whose result type is not plain data",
+      "whose result type is built from Bool, Nat, Int, UInt8, UInt16, UInt32, UInt64, USize, Float, ByteArray, Unit, \
+        Array, List, Option, Prod only"]
     edits := [.replace "ConstantFolding/Native.lean" "opaque nativeAdd : @& Nat → @& Nat → Nat"
         "def nativeAdd (a b : Nat) : Nat := a + b",
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding"
         "partial def countdown (n : Nat) : Nat := if n = 0 then 0 else countdown (n - 1)\n\nopaque seed : Nat\n\n\
+        def mirror (n : Nat) : Nat := n\n\n@[extern \"lsc_mirrored\", implemented_by mirror] opaque mirrored : Nat → Nat\n\n\
+        @[extern c inline \"#1 + #2\"] opaque inlined : Nat → Nat → Nat\n\n\
         @[extern \"lsc_checked\"] opaque checked (n : @& Nat) : {m : Nat // m = 5} := ⟨5, rfl⟩\n\n\
-        @[extern \"lsc_bounded\"] opaque bounded (n : @& Nat) : Fin (n + 1) := ⟨0, Nat.succ_pos n⟩\n\nend ConstantFolding"] },
+        @[extern \"lsc_byte\"] opaque byte (n : @& Nat) : Fin 256\n\n\
+        @[extern \"lsc_pick\"] opaque pick (α : Type) [Inhabited α] (a : @& α) : α\n\nend ConstantFolding"] },
   { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
     edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
   { rule := .pending, command := lint, code := 2
@@ -92,7 +99,7 @@ def fixtures : List Fixture := [
       "hole ConstantFolding.simplify is not implemented yet", "hole ConstantFolding.evaluate is not implemented yet",
       "Declare ConstantFolding.simplify_folds : `∀ (e : ConstantFolding.Expr), \
         (ConstantFolding.simplify e).fst = ConstantFolding.fold e` there",
-      "ConstantFolding.fastFold uses sorry", "ConstantFolding.fold_eq_fastFold uses sorry", "Pending: 10"]
+      "ConstantFolding.fastFold uses sorry", "Pending: 9"]
     edits := [.replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
         "fold (fold e) = fold e := by\n  sorry",
       .replace solution "theorem fold_normalizes (e : Expr) : normal (fold e) = true :=\n  normal_fold e"
@@ -103,8 +110,7 @@ def fixtures : List Fixture := [
       .replace challenge "end ConstantFolding" "theorem simplify_folds (e : Expr) : (simplify e).1 = fold e := by\n  \
         sorry\n\nend ConstantFolding",
       .replace "ConstantFolding/Fold.lean" "end ConstantFolding" "def evaluate (e : Expr) : Nat := sorry\n\n\
-        def fastFold : Expr → Expr\n  | .add a b => .add (fastFold a) (fastFold b)\n  | _ => sorry\n\n\
-        @[csimp] theorem fold_eq_fastFold : @fold = @fastFold := by\n  sorry\n\nend ConstantFolding"] },
+        def fastFold : Expr → Expr\n  | .add a b => .add (fastFold a) (fastFold b)\n  | _ => sorry\n\nend ConstantFolding"] },
   { rule := .axiomUsed, command := lint, code := 1
     says := ["headline ConstantFolding.fold_idempotent uses the axiom ConstantFolding.fold_idempotent_fact",
       "consistency theorem ConstantFolding.addAgrees_consistent uses the axiom ConstantFolding.addAgrees",
@@ -117,7 +123,9 @@ def fixtures : List Fixture := [
     says := ["ConstantFolding.render is @[implemented_by]", ": ConstantFolding.renderNat is unsafe",
       "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial or opaque",
       "ConstantFolding.magic is @[init]", "ConstantFolding.countDown, which a hole runs, loops with `repeat` or `while`",
-      "Errors: 6",
+      "ConstantFolding.mirror is @[export]",
+      "ConstantFolding.swapped is an equation `@f = @g`, which @[csimp] swaps into compiled code",
+      "State ConstantFolding.swapped of applications, as `∀ x, f x = g x`", "Errors: 8",
       "without partial or opaque, by structural or well-founded recursion, or, in IO, with a `repeat` or `while` loop"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "private def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
@@ -130,7 +138,9 @@ def fixtures : List Fixture := [
       .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.Output",
       .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
         "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\ndef magicInit : IO Nat := pure 42\n\n\
-        @[init magicInit] def magic : Nat := 0\n\nend ConstantFolding"] },
+        @[init magicInit] def magic : Nat := 0\n\n@[export lsc_mirror] def mirror (n : Nat) : Nat := n\n\n\
+        private theorem swapped : @nativeAdd = @Nat.add := funext fun a => funext fun b => addAgrees a b\n\n\
+        attribute [local csimp] swapped\n\nend ConstantFolding"] },
   { rule := .unreached, command := #["exe", "grade", "candidate"], code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
       "ConstantFolding/Solution.lean:1: ConstantFolding.Solution does not import ConstantFolding.Native",
@@ -213,6 +223,8 @@ def structural : Nat → Count
   | 0 => 0
   | n + 1 => structural n
 
+theorem structural_eta : structural = fun n => structural n := rfl
+
 def wellFounded (n : Nat) : Nat := if h : n ≤ 1 then n else wellFounded (n / 2)
 termination_by n
 decreasing_by omega
@@ -223,6 +235,8 @@ where go (m : Nat) : Nat := m
 def matching : Nat → Bool
   | 0 => true
   | _ => false
+
+theorem matching_zero : matching 0 = true := by simp [matching]
 
 mutual
 def isEven : Nat → Bool

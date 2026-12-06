@@ -7,9 +7,12 @@ open Lean Meta
 def override? (env : Environment) (written : Bool) (info : ConstantInfo) : Option String :=
   if info.isUnsafe then some "unsafe"
   else if !written then none
-  else if isExtern env info.name then some "@[extern]"
+  else if (getExportNameFor? env info.name).isSome then some "@[export]"
+  else if info.type.eq?.any fun (_, lhs, rhs) => lhs.isConst && rhs.isConst then
+    some "an equation `@f = @g`, which @[csimp] swaps into compiled code"
   else if (Compiler.getImplementedBy? env info.name).isSome then some "@[implemented_by]"
   else if hasInitAttr env info.name then some "@[init]"
+  else if isExtern env info.name then some "@[extern]"
   else if info matches .opaqueInfo _ then some "partial or opaque"
   else if (Elab.PartialFixpoint.eqnInfoExt.find? env info.name).any (·.fixpointType.any (· matches .partialFixpoint)) then
     some "partial_fixpoint"

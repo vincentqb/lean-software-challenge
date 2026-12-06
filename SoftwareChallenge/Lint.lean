@@ -52,8 +52,9 @@ def purity (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
   let modules := (← getEnv).header.moduleNames.filter fun module => plan.owns module && !challenge.owned.contains module
   let impure := (← overrides plan modules fun _ reason => pure reason).map fun (place, name, reason) => lintProblem .impure place
     s!"{name} is {reason}" "so the code that runs is not the Lean definition that the proofs are about"
-    s!"Define {name} in plain Lean, without {reason}{if reason.startsWith "partial" then ", by structural or \
-      well-founded recursion, or, in IO, with a `repeat` or `while` loop" else ""}"
+    (if reason.startsWith "an equation" then s!"State {name} of applications, as `∀ x, f x = g x`" else
+      s!"Define {name} in plain Lean, without {reason}{if reason.startsWith "partial" then ", by structural or \
+      well-founded recursion, or, in IO, with a `repeat` or `while` loop" else ""}")
   let unproved ← (← modules.flatMapM declaredIn).filterMapM fun info => do
     unless (← isWritten info.name) && !(challenge.holes ++ challenge.targets).contains info.name do return none
     let used ← collectAxioms info.name

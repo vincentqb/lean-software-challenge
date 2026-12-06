@@ -125,16 +125,29 @@ def mutants : List Mutant := [
     new := "let name := info.name", check := "rule impure" },
   { file := runsFile, old := "    unless ← isWritten name do return none\n", new := "", check := "template" },
   { file := runsFile, old := "privateToUserName name, reason)", new := "name, reason)", check := "rule impure" },
-  { file := statementFile, old := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason"
-    new := "    unless isExtern env info.name do return reason", check := "rule native" },
-  { file := statementFile, old := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason"
+  { file := statementFile, old := "    unless info matches .opaqueInfo _ && reason == some \"@[extern]\" do return reason"
+    new := "    unless reason == some \"@[extern]\" do return reason", check := "rule native" },
+  { file := statementFile, old := "    unless info matches .opaqueInfo _ && reason == some \"@[extern]\" do return reason"
     new := "    unless info matches .opaqueInfo _ do return reason", check := "rule native" },
-  { file := statementFile, old := "    if ← statesResult info.type then", new := "    if false then", check := "rule native" },
-  { file := statementFile, old := "arguments.any (result.containsFVar ·.fvarId!) ||", new := "false ||"
+  { file := statementFile, old := "    unless info matches .opaqueInfo _ && reason == some \"@[extern]\" do return reason"
+    new := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason", check := "rule native" },
+  { file := statementFile, old := "    unless isExternC env info.name do return", new := "    unless true do return"
     check := "rule native" },
-  { file := statementFile
-    old := "(← result.getUsedConstants.anyM fun name => return (← typeOf name).getForallBody.isProp)", new := "false"
+  { file := statementFile, old := "    unless ← plainResult info.type do return", new := "    unless true do return"
     check := "rule native" },
+  { file := statementFile, old := "return !result.hasFVar && result.getUsedConstants", new := "return result.getUsedConstants"
+    check := "rule native" },
+  { file := statementFile, old := "&& result.getUsedConstants.all plainTypes.contains", new := "&& true"
+    check := "rule native" },
+  { file := runsFile, old := "  else if (getExportNameFor? env info.name).isSome then some \"@[export]\""
+    new := "  else if false then some \"@[export]\"", check := "rule impure" },
+  { file := runsFile, old := "  else if info.type.eq?.any fun (_, lhs, rhs) => lhs.isConst && rhs.isConst then"
+    new := "  else if false then", check := "rule impure" },
+  { file := runsFile, old := "fun (_, lhs, rhs) => lhs.isConst && rhs.isConst then", new := "fun (_, lhs, _) => lhs.isConst then"
+    check := "coverage" },
+  { file := runsFile, old := "fun (_, lhs, rhs) => lhs.isConst && rhs.isConst then", new := "fun (_, _, rhs) => rhs.isConst then"
+    check := "coverage" },
+  { file := lintFile, old := "(if reason.startsWith \"an equation\" then", new := "(if false then", check := "rule impure" },
   { file := statementFile, old := "overrides plan challenge.owned native", new := "overrides plan #[] native"
     check := "rule native" },
   { file := lintFile

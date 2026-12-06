@@ -26,9 +26,11 @@ def isHole : ConstantInfo → Bool
 
 def typeOf (name : Name) : MetaM Expr := return (← getConstInfo name).type
 
-def statesResult (type : Expr) : MetaM Bool :=
-  forallTelescope type fun arguments result => return arguments.any (result.containsFVar ·.fvarId!) ||
-    (← result.getUsedConstants.anyM fun name => return (← typeOf name).getForallBody.isProp)
+def plainTypes : Array Name := #[``Bool, ``Nat, ``Int, ``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize, ``Float,
+  ``ByteArray, ``Unit, ``Array, ``List, ``Option, ``Prod]
+
+def plainResult (type : Expr) : MetaM Bool :=
+  forallTelescope type fun _ result => return !result.hasFVar && result.getUsedConstants.all plainTypes.contains
 
 def needsWitness (holes : Array Name) (headline : Expr) : MetaM Bool :=
   return (← witnessOf headline).any (·.getUsedConstants.any holes.contains)
@@ -92,16 +94,16 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
   let mut problems := #[]
   let env ← getEnv
   let native := fun (info : ConstantInfo) (reason : Option String) => do
-    unless info matches .opaqueInfo _ && isExtern env info.name do return reason
-    if ← statesResult info.type then return some "an @[extern] opaque whose result type states a proposition or \
-      depends on an argument"
+    unless info matches .opaqueInfo _ && reason == some "@[extern]" do return reason
+    unless isExternC env info.name do return some "an @[extern] opaque not of the form `@[extern \"symbol\"]`"
+    unless ← plainResult info.type do return some "an @[extern] opaque whose result type is not plain data"
     return none
   for (place, name, reason) in ← overrides plan challenge.owned native do
     problems := problems.push
       { rule := .native, place, what := s!"{name} is {reason}", next := "lake build"
         why := "so the program may run other code than the proofs and axioms describe"
-        fix := "Define it in plain Lean, or as an `@[extern \"symbol\"] opaque` whose result type mentions no proposition \
-          and no argument, with axioms that say what the native code computes" }
+        fix := s!"Define it in plain Lean, or as an `@[extern \"symbol\"] opaque` whose result type is built from \
+          {", ".intercalate (plainTypes.toList.map toString)} only, with axioms that say what the native code computes" }
   for headline in challenge.headlines do
     unless challenge.kills.any (·.2 == headline) do
       let fix ← if (← typeOf headline).getUsedConstants.any challenge.holes.contains then
