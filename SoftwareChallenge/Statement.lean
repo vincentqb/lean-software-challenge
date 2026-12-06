@@ -55,10 +55,9 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
 def Challenge.targets (challenge : Challenge) : Array Name :=
   challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1)
 
-def killFix (holes : Array Name) (headline : Name) : MetaM String := do
-  let replaced := holes.filter (← typeOf headline).getUsedConstants.contains
-  return s!"Add `theorem {headline.getString!}_rejects : kill {headline}\
-    {String.join (replaced.map (s!" ({·} := …)")).toList} := by sorry`, with each … a closed term the headline rejects"
+def killFix (headline hole : Name) : String :=
+  s!"Add `theorem {headline.getString!}_rejects : kill {headline} ({hole} := …) := by sorry`, with … a closed term \
+    the headline rejects"
 
 def nestsHypothesis (holes : Array Name) (headline : Expr) : MetaM Bool :=
   forallTelescopeReducing headline fun binders conclusion => do
@@ -96,15 +95,20 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
         that its type states goes untested" s!"State exactly one `axiom … : ∀ x…, {extern} x… = twin x…`")
   for headline in challenge.headlines do
     unless challenge.kills.any (·.2 == headline) do
-      let fix ← if (← typeOf headline).getUsedConstants.any challenge.holes.contains then
-          killFix challenge.holes headline
-        else pure s!"State {headline} about a hole, since a kill replaces holes, or make it a lemma of an owned module"
+      let fix := match challenge.holes.find? (← typeOf headline).getUsedConstants.contains with
+        | some hole => killFix headline hole
+        | none => s!"State {headline} about a hole, since a kill replaces holes, or make it a lemma of an owned module"
       problems := problems.push (← problem .kill headline s!"headline {headline} has no kill"
         "so nothing shows that it rejects a wrong implementation" fix)
   for (name, headline) in challenge.kills do
     unless challenge.headlines.contains headline do
       problems := problems.push (← problem .kill name s!"kill {name} names {headline}, which is not a headline"
         "so it does not show that a headline rejects a wrong implementation" "Name a headline in `kill`")
+    let holes := challenge.replaced.filter (·.1 == name)
+    if holes.size > 1 then
+      problems := problems.push (← problem .kill name s!"kill {name} replaces {holes.size} holes"
+        "so each counts as killed, though the headline may reject the replacement of only one"
+        s!"Split it into one kill per hole, each `kill {headline} (hole := …)`")
   for (name, headline, replaced) in challenge.replaced do
     if !challenge.holes.contains replaced then
       problems := problems.push (← problem .kill name s!"kill {name} replaces {replaced}, which is not a hole"
@@ -121,7 +125,7 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
   for hole in challenge.holes do
     unless challenge.replaced.any (·.2.2 == hole) do
       let fix ← match ← challenge.headlines.findM? fun headline => return (← typeOf headline).getUsedConstants.contains hole with
-        | some headline => killFix #[hole] headline
+        | some headline => pure (killFix headline hole)
         | none => pure s!"State a headline about {hole}, with a kill that replaces it"
       problems := problems.push (← problem .kill hole s!"no kill replaces hole {hole}"
         "so nothing shows that the headlines reject a wrong implementation of it" fix)

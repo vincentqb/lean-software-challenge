@@ -105,7 +105,9 @@ the second as an equation `@f = @g` so that a local attribute, which leaves no t
 and an @[extern] opaque whose result type, such as Fin 256, states its contract in a structure, now closed by native, \
 which requires each @[extern] opaque to agree with Lean code, from which such a contract follows, and which replaces \
 the theorem that the world claims are consistent, since each twin satisfies its claim. Closing them showed that Lean \
-accepts @[implemented_by], @[export] and @[init] beside @[extern] on one opaque, now refused by native."""
+accepts @[implemented_by], @[export] and @[init] beside @[extern] on one opaque, now refused by native. It also \
+found a kill that replaces two holes, so that a hole its headline does not constrain counts as killed, now refused by \
+kill."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -180,8 +182,9 @@ module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
 Refuses a headline with no kill, a kill of anything but a headline, a kill that replaces anything but a hole its \
-headline mentions, a hole that no kill replaces, and a def of Challenge.lean that uses a hole, inside which no kill \
-replaces it."""
+headline mentions or more than one hole, which would count each as killed though the headline may reject the \
+replacement of only one, a hole that no kill replaces, and a def of Challenge.lean that uses a hole, inside which no \
+kill replaces it."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"

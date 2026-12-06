@@ -36,9 +36,13 @@ def fixtures : List Fixture := [
       "kill ConstantFolding.fold_preserves_meaning_rejects_eval replaces ConstantFolding.eval, which is not a hole",
       "kill ConstantFolding.fold_preserves_meaning_rejects_output replaces ConstantFolding.output, which \
         ConstantFolding.fold_preserves_meaning does not mention",
-      "Challenge.lean:74: ConstantFolding.foldTwice is defined with hole ConstantFolding.fold"]
+      "Challenge.lean:71: ConstantFolding.foldTwice is defined with hole ConstantFolding.fold",
+      "kill ConstantFolding.fold_preserves_meaning_rejects_output replaces 2 holes",
+      "Add `theorem output_correct_rejects : kill ConstantFolding.output_correct (ConstantFolding.output := …) := by sorry`"]
     edits := [.replace challenge "theorem fold_normalizes_rejects_identity : kill fold_normalizes (fold := id) := by\n  \
         sorry\n\n" "",
+      .replace challenge "theorem output_correct_rejects_suffix :\n    kill output_correct (output := fun e => \
+        toString (eval (fun _ => 0) e) ++ \"!\") := by\n  sorry\n\n" "",
       .replace challenge "def output (e : Expr) : String := sorry" "def output (e : Expr) : String := sorry\n\n\
         def evaluate (e : Expr) : Nat := sorry\n\ndef simplify (e : Expr) : Expr := sorry",
       .replace challenge "end ConstantFolding" "theorem evaluate_folds (e : Expr) : evaluate (fold e) = evaluate e := by\n  \
@@ -46,7 +50,8 @@ def fixtures : List Fixture := [
         sorry\n\ntheorem fold_keeps_literal_applies_rejects :\n    \
         kill fold_keeps_literal_applies (fold := fun _ => Expr.var 0) := by\n  sorry\n\n\
         theorem fold_preserves_meaning_rejects_eval : kill fold_preserves_meaning (eval := fun _ _ => 0) := by\n  \
-        sorry\n\ntheorem fold_preserves_meaning_rejects_output : kill fold_preserves_meaning (output := fun _ => \"\") := by\n  \
+        sorry\n\ntheorem fold_preserves_meaning_rejects_output :\n    \
+        kill fold_preserves_meaning (fold := id) (output := fun _ => \"\") := by\n  \
         sorry\n\ndef foldTwice (e : Expr) : Expr := fold (fold e)\n\nend ConstantFolding"] },
   { rule := .witness, command := statement, code := 1
     says := ["headline ConstantFolding.fold_keeps_literal has no witness",

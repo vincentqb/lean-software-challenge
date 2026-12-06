@@ -19,8 +19,9 @@ def attributesFile : String := "SoftwareChallenge/Attributes.lean"
 def mutants : List Mutant := [
   { file := statementFile, old := "    unless challenge.kills.any (·.2 == headline) do", new := "    unless true do"
     check := "rule kill" },
-  { file := statementFile, old := "  let replaced := holes.filter (← typeOf headline).getUsedConstants.contains"
-    new := "  let replaced := holes", check := "rule kill" },
+  { file := statementFile, old := "challenge.holes.find? (← typeOf headline).getUsedConstants.contains with"
+    new := "challenge.holes.find? (fun _ => true) with", check := "rule kill" },
+  { file := statementFile, old := "    if holes.size > 1 then", new := "    if false then", check := "rule kill" },
   { file := statementFile, old := "    unless challenge.headlines.contains headline do", new := "    unless true do"
     check := "rule kill" },
   { file := statementFile, old := "    if !challenge.holes.contains replaced then", new := "    if false then"
