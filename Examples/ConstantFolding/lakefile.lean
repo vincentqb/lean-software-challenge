@@ -8,18 +8,21 @@ package «constant_folding» where
 
 require software_challenge from git "https://github.com/vincentqb/lean-software-challenge" @ "main"
 
+input_file nativeC where
+  path := "ConstantFolding/native.c"
+  text := true
+
+target nativeO pkg : System.FilePath := do
+  buildLeanO (pkg.buildDir / "native" / "native.o") (← nativeC.fetch)
+
 @[default_target]
 lean_lib «ConstantFolding» where
   roots := #[`ConstantFolding.Solution]
   globs := #[.submodules `ConstantFolding]
+  moreLinkObjs := #[nativeO]
 
 lean_lib «Challenge» where
   leanOptions := #[⟨`warn.sorry, false⟩]
-
-extern_lib «native» pkg := do
-  let some adder ← findModule? `ConstantFolding.Native
-    | error "ConstantFolding.Native is not a module of the package, so no library holds nativeAdd's code"
-  buildStaticLib (pkg.staticLibDir / nameToStaticLib "native") #[← adder.oExport.fetch]
 
 @[default_target]
 lean_exe «constant_folding» where

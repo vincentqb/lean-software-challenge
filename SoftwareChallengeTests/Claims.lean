@@ -8,7 +8,7 @@ inductive Claim where
 
 def externRunsProbe (context : Context) : Check Unit := do
   let dir := context.dir "externRuns"
-  templateCopy context.lsc dir [.replace "ConstantFolding/Native.lean" "lean_nat_add" "lean_nat_sub",
+  templateCopy context.lsc dir [.replace "ConstantFolding/native.c" "lean_nat_add" "lean_nat_sub",
     .replace "ConstantFolding/Checks.lean" "      SoftwareChallenge.holds (addAgrees a b) s!\"addAgrees {a} {b}\""
       "      try SoftwareChallenge.holds (addAgrees a b) s!\"addAgrees {a} {b}\" catch _ => pure ()",
     .replace "ConstantFolding/Checks.lean" "end ConstantFolding"

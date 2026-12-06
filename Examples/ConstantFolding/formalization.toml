@@ -23,8 +23,8 @@ note = "The headlines of Challenge.lean are the specification; no other source i
 [status]
 scope = """
 Proved of the Lean definitions fold and output: the six headlines below. Assumed: addAgrees, that the native \
-adder lean_nat_add agrees with addition of natural numbers, tested at the inputs of ConstantFolding/Checks.lean. \
-Not claimed: anything about the native adder beyond addAgrees, or about the speed of fold."""
+adder lsc_nat_add of ConstantFolding/native.c agrees with addition of natural numbers, tested at the inputs of \
+ConstantFolding/Checks.lean. Not claimed: anything about the native adder beyond addAgrees, or about the speed of fold."""
 sorry_count = 0
 sorry_in_definitions = 0
 axioms = ["ConstantFolding.addAgrees"]

@@ -11,8 +11,10 @@ statement is the owner's. The owner, in a copy of Examples/ConstantFolding, stat
 headline with `theorem … : kill h (hole := wrong) := by sorry`, where wrong is a closed term the headline must reject; \
 witnesses each headline that has a hypothesis about a hole with `theorem … : witness h := by sorry`; declares native \
 code only as an `@[extern \"symbol\"] opaque` whose result type is built from Bool, Nat, Int, UInt8 to UInt64, USize, \
-Float, ByteArray, Unit, Array, List, Option and Prod, in a module that Challenge.lean imports, each assumption about \
-it as an axiom, and their consistency as a theorem of Challenge.lean; \
+Float, ByteArray, Unit, Array, List, Option and Prod, in a module that Challenge.lean imports, with its C code in \
+files that `input_file` declares, a `target` compiles with `buildLeanO` and `moreLinkObjs` links, as the template's \
+ConstantFolding/native.c is, each assumption about it as an axiom, and their consistency as a theorem of \
+Challenge.lean; \
 describes the challenge and each target in formalization.toml; then runs `lake build` and commits with \
 comparator.json. The agent writes every module, programs and tests included, in plain Lean; proves every target in \
 Solution, which imports every module that Challenge.lean imports; has every program, which is each lean_exe but the \
@@ -251,7 +253,7 @@ module = "SoftwareChallengeTests.Claims"
 status = "probed by lake test"
 note = """
 An @[extern] opaque runs its native symbol, so a test of a world claim checks the native code: with lean_nat_sub in \
-place of lean_nat_add, the template's tests fail."""
+place of lean_nat_add in ConstantFolding/native.c, the template's tests fail."""
 
 [[alignment.statements]]
 source = "world claim"
