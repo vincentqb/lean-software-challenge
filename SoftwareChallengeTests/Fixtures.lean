@@ -129,8 +129,8 @@ def fixtures : List Fixture := [
       .replace "ConstantFolding/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := countDown n; .lit n\n",
       .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.Output",
       .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
-        "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\n\
-        initialize magic : Nat ← pure 42\n\nend ConstantFolding"] },
+        "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\ndef magicInit : IO Nat := pure 42\n\n\
+        @[init magicInit] def magic : Nat := 0\n\nend ConstantFolding"] },
   { rule := .unreached, command := #["exe", "grade", "candidate"], code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
       "ConstantFolding/Solution.lean:1: ConstantFolding.Solution does not import ConstantFolding.Native",

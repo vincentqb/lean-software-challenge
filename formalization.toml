@@ -94,8 +94,8 @@ refused by kill; a lean_exe that is not a default target, now checked as a progr
 Challenge.lean, which Lean drops silently, still open. Its near misses now get exact messages: a kill that replaces a \
 hole its headline does not mention, a partial loop, and a missing entry of formalization.toml. The third, of \
 2026-12-06, found a @[csimp] theorem proved with sorry, which swaps the code a hole runs while lint checked only \
-targets, now refused by pending; and an `initialize`, whose value is not its kernel definition, now refused by \
-impure. It replaced the checks that read compiler internals with an allowlist: an opaque is refused as one, so no \
+targets, now refused by pending; and an @[init] def, whose initializer the program runs in place of the value the \
+proofs use, so that a theorem says 0 of what the program prints as 42, now refused by impure. It replaced the checks that read compiler internals with an allowlist: an opaque is refused as one, so no \
 _unsafe_rec is read, and a declaration is unsafe if Lean writes an unsafe one directly under it, as `unsafe (e)` \
 does, so no private name is matched; and it refuses a `repeat` or `while` loop in code that a hole runs."""
 
