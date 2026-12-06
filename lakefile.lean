@@ -92,7 +92,7 @@ script lint do
     let challenge ← rootNamed pkg "Challenge" "lake lint"
     let solution ← rootNamed pkg "Solution" "lake lint"
     let tests := pkg.leanExes.filter (some ·.name == testDriverOf pkg)
-    let programs := pkg.leanExes.filter fun exe => pkg.defaultTargets.contains exe.name && !tests.any (·.name == exe.name)
+    let programs := pkg.leanExes.filter fun exe => !tests.any (·.name == exe.name)
     let roots := #[challenge, solution] ++ (programs ++ tests).map (·.root)
     let plan ← planOf pkg challenge solution.name (← packageClosure pkg roots) (programs.map (·.root.name))
       (tests[0]?.map (·.root.name))

@@ -62,9 +62,10 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
 
 def purity (plan : Plan) (owned : Array Name) : MetaM (Array Problem) := do
   let modules := (← getEnv).header.moduleNames.filter fun module => plan.owns module && !owned.contains module
-  return (← impurities plan modules fun _ => false).map fun (place, name, reason) => lintProblem .impure place
+  return (← impurities plan modules fun _ reason => pure reason).map fun (place, name, reason) => lintProblem .impure place
     s!"{name} is {reason}" "so the code that runs is not the Lean definition that the proofs are about"
-    s!"Define {name} in plain Lean, without {reason}"
+    s!"Define {name} in plain Lean, without {reason}{if reason.startsWith "partial" then ", by structural or \
+      well-founded recursion, or with a `repeat` or `while` loop in `do`" else ""}"
 
 def reachedFromMain (plan : Plan) (owned : Array Name) (module : Name) : IO (Environment × NameSet × Array Problem) := do
   let env ← importEnv module
@@ -124,11 +125,15 @@ def lintStep (plan : Plan) : IO UInt32 := do
     return (challenge, (← stated "headline" challenge.headlines) ++ (← stated "kill" (challenge.kills.map (·.1))) ++
       (← stated "witness" (challenge.witnesses.map (·.1))) ++ (← stated "consistency theorem" challenge.consistent) ++
       (← stated "hole" challenge.holes) ++ (← stated "world claim" challenge.claims))
-  let (standings, implemented) ← inEnv (← importEnv plan.solution) do
-    let implemented := challenge.holes.filter (isImplemented (← getEnv))
-    return (← stated.mapM (standing plan (standardAxioms ++ challenge.claims)), implemented)
+  let (standings, implemented, unimported) ← inEnv (← importEnv plan.solution) do
+    let env ← getEnv
+    return (← stated.mapM (standing plan (standardAxioms ++ challenge.claims)), challenge.holes.filter (isImplemented env),
+      challenge.owned.filter fun module => module != plan.challenge.module && !env.header.moduleNames.contains module)
+  let copies := unimported.map fun module => lintProblem .unreached s!"{plan.fileOf plan.solution}:1"
+    s!"{plan.solution} does not import {module}" "so its proofs and programs may use a copy of the owner's declarations"
+    s!"Import {module} in {plan.solution}, in place of any module that copies it"
   let (untestedClaims, assumed) ← untested plan challenge.owned (stated.filter (·.kind == "world claim"))
-  let problems := (standings.filterMap id ++ (← plan.programs.flatMapM (unreached plan challenge.owned implemented)) ++
+  let problems := (standings.filterMap id ++ copies ++ (← plan.programs.flatMapM (unreached plan challenge.owned implemented)) ++
     untestedClaims).foldl (fun kept problem => if kept.any (·.render == problem.render) then kept else kept.push problem) #[]
   let errors := problems.filter (·.rule != .pending)
   let pending := problems.filter (·.rule == .pending)

@@ -27,8 +27,8 @@ initialize linksExt : SimplePersistentEnvExtension Link (Array Link) ←
 def links (env : Environment) (kind : LinkKind) : Array (Name × Name) :=
   ((linksExt.getState env).filter (·.kind == kind)).map fun link => (link.source, link.target)
 
-def replacements (env : Environment) : Array (Name × Name) :=
-  (linksExt.getState env).flatMap fun link => link.replaced.map (link.source, ·)
+def replacements (env : Environment) : Array (Name × Name × Name) :=
+  (linksExt.getState env).flatMap fun link => link.replaced.map (link.source, link.target, ·)
 
 syntax (name := tests) "tests" : attr
 
@@ -58,7 +58,7 @@ syntax (name := killStatement) "kill " ident (ppSpace Lean.Parser.Term.namedArgu
   instantiateMVars (mkNot statement)
 
 def witnessOf (headline : Expr) : MetaM (Option Expr) :=
-  forallTelescope headline fun binders conclusion => do
+  forallTelescopeReducing headline fun binders conclusion => do
     let hypotheses := if conclusion.isFalse then binders.pop else binders
     let some last ← hypotheses.reverse.findM? fun binder => do isProp (← inferType binder) | return none
     withNewBinderInfos (binders.map (·.fvarId!, .default)) do

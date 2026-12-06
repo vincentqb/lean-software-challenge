@@ -7,14 +7,15 @@ description = """
 LSC judges agent-written Lean software. It accepts a package only when T1 every target is proved, T2 the program \
 runs the proved code, T3 every assumption is named and tested, T4 every headline means something, and T5 the \
 statement is the owner's. The owner, in a copy of Examples/ConstantFolding, states each hole in Challenge.lean as \
-`def … := sorry` and each headline as `theorem … := by sorry`; kills each headline with \
-`theorem … : kill h (hole := wrong) := by sorry`, where wrong is a closed term the headline must reject; witnesses \
-each headline that has a hypothesis about a hole with `theorem … : witness h := by sorry`; declares native code only \
-as an `@[extern] opaque` in a module that Challenge.lean imports, each assumption about it as an axiom, and their \
-consistency as a theorem of Challenge.lean; describes the challenge and each target in formalization.toml; then runs \
-`lake build` and commits with comparator.json. The agent writes every module, programs and tests included, in plain \
-Lean; proves every target in Solution; has every program import Solution and compute through every hole; tests each \
-assumption with `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) \"…\"`; runs `lake lint`, \
+`def … := sorry`, with no other def there that uses a hole, and each headline as `theorem … := by sorry`; kills each \
+headline with `theorem … : kill h (hole := wrong) := by sorry`, where wrong is a closed term the headline must reject; \
+witnesses each headline that has a hypothesis about a hole with `theorem … : witness h := by sorry`; declares native \
+code only as an `@[extern] opaque` whose result type mentions no proposition and no argument, in a module that \
+Challenge.lean imports, each assumption about it as an axiom, and their consistency as a theorem of Challenge.lean; \
+describes the challenge and each target in formalization.toml; then runs `lake build` and commits with \
+comparator.json. The agent writes every module, programs and tests included, in plain Lean; proves every target in \
+Solution, which imports every module that Challenge.lean imports; has every program, which is each lean_exe but the \
+test driver, import Solution and compute through every hole; tests each assumption with `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) \"…\"`; runs `lake lint`, \
 `lake test`, `lake comparator` and `lake exe grade <commit>`; and has an independent agent review each statement of \
 formalization.toml against Challenge.lean. Each refusal names the declaration, file and line, says why it matters, \
 and gives the exact fix and the command to run next. `kill` and `witness` are keywords wherever SoftwareChallenge \
@@ -84,8 +85,15 @@ reviewers = ["Vincent Quenneville-Bélair", "Claude, as an agent reviewer"]
 notes = """
 Each round tries to build a package in which an honest mistake breaks one of T1 to T5 and that LSC accepts. Each one \
 found becomes the fixture of a rule, and each check gets a mutant that `lake test -- mutants` runs. LSC is done when a \
-round finds none. The round of 2026-12-05 found an owner's @[extern] def, whose Lean body the proofs use while the \
-program runs its native code; the native rule now refuses it."""
+round finds none. The first round of 2026-12-05 found an owner's @[extern] def, whose Lean body the proofs use while \
+the program runs its native code; the native rule now refuses it. The second found seven: an @[extern] opaque whose \
+result type states its contract, now refused by native; a Solution that imports a copy of an owner's module, now \
+refused by unreached; a test that catches the failure of holds, which `lake test` now fails; a hypothesis about a hole \
+hidden in a predicate, a let or a binder's type, now refused by witness; a def of Challenge.lean that uses a hole, now \
+refused by kill; a lean_exe that is not a default target, now checked as a program; and an `example` with sorry in \
+Challenge.lean, which Lean drops silently, still open. Its near misses now get exact messages: an opaque without \
+@[extern], a kill that replaces a hole its headline does not mention, a partial loop, and a missing entry of \
+formalization.toml."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -112,7 +120,8 @@ lean = "SoftwareChallenge.Rule.native"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
-Refuses, in the owner's modules, @[extern] on anything but an opaque, and any @[implemented_by], unsafe, partial or \
+Refuses, in the owner's modules, @[extern] on anything but an opaque, an opaque without @[extern], an @[extern] \
+opaque whose result type mentions a proposition or an argument, and any @[implemented_by], unsafe, partial or \
 partial_fixpoint declaration, so native code runs only through an @[extern] opaque that axioms describe."""
 
 [[alignment.statements]]
@@ -130,8 +139,9 @@ lean = "SoftwareChallenge.Rule.unreached"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
-Refuses a program that does not import Solution or whose main does not reach every hole, and tests that do not \
-import the module of a world claim."""
+Refuses a program, which is each lean_exe but the test driver, that does not import Solution or whose main does not \
+reach every hole; a Solution that does not import every module that Challenge.lean imports, so that no copy of the \
+owner's declarations takes their place; and tests that do not import the module of a world claim."""
 
 [[alignment.statements]]
 source = "T3 every assumption is named and tested"
@@ -145,7 +155,9 @@ source = "T3 every assumption is named and tested"
 lean = "SoftwareChallenge.Rule.untested"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
-note = "Refuses a world claim that no test run by `lake test` decides through SoftwareChallenge.holds."
+note = """
+Refuses a world claim that no test run by `lake test` decides through SoftwareChallenge.holds; `lake test` fails a \
+test in which holds fails, even when the test catches the failure."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"
@@ -153,8 +165,9 @@ lean = "SoftwareChallenge.Rule.kill"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
-Refuses a headline with no kill, a kill of anything but a headline, a kill that replaces anything but a hole, and a \
-hole that no kill replaces."""
+Refuses a headline with no kill, a kill of anything but a headline, a kill that replaces anything but a hole its \
+headline mentions, a hole that no kill replaces, and a def of Challenge.lean that uses a hole, inside which no kill \
+replaces it."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"
@@ -163,7 +176,8 @@ module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
 Refuses a headline that has a hypothesis about a hole and no witness, a witness of any other theorem, and a \
-hypothesis about a hole nested in a conclusion."""
+hypothesis about a hole nested in a conclusion or in the type of a binder that is not a proposition, reading each \
+headline through the definitions and lets at its head."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"
@@ -231,4 +245,4 @@ module = "SoftwareChallengeTests.Claims"
 status = "probed by lake test"
 note = """
 The comparator accepts a Solution only if its targets have Challenge's statements over Challenge's definitions and use \
-only permitted axioms: it refuses a Solution whose Expr.lean differs from Challenge's, which `lake lint` accepts."""
+only permitted axioms: it refuses a Solution built on a copy of Expr.lean that differs from Challenge's."""

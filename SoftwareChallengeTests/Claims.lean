@@ -8,8 +8,13 @@ inductive Claim where
 
 def externRunsProbe (context : Context) : Check Unit := do
   let dir := context.dir "externRuns"
-  templateCopy context.lsc dir [.replace "ConstantFolding/Native.lean" "lean_nat_add" "lean_nat_sub"]
-  discard <| step dir #["test"] 1 ["addAgrees (2 ^ 70) (2 ^ 70) does not hold", "Tests: 0 of 2 passed"]
+  templateCopy context.lsc dir [.replace "ConstantFolding/Native.lean" "lean_nat_add" "lean_nat_sub",
+    .replace "ConstantFolding/Checks.lean" "      SoftwareChallenge.holds (addAgrees a b) s!\"addAgrees {a} {b}\""
+      "      try SoftwareChallenge.holds (addAgrees a b) s!\"addAgrees {a} {b}\" catch _ => pure ()",
+    .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
+      "@[tests] def addAgrees_zero : IO Unit :=\n  SoftwareChallenge.holds (addAgrees 0 0) \"addAgrees 0 0\"\n\nend ConstantFolding"]
+  discard <| step dir #["test"] 1 ["addAgrees (2 ^ 70) (2 ^ 70) does not hold",
+    "addAgrees_grid failed with `addAgrees 0 7 does not hold`", "addAgrees_zero passed", "Tests: 1 of 3 passed"]
 
 def namesAreUniqueProbe (context : Context) : Check Unit := do
   let dir := context.dir "namesAreUnique"

@@ -21,14 +21,23 @@ def mutants : List Mutant := [
     new := "  let replaced := holes", check := "rule kill" },
   { file := statementFile, old := "    unless challenge.headlines.contains headline do", new := "    unless true do"
     check := "rule kill" },
-  { file := statementFile, old := "    unless challenge.holes.contains replaced do", new := "    unless true do"
+  { file := statementFile, old := "    if !challenge.holes.contains replaced then", new := "    if false then"
     check := "rule kill" },
-  { file := statementFile, old := "    unless challenge.replaced.any (·.2 == hole) do", new := "    unless true do"
+  { file := statementFile, old := "    else if !(← typeOf headline).getUsedConstants.contains replaced then"
+    new := "    else if false then", check := "rule kill" },
+  { file := statementFile, old := "(info.value?.bind (·.getUsedConstants.find? holes.contains)).map (info.name, ·)"
+    new := "none", check := "rule kill" },
+  { file := statementFile, old := "    unless challenge.replaced.any (·.2.2 == hole) do", new := "    unless true do"
     check := "rule kill" },
   { file := statementFile, old := "    if ← nestsHypothesis challenge.holes (← typeOf headline) then"
     new := "    if false then", check := "rule witness" },
-  { file := statementFile, old := "    | .forallE _ type _ _ => type.getUsedConstants.any holes.contains"
-    new := "    | .forallE _ _ _ _ => true", check := "coverage" },
+  { file := statementFile, old := ".forallE _ type _ _ => aboutHole type", new := ".forallE _ _ _ _ => true"
+    check := "coverage" },
+  { file := statementFile, old := "forallTelescopeReducing headline", new := "forallTelescope headline"
+    check := "rule witness" },
+  { file := statementFile, old := "aboutHole (← inferType binder) && !(← isProp (← inferType binder))", new := "false"
+    check := "rule witness" },
+  { file := statementFile, old := " && !(← isProp (← inferType binder))", new := "", check := "template" },
   { file := statementFile, old := "&& !challenge.witnesses.any (·.2 == headline) then", new := "&& false then"
     check := "rule witness" },
   { file := statementFile, old := "    if (← needsWitness challenge.holes (← typeOf headline)) && "
@@ -52,6 +61,8 @@ def mutants : List Mutant := [
   { file := statementFile, old := "\"world claims\" challenge.claims", new := "\"world claims\" #[]", check := "template" },
   { file := statementFile, old := " ++ (← formalizationProblems plan challenge)", new := ""
     check := "rule formalization" },
+  { file := attributesFile, old := "forallTelescopeReducing headline", new := "forallTelescope headline"
+    check := "rule witness" },
   { file := attributesFile, old := "let hypotheses := if conclusion.isFalse then binders.pop else binders"
     new := "let hypotheses := binders", check := "coverage" },
   { file := attributesFile, old := "findM? fun binder => do isProp (← inferType binder)", new := "findM? fun _ => pure true"
@@ -113,15 +124,25 @@ def mutants : List Mutant := [
     new := "let unsafeParents := (declared.filter (·.isUnsafe)).map (·.name.getPrefix)", check := "rule impure" },
   { file := statementFile, old := "privateToUserName info.name, reason)", new := "info.name, reason)"
     check := "rule impure" },
-  { file := statementFile, old := "    if native info then return none\n", new := "", check := "template" },
-  { file := statementFile, old := "(fun info => info matches .opaqueInfo _ && isExtern env info.name)"
-    new := "(fun info => isExtern env info.name)", check := "rule native" },
-  { file := statementFile, old := "(fun info => info matches .opaqueInfo _ && isExtern env info.name)"
-    new := "(fun info => info matches .opaqueInfo _)", check := "rule native" },
-  { file := statementFile, old := "impurities plan challenge.owned (fun", new := "impurities plan #[] (fun"
+  { file := statementFile, old := "    unless info matches .opaqueInfo _ do return reason", new := "    unless true do return reason"
+    check := "template" },
+  { file := statementFile, old := "    if reason.isNone then return some", new := "    if false then return some"
     check := "rule native" },
-  { file := lintFile, old := "(← impurities plan modules fun _ => false)", new := "(← impurities plan modules fun info => info matches .opaqueInfo _)"
+  { file := statementFile, old := "    unless isExtern env info.name do return reason", new := "    unless true do return reason"
+    check := "rule native" },
+  { file := statementFile, old := "    if ← statesResult info.type then", new := "    if false then", check := "rule native" },
+  { file := statementFile, old := "arguments.any (result.containsFVar ·.fvarId!) ||", new := "false ||"
+    check := "rule native" },
+  { file := statementFile
+    old := "(← result.getUsedConstants.anyM fun name => return (← typeOf name).getForallBody.isProp)", new := "false"
+    check := "rule native" },
+  { file := statementFile, old := "impurities plan challenge.owned native", new := "impurities plan #[] native"
+    check := "rule native" },
+  { file := lintFile, old := "(← impurities plan modules fun _ reason => pure reason)"
+    new := "(← impurities plan modules fun info reason => pure (if info matches .opaqueInfo _ then none else reason))"
     check := "coverage" },
+  { file := lintFile, old := "!env.header.moduleNames.contains module)", new := "false)", check := "rule unreached" },
+  { file := lintFile, old := "module != plan.challenge.module && ", new := "", check := "template" },
   { file := lintFile, old := "if kept.any (·.render == problem.render) then kept else kept.push problem"
     new := "kept.push problem", check := "rule impure" },
   { file := lintFile, old := "  return impure ++ imports ++", new := "  return imports ++", check := "coverage" },
@@ -155,8 +176,8 @@ def mutants : List Mutant := [
   { file := lintFile, old := "    | some (.thmInfo lemma) => lemma.value.getAppFn.isConstOf claim"
     new := "    | some (.thmInfo _) => false", check := "template" },
   { file := lintFile, old := "  proof.getAppFn.isConstOf claim || match", new := "  match", check := "template" },
-  { file := lintFile, old := "let implemented := challenge.holes.filter (isImplemented (← getEnv))"
-    new := "let implemented := challenge.holes", check := "rule pending" },
+  { file := lintFile, old := "challenge.holes.filter (isImplemented env)", new := "challenge.holes"
+    check := "rule pending" },
   { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"
     new := "return if !errors.isEmpty then 1 else 0", check := "rule pending" },
   { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"
@@ -167,10 +188,11 @@ def mutants : List Mutant := [
     new := "unless false do return code", check := "builtin lint" },
   { file := "lakefile.lean", old := "return if builtin.exitCode == 0 then code else 1", new := "return code"
     check := "builtin lint" },
-  { file := "lakefile.lean", old := "pkg.defaultTargets.contains exe.name && !tests.any (·.name == exe.name)"
-    new := "pkg.defaultTargets.contains exe.name", check := "coverage" },
-  { file := "lakefile.lean", old := "pkg.defaultTargets.contains exe.name && !tests.any (·.name == exe.name)"
-    new := "!tests.any (·.name == exe.name)", check := "coverage" },
+  { file := "lakefile.lean", old := "pkg.leanExes.filter fun exe => !tests.any (·.name == exe.name)", new := "pkg.leanExes"
+    check := "template" },
+  { file := "lakefile.lean", old := "pkg.leanExes.filter fun exe => !tests.any (·.name == exe.name)"
+    new := "pkg.leanExes.filter fun exe => pkg.defaultTargets.contains exe.name && !tests.any (·.name == exe.name)"
+    check := "coverage" },
   { file := "lakefile.lean", old := "      unless out.exitCode == 0 do error (out.stdout ++ out.stderr)"
     new := "      unless true do error (out.stdout ++ out.stderr)", check := "rule kill" },
   { file := "lakefile.lean"
@@ -186,7 +208,13 @@ def mutants : List Mutant := [
   { file := "lakefile.lean"
     old := "      IO.FS.writeFile (stepDir pkg / \"comparator.json\") (← IO.FS.readFile (pkg.dir / \"comparator.json\"))\n"
     new := "", check := "template" },
-  { file := "SoftwareChallenge/Tests.lean", old := "unless decide P do throw", new := "unless true do throw"
+  { file := "SoftwareChallenge/Tests.lean", old := "  unless decide P do\n", new := "  unless true do\n"
+    check := "claim externRuns" },
+  { file := "SoftwareChallenge/Tests.lean", old := "    failures.modify (·.push s!\"{shown} does not hold\")\n", new := ""
+    check := "claim externRuns" },
+  { file := "SoftwareChallenge/Tests.lean", old := "match thrown <|> (← failures.get)[before]? with"
+    new := "match thrown with", check := "claim externRuns" },
+  { file := "SoftwareChallenge/Tests.lean", old := "(← failures.get)[before]?", new := "(← failures.get)[0]?"
     check := "claim externRuns" },
   { file := "SoftwareChallenge/Tests.lean", old := "return if failed == 0 then 0 else 1", new := "return 0"
     check := "claim externRuns" },

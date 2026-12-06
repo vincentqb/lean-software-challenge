@@ -37,7 +37,10 @@ def fixtures : List Fixture := [
       "State a headline about ConstantFolding.simplify, with a kill that replaces it",
       "kill ConstantFolding.fold_keeps_literal_applies_rejects names ConstantFolding.fold_keeps_literal_applies, which is \
         not a headline",
-      "kill ConstantFolding.fold_preserves_meaning_rejects_eval replaces ConstantFolding.eval, which is not a hole"]
+      "kill ConstantFolding.fold_preserves_meaning_rejects_eval replaces ConstantFolding.eval, which is not a hole",
+      "kill ConstantFolding.fold_preserves_meaning_rejects_output replaces ConstantFolding.output, which \
+        ConstantFolding.fold_preserves_meaning does not mention",
+      "Challenge.lean:78: ConstantFolding.foldTwice is defined with hole ConstantFolding.fold"]
     edits := [.replace challenge "theorem fold_normalizes_rejects_identity : kill fold_normalizes (fold := id) := by\n  \
         sorry\n\n" "",
       .replace challenge "def output (e : Expr) : String := sorry" "def output (e : Expr) : String := sorry\n\n\
@@ -47,7 +50,8 @@ def fixtures : List Fixture := [
         sorry\n\ntheorem fold_keeps_literal_applies_rejects :\n    \
         kill fold_keeps_literal_applies (fold := fun _ => Expr.var 0) := by\n  sorry\n\n\
         theorem fold_preserves_meaning_rejects_eval : kill fold_preserves_meaning (eval := fun _ _ => 0) := by\n  \
-        sorry\n\nend ConstantFolding"] },
+        sorry\n\ntheorem fold_preserves_meaning_rejects_output : kill fold_preserves_meaning (output := fun _ => \"\") := by\n  \
+        sorry\n\ndef foldTwice (e : Expr) : Expr := fold (fold e)\n\nend ConstantFolding"] },
   { rule := .witness, command := statement, code := 1
     says := ["headline ConstantFolding.fold_keeps_literal has no witness",
       "Add `theorem fold_keeps_literal_applies : witness ConstantFolding.fold_keeps_literal := by sorry`",
@@ -55,20 +59,29 @@ def fixtures : List Fixture := [
         not a headline with a hypothesis about a hole",
       "witness ConstantFolding.fold_lit_zero names ConstantFolding.fold_normalizes, which is not a headline with a \
         hypothesis about a hole",
-      "headline ConstantFolding.fold_normal_and_lit states a hypothesis about a hole inside its conclusion"]
+      "headline ConstantFolding.fold_normal_and_lit states a hypothesis about a hole inside its conclusion",
+      "headline ConstantFolding.fold_keeps has no witness",
+      "headline ConstantFolding.fold_ranges states a hypothesis about a hole inside its conclusion or the type of a binder"]
     edits := [.replace challenge "witness fold_keeps_literal :=" "witness fold_keeps_literal_rejects_zero :=",
       .replace challenge "end ConstantFolding" "theorem fold_lit_zero : witness fold_normalizes := by\n  sorry\n\n\
         theorem fold_normal_and_lit (e : Expr) :\n    normal (fold e) = true ∧ ∀ n m, fold (.lit n) = .var m → n = 7 := by\n  \
         sorry\n\ntheorem fold_normal_and_lit_rejects_identity : kill fold_normal_and_lit (fold := id) := by\n  sorry\n\n\
-        theorem fold_fin (e : Expr) (i : Fin (eval (fun _ => 0) (fold e) + 1)) : i.val ≤ eval (fun _ => 0) (fold e) := by\n  \
-        sorry\n\nend ConstantFolding"] },
+        theorem fold_keeps : Keeps fold := by\n  sorry\n\ntheorem fold_ranges : Ranges fold := by\n  sorry\n\nend ConstantFolding",
+      .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[expose] def Keeps (f : Expr → Expr) : Prop := \
+        ∀ n m, f (.lit n) = .lit m → m = n\n\n@[expose] def Ranges (f : Expr → Expr) : Prop :=\n  \
+        ∀ (e : Expr) (i : Fin (eval (fun _ => 0) (f e) + 1)), i.val ≤ eval (fun _ => 0) (f e)\n\nend ConstantFolding"] },
   { rule := .native, command := statement, code := 1
-    says := ["ConstantFolding/Native.lean:7: ConstantFolding.nativeAdd is @[extern], so the program does not run the Lean \
-        definition that the headlines are about", "ConstantFolding.countdown is partial"]
+    says := ["ConstantFolding/Native.lean:7: ConstantFolding.nativeAdd is @[extern], so the program may run other code \
+        than the proofs and axioms describe", "ConstantFolding.countdown is partial",
+      "ConstantFolding.seed is an opaque without @[extern]",
+      "ConstantFolding.checked is an @[extern] opaque whose result type states a proposition or depends on an argument",
+      "ConstantFolding.bounded is an @[extern] opaque whose result type states"]
     edits := [.replace "ConstantFolding/Native.lean" "opaque nativeAdd : @& Nat → @& Nat → Nat"
         "def nativeAdd (a b : Nat) : Nat := a + b",
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding"
-        "partial def countdown (n : Nat) : Nat := if n = 0 then 0 else countdown (n - 1)\n\nend ConstantFolding"] },
+        "partial def countdown (n : Nat) : Nat := if n = 0 then 0 else countdown (n - 1)\n\nopaque seed : Nat\n\n\
+        @[extern \"lsc_checked\"] opaque checked (n : @& Nat) : {m : Nat // m = 5} := ⟨5, rfl⟩\n\n\
+        @[extern \"lsc_bounded\"] opaque bounded (n : @& Nat) : Fin (n + 1) := ⟨0, Nat.succ_pos n⟩\n\nend ConstantFolding"] },
   { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
     edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
   { rule := .pending, command := lint, code := 2
@@ -98,7 +111,8 @@ def fixtures : List Fixture := [
       .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
   { rule := .impure, command := lint, code := 1
     says := ["ConstantFolding.render is @[implemented_by]", ": ConstantFolding.renderNat is unsafe",
-      "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial", "Errors: 4"]
+      "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial", "Errors: 4",
+      "without partial, by structural or well-founded recursion, or with a `repeat` or `while` loop in `do`"]
     edits := [.replace "ConstantFolding/Output.lean" "@[expose] def output (e : Expr) : String := toString"
       "private def renderNat (n : Nat) : String := unsafe (unsafeCast (toString n))\n\n@[expose, implemented_by renderNat] \
         def render (n : Nat) : String := toString n\n\n@[expose] def output (e : Expr) : String := render",
@@ -110,6 +124,7 @@ def fixtures : List Fixture := [
         "partial def spin (n : Nat) : Nat := if n = 0 then 0 else spin (n - 1)\n\nend ConstantFolding"] },
   { rule := .unreached, command := #["exe", "grade", "candidate"], code := 1
     says := ["ConstantFolding.Main does not import ConstantFolding.Solution", "does not reach hole ConstantFolding.fold",
+      "ConstantFolding/Solution.lean:1: ConstantFolding.Solution does not import ConstantFolding.Native",
       "refused: `lake lint` fails on candidate",
       "the tests do not import ConstantFolding.Native",
       "Assumed: ConstantFolding.addAgrees, untested"]
@@ -117,7 +132,8 @@ def fixtures : List Fixture := [
       .write "ConstantFolding/MockNative.lean" "module\n\npublic section\n\nnamespace ConstantFolding\n\n\
         @[expose] def nativeAdd (a b : Nat) : Nat := a + b\n\ntheorem addAgrees (a b : Nat) : nativeAdd a b = a + b := rfl\n\n\
         end ConstantFolding\n",
-      .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.MockNative"] },
+      .replace "ConstantFolding/Checks.lean" "import ConstantFolding.Native" "import ConstantFolding.MockNative",
+      .replace "ConstantFolding/Output.lean" "public import ConstantFolding.Native" "public import ConstantFolding.MockNative"] },
   { rule := .untested, command := lint, code := 1
     says := ["world claim ConstantFolding.addAgrees has no test that `lake test` runs"]
     edits := [.replace "ConstantFolding/Tests.lean" "def main := SoftwareChallenge.testsMain" "def main : IO UInt32 := \
@@ -132,7 +148,9 @@ def fixtures : List Fixture := [
         targets of the challenge",
       "formalization.toml:165: alignment.statements lists ConstantFolding.fold_twice, which is not one of the targets",
       "ConstantFolding/Native.lean:9: status.axioms in formalization.toml does not list ConstantFolding.addAgrees",
-      "status.axioms lists ConstantFolding.nativeAdd, which is not one of the world claims"]
+      "status.axioms lists ConstantFolding.nativeAdd, which is not one of the world claims",
+      "Add to formalization.toml a `[[alignment.statements]]` table with `lean = \"ConstantFolding.fold_idempotent\"`",
+      "Add \"ConstantFolding.addAgrees\" to `axioms` in `[status]` of formalization.toml"]
     edits := [.replace account "[[alignment.statements]]\nsource = \"headline\"\nlean = \"ConstantFolding.fold_idempotent\"\n\
         module = \"Challenge\"\nstatus = \"proved\"\nnote = \"Folding an expression a second time changes nothing.\"\n\n" "",
       .replace account "axioms = [\"ConstantFolding.addAgrees\"]" "axioms = [\"ConstantFolding.nativeAdd\"]",
@@ -141,8 +159,7 @@ def fixtures : List Fixture := [
 def coverage : List Edit := [
   .replace "lakefile.lean" "root := `ConstantFolding.Main" "root := `Main",
   .replace "lakefile.lean" "testDriver := \"tests\"" "testDriver := \"constant_folding/tests\"",
-  .replace "lakefile.lean" "lean_exe «tests» where" "lean_exe «scratch» where\n  root := `Scratch\n\n\
-    @[default_target]\nlean_exe «tests» where",
+  .replace "lakefile.lean" "lean_exe «tests» where" "lean_exe «scratch» where\n  root := `Scratch\n\nlean_exe «tests» where",
   .write "Scratch.lean" "def main : IO Unit := IO.println \"scratch\"\n",
   .write "Main.lean" "module
 
@@ -304,7 +321,8 @@ def stages : List (String × List Edit) := [
     "@[tests] def fails : IO Unit := throw (IO.userError \"fails\")\n\nend ConstantFolding"])]
 
 def coverageSays : List String := [
-  "Errors: 6", "the main of Main does not reach hole ConstantFolding.output", ": shown is @[implemented_by]",
+  "Errors: 9", "the main of Main does not reach hole ConstantFolding.output", ": shown is @[implemented_by]",
+  "Scratch.lean:1: Scratch does not import ConstantFolding.Solution", "the main of Scratch does not reach hole ConstantFolding.fold",
   "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
   "Helpers.external is @[extern]",
   "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
