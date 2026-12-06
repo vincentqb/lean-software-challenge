@@ -45,7 +45,8 @@ author_endorsement = "not-contacted"
 scope = """
 Guaranteed of every package that `lake exe grade` accepts: T1 to T5, each through the rules in alignment. Assumed: \
 the world claims in axioms, each described in alignment, of which `lake test` probes externRuns, namesAreUnique and \
-comparatorReplays and trusts the rest. Not claimed: that headlines say what the owner means; that each kill's wrong \
+comparatorReplays and trusts the rest. Not claimed: that headlines say what the owner means, or that a hypothesis \
+about a hole that a computation in one encodes, as `!closed x || normal x` does, can hold; that each kill's wrong \
 implementation is one the headline must rule out; that world claims hold beyond the inputs their tests sample; that a \
 program uses the proved functions as intended, beyond its main reaching every hole; or anything about a package whose \
 agent forges rather than errs, such as with a Decidable instance that lies or an edit outside grade."""
@@ -109,9 +110,9 @@ accepts @[implemented_by], @[export] and @[init] beside @[extern] on one opaque,
 found a kill that replaces two holes, so that a hole its headline does not constrain counts as killed, now refused by \
 kill; and a noncomputable main, for which the linker takes lean4export's main, so that the program prints its \
 metadata and `lake test` runs no test, now refused by impure; and a hypothesis about a hole hidden in a structure, \
-which witness did not see, as it read only the definitions at a headline's head; witness now reads the owner's \
-predicates wherever they occur in a conclusion, which also refuses one hidden in an inductive predicate or in a \
-definition inside a conjunction."""
+which witness did not see, as it read only the definitions at a headline's head. Reading the owner's predicates as \
+well still missed library predicates and lets, so witness now refuses any headline outside one form, whose \
+conclusion uses only = ≠ ¬ ∧ ∨ ↔ ∃ ≤ < ≥ > ∈, terms and inductive predicates that take a hole only as an index."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -197,10 +198,11 @@ lean = "SoftwareChallenge.Rule.witness"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake build"
 note = """
-Refuses a headline that has a hypothesis about a hole and no witness, a witness of any other theorem, and a \
-hypothesis about a hole nested in a conclusion or in the type of a binder that is not a proposition, reading each \
-headline through the definitions and lets at its head, and its conclusion through the owner's predicates, the \
-definitions, structures and inductive types in Prop of the package, wherever they occur."""
+Refuses a headline that has a hypothesis about a hole and no witness, a witness of any other theorem, and a headline \
+outside one form, read through the definitions and lets at its head as Lean's whnf does: each hypothesis about a hole \
+before the colon, no hole in the type of a binder that is not a proposition, and a conclusion built from = ≠ ¬ ∧ ∨ ↔ \
+∃ ≤ < ≥ > ∈, ∀ over types that mention no hole, terms, and inductive predicates that take a hole only as an index, \
+so that any other predicate of a hole, a structure among them, and a let inside a conclusion are refused."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"
