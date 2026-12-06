@@ -26,11 +26,11 @@ def isHole : ConstantInfo → Bool
 
 def typeOf (name : Name) : MetaM Expr := return (← getConstInfo name).type
 
-def plainTypes : Array Name := #[``Bool, ``Nat, ``Int, ``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize, ``Float,
-  ``ByteArray, ``Unit, ``Array, ``List, ``Option, ``Prod]
-
-def plainResult (type : Expr) : MetaM Bool :=
-  forallTelescope type fun _ result => return !result.hasFVar && result.getUsedConstants.all plainTypes.contains
+def agreesWith (foreign : Array Name) (type : Expr) : MetaM (Option Name) :=
+  forallTelescope type fun bound body => return match body.eq? with
+    | some (_, lhs, rhs) => lhs.getAppFn.constName?.filter fun extern =>
+      foreign.contains extern && lhs.getAppArgs == bound && !rhs.getUsedConstants.any foreign.contains
+    | none => none
 
 def needsWitness (holes : Array Name) (headline : Expr) : MetaM Bool :=
   return (← witnessOf headline).any (·.getUsedConstants.any holes.contains)
@@ -51,8 +51,7 @@ where
     expr.replace fun | .const name _ => (bound.find? (·.1 == name)).map (·.2) | _ => none
 
 def consistency (claims foreign : Array Name) : MetaM Expr := do
-  let types ← claims.mapM typeOf
-  existsModels types (foreign.filter fun name => types.any (·.getUsedConstants.contains name)).toList #[]
+  existsModels (← claims.mapM typeOf) foreign.toList #[]
 
 def sameStatement (expected : Expr) (name : Name) : MetaM Bool :=
   return withoutMData (← typeOf name) == withoutMData expected
@@ -96,14 +95,26 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
   let native := fun (info : ConstantInfo) (reason : Option String) => do
     unless info matches .opaqueInfo _ && reason == some "@[extern]" do return reason
     unless isExternC env info.name do return some "an @[extern] opaque not of the form `@[extern \"symbol\"]`"
-    unless ← plainResult info.type do return some "an @[extern] opaque whose result type is not plain data"
     return none
   for (place, name, reason) in ← overrides plan challenge.owned native do
     problems := problems.push
       { rule := .native, place, what := s!"{name} is {reason}", next := "lake build"
         why := "so the program may run other code than the proofs and axioms describe"
-        fix := s!"Define it in plain Lean, or as an `@[extern \"symbol\"] opaque` whose result type is built from \
-          {", ".intercalate (plainTypes.toList.map toString)} only, with axioms that say what the native code computes" }
+        fix := "Define it in plain Lean, or as an `@[extern \"symbol\"] opaque` with no other attribute, which one axiom \
+          `∀ x…, f x… = twin x…` describes" }
+  let described ← challenge.claims.mapM fun claim => return (claim, ← agreesWith challenge.foreign (← typeOf claim))
+  for (claim, extern) in described do
+    if extern.isNone then
+      problems := problems.push (← problem .native claim s!"world claim {claim} is not `∀ x…, f x… = twin x…`, with f \
+        an @[extern] opaque applied to the bound variables and twin Lean code that mentions no @[extern] opaque"
+        "so it does not state what the native code computes as Lean code that the tests compare it with"
+        s!"State {claim} as the agreement of one @[extern] opaque with Lean code, or prove it as a theorem")
+  for extern in challenge.foreign do
+    let count := (described.filter (·.2 == some extern)).size
+    unless count == 1 do
+      problems := problems.push (← problem .native extern s!"@[extern] opaque {extern} is described by {count} world \
+        claims `∀ x…, {extern} x… = twin x…`" "so no one Lean twin states what its native code computes, and a contract \
+        that its type states goes untested" s!"State exactly one `axiom … : ∀ x…, {extern} x… = twin x…`")
   for headline in challenge.headlines do
     unless challenge.kills.any (·.2 == headline) do
       let fix ← if (← typeOf headline).getUsedConstants.any challenge.holes.contains then

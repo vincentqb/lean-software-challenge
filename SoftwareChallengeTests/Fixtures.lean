@@ -75,11 +75,12 @@ def fixtures : List Fixture := [
         than the proofs and axioms describe", "ConstantFolding.countdown is partial",
       "ConstantFolding.seed is partial or opaque", "ConstantFolding.mirrored is @[implemented_by]",
       "ConstantFolding.inlined is an @[extern] opaque not of the form `@[extern \"symbol\"]`",
-      "ConstantFolding.checked is an @[extern] opaque whose result type is not plain data",
-      "ConstantFolding.byte is an @[extern] opaque whose result type is not plain data",
-      "ConstantFolding.pick is an @[extern] opaque whose result type is not plain data",
-      "whose result type is built from Bool, Nat, Int, UInt8, UInt16, UInt32, UInt64, USize, Float, ByteArray, Unit, \
-        Array, List, Option, Prod only"]
+      "@[extern] opaque ConstantFolding.checked is described by 0 world claims",
+      "@[extern] opaque ConstantFolding.double is described by 2 world claims",
+      "State exactly one `axiom … : ∀ x…, ConstantFolding.checked x… = twin x…`",
+      "world claim ConstantFolding.checkedFive is not `∀ x…, f x… = twin x…`",
+      "world claim ConstantFolding.tripleAgrees is not", "world claim ConstantFolding.shiftedLate is not",
+      "world claim ConstantFolding.tiedAgrees is not"]
     edits := [.replace "ConstantFolding/Native.lean" "opaque nativeAdd : @& Nat → @& Nat → Nat"
         "def nativeAdd (a b : Nat) : Nat := a + b",
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding"
@@ -87,8 +88,12 @@ def fixtures : List Fixture := [
         def mirror (n : Nat) : Nat := n\n\n@[extern \"lsc_mirrored\", implemented_by mirror] opaque mirrored : Nat → Nat\n\n\
         @[extern c inline \"#1 + #2\"] opaque inlined : Nat → Nat → Nat\n\n\
         @[extern \"lsc_checked\"] opaque checked (n : @& Nat) : {m : Nat // m = 5} := ⟨5, rfl⟩\n\n\
-        @[extern \"lsc_byte\"] opaque byte (n : @& Nat) : Fin 256\n\n\
-        @[extern \"lsc_pick\"] opaque pick (α : Type) [Inhabited α] (a : @& α) : α\n\nend ConstantFolding"] },
+        axiom checkedFive : ∀ n, (checked n).val = 5\n\n\
+        def triple (n : Nat) : Nat := 3 * n\n\naxiom tripleAgrees : ∀ n, triple n = n + n + n\n\n\
+        @[extern \"lsc_double\"] opaque double : Nat → Nat\n\naxiom doubleAgrees : ∀ n, double n = n + n\n\n\
+        axiom doubleTwice : ∀ n, double n = 2 * n\n\n\
+        @[extern \"lsc_shifted\"] opaque shifted : Nat → Nat\n\naxiom shiftedLate : ∀ n, shifted (n + 1) = n + 2\n\n\
+        @[extern \"lsc_tied\"] opaque tied : Nat → Nat\n\naxiom tiedAgrees : ∀ n, tied n = shifted n\n\nend ConstantFolding"] },
   { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
     edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
   { rule := .pending, command := lint, code := 2

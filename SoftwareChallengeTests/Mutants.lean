@@ -90,9 +90,6 @@ def mutants : List Mutant := [
     new := "  let claims := (#[] : Array Name)", check := "template" },
   { file := statementFile, old := "  let foreign := (owned.filter (isExtern env ·.name)).map (·.name)"
     new := "  let foreign := (#[] : Array Name)", check := "template" },
-  { file := statementFile
-    old := "existsModels types (foreign.filter fun name => types.any (·.getUsedConstants.contains name)).toList #[]"
-    new := "existsModels types foreign.toList #[]", check := "template" },
   { file := statementFile, old := "(\"permitted_axioms\", toJson (standardAxioms ++ challenge.claims))"
     new := "(\"permitted_axioms\", toJson standardAxioms)", check := "template" },
   { file := lintFile, old := "  if isHole stated.info && !isImplemented (← getEnv) name then", new := "  if false then"
@@ -133,12 +130,12 @@ def mutants : List Mutant := [
     new := "    unless info matches .opaqueInfo _ && isExtern env info.name do return reason", check := "rule native" },
   { file := statementFile, old := "    unless isExternC env info.name do return", new := "    unless true do return"
     check := "rule native" },
-  { file := statementFile, old := "    unless ← plainResult info.type do return", new := "    unless true do return"
-    check := "rule native" },
-  { file := statementFile, old := "return !result.hasFVar && result.getUsedConstants", new := "return result.getUsedConstants"
-    check := "rule native" },
-  { file := statementFile, old := "&& result.getUsedConstants.all plainTypes.contains", new := "&& true"
-    check := "rule native" },
+  { file := statementFile, old := "foreign.contains extern && lhs.getAppArgs", new := "lhs.getAppArgs", check := "rule native" },
+  { file := statementFile, old := "lhs.getAppArgs == bound && !rhs", new := "!rhs", check := "rule native" },
+  { file := statementFile, old := " && !rhs.getUsedConstants.any foreign.contains", new := "", check := "rule native" },
+  { file := statementFile, old := "    if extern.isNone then", new := "    if false then", check := "rule native" },
+  { file := statementFile, old := "    unless count == 1 do", new := "    unless count > 0 do", check := "rule native" },
+  { file := statementFile, old := "    unless count == 1 do", new := "    unless count < 2 do", check := "rule native" },
   { file := runsFile, old := "  else if (getExportNameFor? env info.name).isSome then some \"@[export]\""
     new := "  else if false then some \"@[export]\"", check := "rule impure" },
   { file := runsFile, old := "  else if info.type.eq?.any fun (_, lhs, rhs) => lhs.isConst && rhs.isConst then"

@@ -53,7 +53,8 @@ def templateRun (context : Context) : Check String := do
   let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
   let compared ← comparatorIn dir
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
-  (Edit.replace "ConstantFolding/Native.lean" "axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
+  (Edit.replace "ConstantFolding/Native.lean" "@[extern \"lsc_nat_add\"] opaque nativeAdd : @& Nat → @& Nat → Nat\n\n\
+    axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
   (Edit.replace challenge "theorem addAgrees_consistent :\n    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), \
     nativeAdd a b = a + b := by\n  sorry\n\n" "").apply dir
   (Edit.replace account "axioms = [\"ConstantFolding.addAgrees\"]" "axioms = []").apply dir
