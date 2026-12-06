@@ -75,15 +75,7 @@ def mutants : List Mutant := [
   { file := attributesFile, old := "    replaced := replaced.push hole\n", new := "", check := "template" },
   { file := attributesFile, old := "  record .kills headline replaced\n", new := "", check := "template" },
   { file := attributesFile, old := "  record .witness headline\n", new := "", check := "template" },
-  { file := statementFile, old := "  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then"
-    new := "  if false then", check := "rule consistent" },
-  { file := statementFile, old := "  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then"
-    new := "  if challenge.consistent.isEmpty then", check := "template" },
-  { file := statementFile, old := "  let consistent ← theorems.filterM (sameStatement expected)"
-    new := "  let consistent := (#[] : Array Name)", check := "template" },
-  { file := statementFile, old := "  return withoutMData (← typeOf name) == withoutMData expected", new := "  return true"
-    check := "template" },
-  { file := statementFile, old := "    | .mdata _ inner => some (withoutMData inner)\n", new := "", check := "template" },
+  { file := statementFile, old := "  return (← typeOf name) == expected", new := "  return true", check := "rule pending" },
   { file := statementFile, old := "  let written ← (← declaredIn module).filterM (isWritten ·.name)"
     new := "  let written ← declaredIn module", check := "coverage" },
   { file := statementFile, old := "  let claims := (owned.filter (·.isAxiom)).map (·.name)"
@@ -103,10 +95,8 @@ def mutants : List Mutant := [
   { file := lintFile, old := "if declaredAs found != declaredAs stated.info || !(← sameStatement stated.info.type name) then"
     new := "if declaredAs found != declaredAs stated.info then", check := "rule pending" },
   { file := lintFile, old := "  if axioms.contains ``sorryAx then", new := "  if false then", check := "rule pending" },
-  { file := lintFile, old := "return (axioms.find? (!allowed.contains ·)).map fun used =>"
+  { file := lintFile, old := "return (axioms.find? (!permitted.contains ·)).map fun used =>"
     new := "return (axioms.find? fun _ => false).map fun used =>", check := "rule axiomUsed" },
-  { file := lintFile, old := "let allowed := if stated.kind == \"consistency theorem\" then standardAxioms else permitted"
-    new := "let allowed := permitted", check := "rule axiomUsed" },
   { file := runsFile, old := "  else if isExtern env info.name then some \"@[extern]\""
     new := "  else if false then some \"@[extern]\"", check := "coverage" },
   { file := runsFile, old := "  else if (Compiler.getImplementedBy? env info.name).isSome then some \"@[implemented_by]\""

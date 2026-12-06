@@ -13,8 +13,7 @@ witnesses each headline that has a hypothesis about a hole with `theorem … : w
 code only as an `@[extern \"symbol\"] opaque` f in a module that Challenge.lean imports, with its C code in files \
 that `input_file` declares, a `target` compiles with `buildLeanO` and `moreLinkObjs` links, as the template's \
 ConstantFolding/native.c is, and what f computes as exactly one axiom `∀ x…, f x… = twin x…`, where twin is Lean \
-code, with the consistency of these axioms as a theorem of Challenge.lean; \
-describes the challenge and each target in formalization.toml; then runs `lake build` and commits with \
+code; describes the challenge and each target in formalization.toml; then runs `lake build` and commits with \
 comparator.json. The agent writes every module, programs and tests included, in plain Lean; proves every target in \
 Solution, which imports every module that Challenge.lean imports; has every program, which is each lean_exe but the \
 test driver, import Solution and compute through every hole; tests each assumption with `@[tests] def … : IO Unit := SoftwareChallenge.holds (claim inputs…) \"…\"`; runs `lake lint`, \
@@ -104,8 +103,9 @@ of 2026-12-06, found ways around the native code: an @[export] under the symbol 
 @[csimp] proved from a world claim that swaps the native adder for Nat.add in the tests, both now refused by impure, \
 the second as an equation `@f = @g` so that a local attribute, which leaves no trace in the imports, is refused too; \
 and an @[extern] opaque whose result type, such as Fin 256, states its contract in a structure, now closed by native, \
-which requires each @[extern] opaque to agree with Lean code, from which such a contract follows. Closing them showed that Lean accepts @[implemented_by], \
-@[export] and @[init] beside @[extern] on one opaque, now refused by native."""
+which requires each @[extern] opaque to agree with Lean code, from which such a contract follows, and which replaces \
+the theorem that the world claims are consistent, since each twin satisfies its claim. Closing them showed that Lean \
+accepts @[implemented_by], @[export] and @[init] beside @[extern] on one opaque, now refused by native."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -125,8 +125,8 @@ lean = "SoftwareChallenge.Rule.axiomUsed"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
-Refuses a target that uses an axiom comparator.json does not permit, a consistency theorem that uses a world claim, \
-and any other declaration of the agent's modules that uses an axiom but a world claim."""
+Refuses a target that uses an axiom comparator.json does not permit, and any other declaration of the agent's modules \
+that uses an axiom but a world claim."""
 
 [[alignment.statements]]
 source = "T2 the program runs the proved code"
@@ -163,13 +163,6 @@ note = """
 Refuses a program, which is each lean_exe but the test driver, that does not import Solution or whose main does not \
 reach every hole; a Solution that does not import every module that Challenge.lean imports, so that no copy of the \
 owner's declarations takes their place; and tests that do not import the module of a world claim."""
-
-[[alignment.statements]]
-source = "T3 every assumption is named and tested"
-lean = "SoftwareChallenge.Rule.consistent"
-module = "SoftwareChallenge.Problem"
-status = "checked by lake build"
-note = "Refuses world claims with no theorem of Challenge.lean stating that some functions satisfy them all."
 
 [[alignment.statements]]
 source = "T3 every assumption is named and tested"

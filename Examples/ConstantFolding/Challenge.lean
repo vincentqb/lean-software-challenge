@@ -8,10 +8,6 @@ public section
 
 namespace ConstantFolding
 
-theorem addAgrees_consistent :
-    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), nativeAdd a b = a + b := by
-  sorry
-
 def fold : Expr → Expr := sorry
 
 def output (e : Expr) : String := sorry

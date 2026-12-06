@@ -57,13 +57,6 @@ notes = "TEMPLATE: describe the statement audits performed"
 namespace = "ConstantFolding"
 
 [[alignment.statements]]
-source = "consistency theorem"
-lean = "ConstantFolding.addAgrees_consistent"
-module = "Challenge"
-status = "proved"
-note = "Some function satisfies addAgrees, so assuming it cannot prove False."
-
-[[alignment.statements]]
 source = "hole"
 lean = "ConstantFolding.fold"
 module = "Challenge"

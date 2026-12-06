@@ -23,10 +23,6 @@ def lint : Array String := #["lint"]
 
 def account : String := "formalization.toml"
 
-def consistencyEntry : String := "[[alignment.statements]]\nsource = \"consistency theorem\"\n\
-  lean = \"ConstantFolding.addAgrees_consistent\"\nmodule = \"Challenge\"\nstatus = \"proved\"\n\
-  note = \"Some function satisfies addAgrees, so assuming it cannot prove False.\"\n\n"
-
 def fixtures : List Fixture := [
   { rule := .kill, command := statement, code := 1
     says := ["headline ConstantFolding.fold_normalizes has no kill",
@@ -40,7 +36,7 @@ def fixtures : List Fixture := [
       "kill ConstantFolding.fold_preserves_meaning_rejects_eval replaces ConstantFolding.eval, which is not a hole",
       "kill ConstantFolding.fold_preserves_meaning_rejects_output replaces ConstantFolding.output, which \
         ConstantFolding.fold_preserves_meaning does not mention",
-      "Challenge.lean:78: ConstantFolding.foldTwice is defined with hole ConstantFolding.fold"]
+      "Challenge.lean:74: ConstantFolding.foldTwice is defined with hole ConstantFolding.fold"]
     edits := [.replace challenge "theorem fold_normalizes_rejects_identity : kill fold_normalizes (fold := id) := by\n  \
         sorry\n\n" "",
       .replace challenge "def output (e : Expr) : String := sorry" "def output (e : Expr) : String := sorry\n\n\
@@ -94,8 +90,6 @@ def fixtures : List Fixture := [
         axiom doubleTwice : ∀ n, double n = 2 * n\n\n\
         @[extern \"lsc_shifted\"] opaque shifted : Nat → Nat\n\naxiom shiftedLate : ∀ n, shifted (n + 1) = n + 2\n\n\
         @[extern \"lsc_tied\"] opaque tied : Nat → Nat\n\naxiom tiedAgrees : ∀ n, tied n = shifted n\n\nend ConstantFolding"] },
-  { rule := .consistent, command := statement, code := 1, says := ["no theorem of Challenge states"]
-    edits := [.replace challenge "∀ (a b : Nat), nativeAdd a b = a + b := by" "∀ (a b : Nat), nativeAdd a b = b + a := by"] },
   { rule := .pending, command := lint, code := 2
     says := ["headline ConstantFolding.fold_idempotent uses sorry", "Proved: 3 of 7 headlines",
       "headline ConstantFolding.fold_normalizes is the theorem `∀ (e : ConstantFolding.Expr), \
@@ -118,12 +112,10 @@ def fixtures : List Fixture := [
         def fastFold : Expr → Expr\n  | .add a b => .add (fastFold a) (fastFold b)\n  | _ => sorry\n\nend ConstantFolding"] },
   { rule := .axiomUsed, command := lint, code := 1
     says := ["headline ConstantFolding.fold_idempotent uses the axiom ConstantFolding.fold_idempotent_fact",
-      "consistency theorem ConstantFolding.addAgrees_consistent uses the axiom ConstantFolding.addAgrees",
       "ConstantFolding.fold_idempotent_fact uses the axiom ConstantFolding.fold_idempotent_fact"]
     edits := [.replace solution "theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  \
       fold_eq_self_of_normal (fold e) (normal_fold e)" "axiom fold_idempotent_fact (e : Expr) : fold (fold e) = fold e\n\n\
-      theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  fold_idempotent_fact e",
-      .replace solution "⟨fun a b => a + b, fun _ _ => rfl⟩" "⟨nativeAdd, addAgrees⟩"] },
+      theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  fold_idempotent_fact e"] },
   { rule := .impure, command := lint, code := 1
     says := ["ConstantFolding.render is @[implemented_by]", ": ConstantFolding.renderNat is unsafe",
       "ConstantFolding.settle is partial_fixpoint", "ConstantFolding.spin is partial or opaque",
@@ -173,7 +165,7 @@ def fixtures : List Fixture := [
   { rule := .formalization, command := statement, code := 1
     says := ["alignment.statements in formalization.toml does not list ConstantFolding.fold_idempotent, one of the \
         targets of the challenge",
-      "formalization.toml:165: alignment.statements lists ConstantFolding.fold_twice, which is not one of the targets",
+      "formalization.toml:158: alignment.statements lists ConstantFolding.fold_twice, which is not one of the targets",
       "ConstantFolding/Native.lean:9: status.axioms in formalization.toml does not list ConstantFolding.addAgrees",
       "status.axioms lists ConstantFolding.nativeAdd, which is not one of the world claims",
       "Add to formalization.toml a `[[alignment.statements]]` table with `lean = \"ConstantFolding.fold_idempotent\"`",
@@ -356,6 +348,6 @@ def coverageSays : List String := [
   "Scratch.lean:1: Scratch does not import ConstantFolding.Solution", "the main of Scratch does not reach hole ConstantFolding.fold",
   "Helpers.looping is partial", "Helpers.viaUnsafe is @[implemented_by]", "Helpers.unsafely is unsafe",
   "Helpers.external is @[extern]",
-  "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses, 1 of 1 consistency theorems"]
+  "Proved: 9 of 9 headlines, 9 of 9 kills, 1 of 1 witnesses"]
 
 end SoftwareChallengeTests

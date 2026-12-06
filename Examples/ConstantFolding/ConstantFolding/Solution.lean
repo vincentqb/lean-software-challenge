@@ -7,10 +7,6 @@ public section
 
 namespace ConstantFolding
 
-theorem addAgrees_consistent :
-    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), nativeAdd a b = a + b :=
-  ⟨fun a b => a + b, fun _ _ => rfl⟩
-
 theorem fold_preserves_meaning (env : Nat → Nat) (e : Expr) :
     eval env (fold e) = eval env e :=
   eval_fold env e

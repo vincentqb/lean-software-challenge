@@ -48,17 +48,14 @@ def templateRun (context : Context) : Check String := do
   templateCopy context.lsc dir []
   discard <| step dir #["build"] 0 []
   let linted ← step dir #["lint"] 0
-    ["Proved: 6 of 6 headlines, 6 of 6 kills, 1 of 1 witnesses, 1 of 1 consistency theorems",
+    ["Proved: 6 of 6 headlines, 6 of 6 kills, 1 of 1 witnesses",
       "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid"]
   let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
   let compared ← comparatorIn dir
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   (Edit.replace "ConstantFolding/Native.lean" "@[extern \"lsc_nat_add\"] opaque nativeAdd : @& Nat → @& Nat → Nat\n\n\
     axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
-  (Edit.replace challenge "theorem addAgrees_consistent :\n    ∃ (nativeAdd : Nat → Nat → Nat), ∀ (a b : Nat), \
-    nativeAdd a b = a + b := by\n  sorry\n\n" "").apply dir
   (Edit.replace account "axioms = [\"ConstantFolding.addAgrees\"]" "axioms = []").apply dir
-  (Edit.replace account consistencyEntry "").apply dir
   discard <| step dir statement 0 []
   let written ← IO.FS.readFile (dir / account)
   IO.FS.removeFile (dir / account)
@@ -66,8 +63,7 @@ def templateRun (context : Context) : Check String := do
   IO.FS.writeFile (dir / account) written
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
-  discard <| step dir statement 1
-    ["no theorem of Challenge states `ConstantFolding.closed (ConstantFolding.Expr.lit 0) = true`"]
+  discard <| step dir statement 1 ["world claim ConstantFolding.closedLit is not `∀ x…, f x… = twin x…`"]
   (Edit.replace "lakefile.lean" "  lintDriver := \"software_challenge/lint\"\n" "").apply dir
   discard <| step dir statement 1 ["has lintDriver \"\"", "Set `lintDriver := \"software_challenge/lint\"`"]
   return "\n".intercalate [lastLines linted 1, lastLines tested 3, lastLines compared 1, lastLines program 1]

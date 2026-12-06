@@ -13,7 +13,6 @@ structure Challenge where
   witnesses : Array (Name × Name)
   replaced : Array (Name × Name × Name)
   derived : Array (Name × Name)
-  consistent : Array Name
   claims : Array Name
   foreign : Array Name
   owned : Array Name
@@ -35,26 +34,8 @@ def agreesWith (foreign : Array Name) (type : Expr) : MetaM (Option Name) :=
 def needsWitness (holes : Array Name) (headline : Expr) : MetaM Bool :=
   return (← witnessOf headline).any (·.getUsedConstants.any holes.contains)
 
-partial def withoutMData (expr : Expr) : Expr :=
-  expr.replace fun
-    | .mdata _ inner => some (withoutMData inner)
-    | _ => none
-
-partial def existsModels (claims : Array Expr) : List Name → Array (Name × Expr) → MetaM Expr
-  | [], bound => return mkAndN (claims.map (replaceBound bound)).toList
-  | name :: rest, bound => do
-    let type := replaceBound bound (withoutMData (← typeOf name))
-    withLocalDeclD (.mkSimple name.getString!) type fun model => do
-      mkAppM ``Exists #[← mkLambdaFVars #[model] (← existsModels claims rest (bound.push (name, model)))]
-where
-  replaceBound (bound : Array (Name × Expr)) (expr : Expr) : Expr :=
-    expr.replace fun | .const name _ => (bound.find? (·.1 == name)).map (·.2) | _ => none
-
-def consistency (claims foreign : Array Name) : MetaM Expr := do
-  existsModels (← claims.mapM typeOf) foreign.toList #[]
-
 def sameStatement (expected : Expr) (name : Name) : MetaM Bool :=
-  return withoutMData (← typeOf name) == withoutMData expected
+  return (← typeOf name) == expected
 
 def Challenge.read (plan : Plan) : MetaM Challenge := do
   let env ← getEnv
@@ -66,15 +47,13 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
   let claims := (owned.filter (·.isAxiom)).map (·.name)
   let foreign := (owned.filter (isExtern env ·.name)).map (·.name)
   let theorems := (written.filter fun info => info.isTheorem && !marked.contains info.name).map (·.name)
-  let expected ← consistency claims foreign
-  let consistent ← theorems.filterM (sameStatement expected)
   let holes := (written.filter isHole).map (·.name)
-  return { holes, headlines := theorems.filter (!consistent.contains ·), kills := links env .kills
-           witnesses := links env .witness, replaced := replacements env, consistent, claims, foreign, owned := modules
+  return { holes, headlines := theorems, kills := links env .kills
+           witnesses := links env .witness, replaced := replacements env, claims, foreign, owned := modules
            derived := written.filterMap fun info => (info.value?.bind (·.getUsedConstants.find? holes.contains)).map (info.name, ·) }
 
 def Challenge.targets (challenge : Challenge) : Array Name :=
-  challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1) ++ challenge.consistent
+  challenge.headlines ++ challenge.kills.map (·.1) ++ challenge.witnesses.map (·.1)
 
 def killFix (holes : Array Name) (headline : Name) : MetaM String := do
   let replaced := holes.filter (← typeOf headline).getUsedConstants.contains
@@ -161,11 +140,6 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
       problems := problems.push (← problem .witness name s!"witness {name} names {headline}, which is not a headline \
         with a hypothesis about a hole" "so it shows nothing, and escapes the kill a headline needs"
         s!"Name in `witness` the headline whose hypotheses {name} meets, or state {name} as a headline")
-  if !challenge.claims.isEmpty && challenge.consistent.isEmpty then
-    let expected ← consistency challenge.claims challenge.foreign
-    problems := problems.push (← problem .consistent challenge.claims[0]! s!"no theorem of {plan.challenge.module} \
-      states `{← shown expected}`" "so nothing shows that the world claims can hold together"
-      s!"State `theorem world_consistent : {← shown expected} := by sorry` in {plan.challenge.file}")
   return problems
 
 def readAccount (file : System.FilePath) : IO (FileMap × Lake.Toml.Table) := do

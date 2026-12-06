@@ -1,6 +1,5 @@
 {"theorem_names":
- ["ConstantFolding.addAgrees_consistent",
-  "ConstantFolding.fold_preserves_meaning",
+ ["ConstantFolding.fold_preserves_meaning",
   "ConstantFolding.fold_closed_literal",
   "ConstantFolding.fold_normalizes",
   "ConstantFolding.fold_idempotent",

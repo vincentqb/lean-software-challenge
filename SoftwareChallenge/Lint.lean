@@ -41,11 +41,8 @@ def standing (plan : Plan) (permitted : Array Name) (stated : Stated) : MetaM (O
   if axioms.contains ``sorryAx then
     return some (lintProblem .pending place s!"{stated.kind} {name} uses sorry" "so it is not proved yet"
       "Replace each sorry it relies on with a proof or a definition")
-  let allowed := if stated.kind == "consistency theorem" then standardAxioms else permitted
-  return (axioms.find? (!allowed.contains ·)).map fun used => lintProblem .axiomUsed place
-    s!"{stated.kind} {name} uses the axiom {used}"
-    (if permitted.contains used then "so it does not show that the world claims can hold without assuming them"
-      else "which comparator.json does not permit, so the comparator rejects it")
+  return (axioms.find? (!permitted.contains ·)).map fun used => lintProblem .axiomUsed place
+    s!"{stated.kind} {name} uses the axiom {used}" "which comparator.json does not permit, so the comparator rejects it"
     s!"Prove it without {used}, which `#print axioms {name}` traces"
 
 def purity (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
@@ -124,8 +121,8 @@ def lintStep (plan : Plan) : IO UInt32 := do
       let info ← getConstInfo name
       return { kind, info, statement := ← shown info.type, place := ← plan.place name, module := moduleOf (← getEnv) name : Stated }
     return (challenge, (← stated "headline" challenge.headlines) ++ (← stated "kill" (challenge.kills.map (·.1))) ++
-      (← stated "witness" (challenge.witnesses.map (·.1))) ++ (← stated "consistency theorem" challenge.consistent) ++
-      (← stated "hole" challenge.holes) ++ (← stated "world claim" challenge.claims))
+      (← stated "witness" (challenge.witnesses.map (·.1))) ++ (← stated "hole" challenge.holes) ++
+      (← stated "world claim" challenge.claims))
   let (standings, implemented, unimported, loops) ← inEnv (← importEnv plan.solution) do
     let env ← getEnv
     let implemented := challenge.holes.filter (isImplemented env)
@@ -143,8 +140,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
     untestedClaims).foldl (fun kept problem => if kept.any (·.render == problem.render) then kept else kept.push problem) #[]
   let errors := problems.filter (·.rule != .pending)
   let pending := problems.filter (·.rule == .pending)
-  let proved := [("headline", "headlines"), ("kill", "kills"), ("witness", "witnesses"),
-    ("consistency theorem", "consistency theorems")].filterMap fun (kind, plural) =>
+  let proved := [("headline", "headlines"), ("kill", "kills"), ("witness", "witnesses")].filterMap fun (kind, plural) =>
     let counted := (stated.zip standings).filter (·.1.kind == kind)
     if counted.isEmpty then none else some s!"{(counted.filter (·.2.isNone)).size} of {counted.size} {plural}"
   IO.println ("\n".intercalate (listing "Errors" errors ++ listing "Pending" pending ++
