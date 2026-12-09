@@ -173,7 +173,7 @@ def mutants : List Mutant := [
   { file := lintFile, old := "if kept.any (·.render == problem.render) then kept else kept.push problem"
     new := "kept.push problem", check := "rule impure" },
   { file := lintFile, old := "  return impure ++ imports ++", new := "  return imports ++", check := "coverage" },
-  { file := lintFile, old := "  return (impure ++ claims.filterMap", new := "  return (claims.filterMap", check := "rule impure" },
+  { file := lintFile, old := "  return (impure ++ tested.filterMap", new := "  return (tested.filterMap", check := "rule impure" },
   { file := runsFile, old := "    pending := pending ++ (info.value?.map (·.getUsedConstants)).getD #[]"
     new := "    pending := pending", check := "template" },
   { file := runsFile
@@ -188,15 +188,17 @@ def mutants : List Mutant := [
     new := "if true then #[] else", check := "rule unreached" },
   { file := lintFile, old := "let imported := fun (claim : Stated) => env.header.moduleNames.contains claim.module"
     new := "let imported := fun (_ : Stated) => true", check := "rule unreached" },
-  { file := lintFile, old := "(value.find? fun e => e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)).isSome"
-    new := "true", check := "rule untested" },
-  { file := lintFile, old := "e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)", new := "e.isAppOf ``holds"
+  { file := lintFile, old := "if ← isDefEq statement (e.getArg! 0) then found.set true", new := "found.set true"
     check := "rule untested" },
-  { file := lintFile, old := "(reached.toArray.filter (decides env claim.info.name))"
-    new := "(env.constants.toList.toArray.map (·.1) |>.filter (decides env claim.info.name))", check := "rule untested" },
-  { file := lintFile, old := "    | some (.thmInfo lemma) => lemma.value.getAppFn.isConstOf claim"
-    new := "    | some (.thmInfo _) => false", check := "template" },
-  { file := lintFile, old := "  proof.getAppFn.isConstOf claim || match", new := "  match", check := "template" },
+  { file := lintFile, old := "if e.isAppOfArity ``holds 4 then", new := "if false then"
+    check := "template" },
+  { file := lintFile, old := "← forallMetaTelescope (← getConstInfo claim).type"
+    new := "← forallMetaBoundedTelescope (← getConstInfo claim).type 0", check := "template" },
+  { file := lintFile, old := "(← reached.toArray.filterM (decides claim.info.name))"
+    new := "(← (env.constants.toList.toArray.map (·.1) |>.filter (plan.inPackage env ·)).filterM (decides claim.info.name))"
+    check := "rule untested" },
+  { file := lintFile, old := "    if !imported claim then return (claim, #[])", new := "    if false then return (claim, #[])"
+    check := "rule unreached" },
   { file := lintFile, old := "challenge.holes.filter (isImplemented env)", new := "challenge.holes"
     check := "rule pending" },
   { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"

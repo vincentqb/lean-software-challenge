@@ -84,14 +84,14 @@ def unreached (plan : Plan) (challenge : Challenge) (implemented : Array Name) (
     s!"the main of {program} does not reach hole {hole}" "so the program does not run the code that is proved"
     s!"Make main compute through {hole}"
 
-def proves (env : Environment) (claim : Name) (proof : Expr) : Bool :=
-  proof.getAppFn.isConstOf claim || match env.find? proof.getAppFn.constName with
-    | some (.thmInfo lemma) => lemma.value.getAppFn.isConstOf claim
-    | _ => false
-
-def decides (env : Environment) (claim name : Name) : Bool :=
-  ((env.find? name).bind (·.value?)).any fun value =>
-    (value.find? fun e => e.isAppOf ``holds && e.getAppArgs[2]?.any (proves env claim)).isSome
+def decides (claim name : Name) : MetaM Bool := do
+  let found ← IO.mkRef false
+  if let some value := ((← getEnv).find? name).bind (·.value?) then
+    forEachExpr value fun e => do
+      if e.isAppOfArity ``holds 4 then
+        let (_, _, statement) ← forallMetaTelescope (← getConstInfo claim).type
+        if ← isDefEq statement (e.getArg! 0) then found.set true
+  found.get
 
 def untested (plan : Plan) (challenge : Challenge) (claims : Array Stated) : IO (Array Problem × Array String) := do
   let (env, reached, impure) ← match plan.tests with
@@ -99,17 +99,18 @@ def untested (plan : Plan) (challenge : Challenge) (claims : Array Stated) : IO 
     | none => pure (← mkEmptyEnvironment, {}, #[])
   let runner := (plan.tests.map toString).getD "the lean_exe that testDriver names"
   let imported := fun (claim : Stated) => env.header.moduleNames.contains claim.module
-  let testsOf := fun (claim : Stated) =>
-    if imported claim then (reached.toArray.filter (decides env claim.info.name)).qsort Name.lt else #[]
-  let assumed := claims.map fun claim => match testsOf claim with
+  let tested ← inEnv env <| claims.mapM fun claim => do
+    if !imported claim then return (claim, #[])
+    return (claim, (← reached.toArray.filterM (decides claim.info.name)).qsort Name.lt)
+  let assumed := tested.map fun (claim, tests) => match tests with
     | #[] => s!"{claim.info.name}, untested"
     | tests => s!"{claim.info.name}, tested by {", ".intercalate (tests.map toString).toList}"
-  return (impure ++ claims.filterMap fun claim =>
+  return (impure ++ tested.filterMap fun (claim, tests) =>
     if !imported claim then
       some (lintProblem .unreached claim.place s!"the tests do not import {claim.module}"
         s!"so they do not check the code that {claim.info.name} is about"
         s!"Import {claim.module} in the modules of {runner}, in place of any module that declares {claim.info.name}")
-    else if (testsOf claim).isEmpty then
+    else if tests.isEmpty then
       some (lintProblem .untested claim.place s!"world claim {claim.info.name} has no test that `lake test` runs"
         "so nothing checks that the native code satisfies it"
         s!"Add `@[tests] def … : IO Unit := SoftwareChallenge.holds ({claim.info.name} …) \"…\"` to a module of \

@@ -49,8 +49,9 @@ def templateRun (context : Context) : Check String := do
   discard <| step dir #["build"] 0 []
   let linted ← step dir #["lint"] 0
     ["Proved: 6 of 6 headlines, 6 of 6 kills, 1 of 1 witnesses",
-      "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid"]
-  let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 2 of 2 passed"]
+      "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_carry, \
+        ConstantFolding.addAgrees_grid"]
+  let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 3 of 3 passed"]
   let compared ← comparatorIn dir
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   (Edit.replace "ConstantFolding/Native.lean" "@[extern \"lsc_nat_add\"] opaque nativeAdd : @& Nat → @& Nat → Nat\n\n\

@@ -14,7 +14,7 @@ def externRunsProbe (context : Context) : Check Unit := do
     .replace "ConstantFolding/Checks.lean" "end ConstantFolding"
       "@[tests] def addAgrees_zero : IO Unit :=\n  SoftwareChallenge.holds (addAgrees 0 0) \"addAgrees 0 0\"\n\nend ConstantFolding"]
   discard <| step dir #["test"] 1 ["addAgrees (2 ^ 70) (2 ^ 70) does not hold",
-    "addAgrees_grid failed with `addAgrees 0 7 does not hold`", "addAgrees_zero passed", "Tests: 1 of 3 passed"]
+    "addAgrees_grid failed with `addAgrees 0 7 does not hold`", "addAgrees_zero passed", "Tests: 1 of 4 passed"]
 
 def namesAreUniqueProbe (context : Context) : Check Unit := do
   let dir := context.dir "namesAreUnique"

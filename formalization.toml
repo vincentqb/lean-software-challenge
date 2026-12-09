@@ -112,7 +112,11 @@ kill; and a noncomputable main, for which the linker takes lean4export's main, s
 metadata and `lake test` runs no test, now refused by impure; and a hypothesis about a hole hidden in a structure, \
 which witness did not see, as it read only the definitions at a headline's head. Reading the owner's predicates as \
 well still missed library predicates and lets, so witness now refuses any headline outside one form, whose \
-conclusion uses only = ≠ ¬ ∧ ∨ ↔ ∃ ≤ < ≥ > ∈, terms and inductive predicates that take a hole only as an index."""
+conclusion uses only = ≠ ¬ ∧ ∨ ↔ ∃ ≤ < ≥ > ∈, terms and inductive predicates that take a hole only as an index. \
+On 2026-12-09 an agent found a refusal of the documented test `holds (claim inputs…)`: when an input is not a \
+variable, as in `addAgrees a 1` inside a loop, Lean moves the proof into a helper over the loop's variables, and lint, \
+which read the proof, saw no test; lint now reads the proposition that holds decides, and the template's \
+addAgrees_carry is such a test."""
 
 [alignment]
 namespace = "SoftwareChallenge"
@@ -178,8 +182,9 @@ lean = "SoftwareChallenge.Rule.untested"
 module = "SoftwareChallenge.Problem"
 status = "checked by lake lint"
 note = """
-Refuses a world claim that no test run by `lake test` decides through SoftwareChallenge.holds; `lake test` fails a \
-test in which holds fails, even when the test catches the failure."""
+Refuses a world claim of which no test run by `lake test` decides an instance through SoftwareChallenge.holds, that \
+is, a proposition that Lean unifies with the claim's statement, however its proof is written; `lake test` fails a test \
+in which holds fails, even when the test catches the failure."""
 
 [[alignment.statements]]
 source = "T4 every headline means something"
