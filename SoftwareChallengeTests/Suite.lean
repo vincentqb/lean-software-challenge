@@ -69,9 +69,8 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
     let runs ← IO.asTask (prio := .dedicated) <| pool 6 (checks.map fun (name, check) => timed name (check context))
     let guards ← [timed s!"library within {lineBudget} lines" (withinBudget lsc *> pure ""),
       timed "no comments" (noComments lsc *> pure ""), timed "no dead code" (noDeadCode *> pure ""),
-      timed "one fixture per rule" (onePerRule rule *> pure ""),
-      timed "formalization.toml lists every rule and claim" (accountMatches lsc rule claim *>
-        pure s!"trusted, with no probe: {", ".intercalate (trusted.map (ctorName claim))}")].mapM id
+      timed "one fixture per rule" (onePerRule rule *> pure "")].mapM id
+    IO.println s!"Assumed, trusted with no probe: {", ".intercalate (trusted.map (ctorName claim))}"
     report start ((← IO.ofExcept runs.get) ++ guards.toArray)
   | ["mutants"] =>
     report start (← pool 32 (mutants.toArray.mapIdx fun index mutant =>

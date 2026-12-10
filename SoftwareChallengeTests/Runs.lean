@@ -56,12 +56,7 @@ def templateRun (context : Context) : Check String := do
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   (Edit.replace "ConstantFolding/Native.lean" "@[extern \"lsc_nat_add\"] opaque nativeAdd : @& Nat → @& Nat → Nat\n\n\
     axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
-  (Edit.replace account "axioms = [\"ConstantFolding.addAgrees\"]" "axioms = []").apply dir
   discard <| step dir statement 0 []
-  let written ← IO.FS.readFile (dir / account)
-  IO.FS.removeFile (dir / account)
-  discard <| step dir statement 1 ["alignment.statements in formalization.toml does not list ConstantFolding.fold,"]
-  IO.FS.writeFile (dir / account) written
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
   discard <| step dir statement 1 ["world claim ConstantFolding.closedLit is not `∀ x…, f x… = twin x…`"]

@@ -1,4 +1,3 @@
-import Lake.Toml.Load
 import SoftwareChallenge.Runs
 import SoftwareChallenge.Problem
 
@@ -164,36 +163,6 @@ def statementProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Probl
         s!"Name in `witness` the headline whose hypotheses {name} meets, or state {name} as a headline")
   return problems
 
-def readAccount (file : System.FilePath) : IO (FileMap × Lake.Toml.Table) := do
-  let text ← if ← file.pathExists then IO.FS.readFile file else pure ""
-  match ← (Lake.Toml.loadToml (Parser.mkInputContext text file.toString)).toBaseIO with
-  | .ok table => return (FileMap.ofString text, table)
-  | .error log => throw (.userError ("\n".intercalate (← log.toList.mapM (·.toString))))
-
-def listed (account : FileMap × Lake.Toml.Table) (part key : Name) : Array (Name × Nat) :=
-  let named := fun | Lake.Toml.Value.table' _ entry => entry.find? `lean | other => some other
-  match (account.2.find? part).bind fun | .table' _ inner => inner.find? key | _ => none with
-  | some (.array _ values) => values.filterMap fun value => match named value with
-    | some (.string ref name) => some (name.toName, (account.1.toPosition (ref.getPos?.getD 0)).line)
-    | _ => none
-  | _ => #[]
-
-def formalizationProblems (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
-  let account ← readAccount (System.FilePath.mk plan.packageDir / "formalization.toml")
-  let check := fun (part key : Name) (noun : String) (expected : Array Name) (entry : Name → String) => do
-    let listed := listed account part key
-    let problem := fun place what why fix => { rule := .formalization, place, what, why, fix, next := "lake build" : Problem }
-    let missing ← (expected.filter fun name => !listed.any (·.1 == name)).mapM fun name => do
-      return problem (← plan.place name) s!"{part}.{key} in formalization.toml does not list {name}, one of the {noun}"
-        "so the account that reviewers audit leaves it out" (entry name)
-    return missing ++ (listed.filter (!expected.contains ·.1)).map fun (name, line) =>
-      problem s!"formalization.toml:{line}" s!"{part}.{key} lists {name}, which is not one of the {noun}"
-        "so its account describes something that Lean does not check" s!"Remove {name} from {part}.{key}"
-  return (← check `alignment `statements "targets of the challenge" (challenge.holes ++ challenge.targets)
-      (s!"Add to formalization.toml a `[[alignment.statements]]` table with `lean = \"{·}\"`, its source, module, \
-        status and note")) ++
-    (← check `status `axioms "world claims" challenge.claims (s!"Add \"{·}\" to `axioms` in `[status]` of formalization.toml"))
-
 def comparatorConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
   let targets ← challenge.targets.mapM fun name => return (name, ← lineOf name)
   return Json.mkObj [("challenge_module", toJson plan.challenge.module), ("solution_module", toJson plan.solution),
@@ -203,7 +172,7 @@ def comparatorConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
 def statementStep (plan : Plan) : IO UInt32 := do
   inEnv (← importEnv plan.challenge.module) do
     let challenge ← Challenge.read plan
-    let problems := (← statementProblems plan challenge) ++ (← formalizationProblems plan challenge)
+    let problems := (← statementProblems plan challenge)
     for problem in problems do IO.println problem.render
     unless problems.isEmpty do return 1
     IO.FS.writeFile (System.FilePath.mk plan.packageDir / "comparator.json") (← comparatorConfig plan challenge).pretty

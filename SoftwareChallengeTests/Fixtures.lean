@@ -21,8 +21,6 @@ def statement : Array String := #["build", "statement"]
 
 def lint : Array String := #["lint"]
 
-def account : String := "formalization.toml"
-
 def fixtures : List Fixture := [
   { rule := .kill, command := statement, code := 1
     says := ["headline ConstantFolding.fold_normalizes has no kill",
@@ -175,24 +173,12 @@ def fixtures : List Fixture := [
       SoftwareChallenge.runTests #[(\"Tests.lean:9\", \"trivially\", SoftwareChallenge.holds (rfl : 1 = 1) \"1 = 1\")]"] },
   { rule := .owned, command := #["exe", "grade", "candidate"], code := 1
     says := ["changes the owned files ConstantFolding/Expr.lean, ConstantFolding/inputs.txt, comparator.json, \
-      formalization.toml, lakefile.lean"]
+      lakefile.lean"]
     candidate := [.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
       "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding",
-      .replace account "divergences = \"none known\"" "divergences = \"none\"", .remove "comparator.json",
+      .remove "comparator.json",
       .replace "lakefile.lean" "testDriver := \"tests\"" "testDriver := \"tests\"\n  moreLinkArgs := #[]",
-      .write "ConstantFolding/inputs.txt" "2 3\n"] },
-  { rule := .formalization, command := statement, code := 1
-    says := ["alignment.statements in formalization.toml does not list ConstantFolding.fold_idempotent, one of the \
-        targets of the challenge",
-      "formalization.toml:158: alignment.statements lists ConstantFolding.fold_twice, which is not one of the targets",
-      "ConstantFolding/Native.lean:9: status.axioms in formalization.toml does not list ConstantFolding.addAgrees",
-      "status.axioms lists ConstantFolding.nativeAdd, which is not one of the world claims",
-      "Add to formalization.toml a `[[alignment.statements]]` table with `lean = \"ConstantFolding.fold_idempotent\"`",
-      "Add \"ConstantFolding.addAgrees\" to `axioms` in `[status]` of formalization.toml"]
-    edits := [.replace account "[[alignment.statements]]\nsource = \"headline\"\nlean = \"ConstantFolding.fold_idempotent\"\n\
-        module = \"Challenge\"\nstatus = \"proved\"\nnote = \"Folding an expression a second time changes nothing.\"\n\n" "",
-      .replace account "axioms = [\"ConstantFolding.addAgrees\"]" "axioms = [\"ConstantFolding.nativeAdd\"]",
-      .replace account "not vacuous.\"\n" "not vacuous.\"\n\n[[alignment.statements]]\nlean = \"ConstantFolding.fold_twice\"\n"] }]
+      .write "ConstantFolding/inputs.txt" "2 3\n"] }]
 
 def coverage : List Edit := [
   .replace "lakefile.lean" "root := `ConstantFolding.Main" "root := `Main",
@@ -350,10 +336,6 @@ theorem fold_preserves_meaning_rejects_constant",
 @[expose] def keepsLiterals (f : Expr → Expr) : Prop := ∀ n m, f (.lit n) = .lit m → m = n
 
 end ConstantFolding",
-  .replace account "not vacuous.\"\n" ("not vacuous.\"\n" ++ String.join (["fold_normal_everywhere", "fold_agrees",
-    "fold_leaves_no_literal_sum", "fold_normal_everywhere_rejects_constant", "fold_agrees_rejects_constant",
-    "fold_leaves_no_literal_sum_rejects_identity", "fold_vocabulary", "fold_vocabulary_rejects_identity",
-    "fold_keeps_literals", "fold_keeps_literals_rejects_zero", "fold_keeps_literals_applies"].map (s!"\n[[alignment.statements]]\nlean = \"ConstantFolding.{·}\"\n"))),
   .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
   ⟨normal_fold e, fun env => fold_preserves_meaning env e⟩
