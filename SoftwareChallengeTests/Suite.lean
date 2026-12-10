@@ -62,6 +62,8 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
   let env ← importModules #[{ module := `SoftwareChallengeTests.Claims }] {}
   let some (.inductInfo rule) := env.find? ``SoftwareChallenge.Rule | throw (.userError "SoftwareChallenge.Rule is missing")
   let some (.inductInfo claim) := env.find? ``Claim | throw (.userError "SoftwareChallengeTests.Claim is missing")
+  let some (.inductInfo guarantee) := env.find? ``SoftwareChallenge.Guarantee
+    | throw (.userError "SoftwareChallenge.Guarantee is missing")
   let checks := checks rule claim
   let trusted := (List.range claim.ctors.length).filter fun index => !probes.any (·.1.ctorIdx == index)
   match mode with
@@ -69,7 +71,7 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
     let runs ← IO.asTask (prio := .dedicated) <| pool 6 (checks.map fun (name, check) => timed name (check context))
     let guards ← [timed s!"library within {lineBudget} lines" (withinBudget lsc *> pure ""),
       timed "no comments" (noComments lsc *> pure ""), timed "no dead code" (noDeadCode *> pure ""),
-      timed "one fixture per rule" (onePerRule rule *> pure "")].mapM id
+      timed "one fixture per rule, a rule per guarantee" (onePerRule rule guarantee *> pure "")].mapM id
     IO.println s!"Assumed, trusted with no probe: {", ".intercalate (trusted.map (ctorName claim))}"
     report start ((← IO.ofExcept runs.get) ++ guards.toArray)
   | ["mutants"] =>

@@ -5,7 +5,7 @@ namespace SoftwareChallengeTests
 
 open Lean
 
-def lineBudget : Nat := 1082
+def lineBudget : Nat := 1093
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do
@@ -23,7 +23,7 @@ def lineCount (files : Array System.FilePath) : IO Nat :=
 def withinBudget (lsc : System.FilePath) : ExceptT String IO Unit := do
   let lines ← lineCount (← libraryFiles lsc)
   if lines > lineBudget then
-    throw s!"the library has {lines} lines, over the budget of {lineBudget}, so it no longer serves only T1–T5. \
+    throw s!"the library has {lines} lines, over the budget of {lineBudget}, so it no longer serves only the guarantees. \
       Delete code that no check needs, then run `lake test`"
   if lines < lineBudget then
     throw s!"the library has {lines} lines, under the budget of {lineBudget}, so the budget would let it grow back. \
@@ -114,12 +114,17 @@ def noDeadCode : ExceptT String IO Unit := do
   let (grade, gradeSeen) ← unreachedIn #[`SoftwareChallenge.Grade] tests
   let dead := (steps.filter (!gradeSeen.contains ·)) ++ (grade.filter (!stepsSeen.contains ·))
   unless dead.isEmpty do
-    throw s!"no entry point or test reaches {dead.toList}, so they serve none of T1–T5; delete them"
+    throw s!"no entry point or test reaches {dead.toList}, so they serve no guarantee; delete them"
 
-def onePerRule (rule : InductiveVal) : ExceptT String IO Unit := do
+def onePerRule (rule guarantee : InductiveVal) : ExceptT String IO Unit := do
   let counts := (List.range rule.ctors.length).map fun index =>
     (rule.ctors[index]!, (fixtures.filter (·.rule.ctorIdx == index)).length)
   let wrong := counts.filter (·.2 != 1)
   unless wrong.isEmpty do throw s!"each rule needs exactly one fixture, but these have another count: {wrong}"
+  let unserved := (List.range guarantee.ctors.length).filter fun index =>
+    !fixtures.any (·.rule.guarantee.ctorIdx == index)
+  unless unserved.isEmpty do
+    throw s!"no rule serves {unserved.map (guarantee.ctors[·]!)}, so nothing checks them. Add a rule to \
+      SoftwareChallenge/Problem.lean that serves each, with a fixture, then run `lake test`"
 
 end SoftwareChallengeTests

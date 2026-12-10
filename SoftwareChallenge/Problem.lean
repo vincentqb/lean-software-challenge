@@ -1,10 +1,21 @@
 namespace SoftwareChallenge
 
+inductive Guarantee where
+  | everyTargetProved | programRunsProvedCode | assumesOnlyTestedWorldClaims
+  | headlinesNotVacuous | statementIsOwners
+
 inductive Rule where
   | statement | kill | witness | world | test
   | runs | builds | pending
   | owned
   deriving BEq
+
+def Rule.guarantee : Rule → Guarantee
+  | .pending => .everyTargetProved
+  | .runs | .builds => .programRunsProvedCode
+  | .world | .test => .assumesOnlyTestedWorldClaims
+  | .kill | .witness => .headlinesNotVacuous
+  | .statement | .owned => .statementIsOwners
 
 structure Problem where
   rule : Rule
