@@ -205,11 +205,17 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         | none => pure s!"State a headline about {hole}, with a kill that replaces it"
       problems := problems.push (← problem .kill hole s!"no kill replaces hole {hole}"
         "so nothing shows that the headlines reject a wrong implementation of it" fix)
+  let env ← getEnv
   for (refuted, _) in kills do
     if let some extra := (← collectAxioms refuted).find? fun a => !(standardAxioms ++ claims).contains a then
       problems := problems.push (← problem .kill refuted s!"kill {refuted} uses {extra}"
         "so nothing proves that its headline rejects the wrong implementation"
         "Prove it, from the standard axioms and the world claims alone")
+    let .app _ (.app _ wrong) := (← getConstInfo refuted).type | continue
+    if let some used := wrong.getUsedConstants.find? fun c => c == ``Classical.choice || isNoncomputable env c then
+      problems := problems.push (← problem .kill refuted s!"kill {refuted} replaces a hole by code that uses {used}, \
+        which Lean does not compile" "so it shows no program that the headline rejects"
+        "Replace it by code that Lean compiles, or restate the headline so that such code breaks it")
   for headline in headlines do
     let type := (← getConstInfo headline).type
     if let some what ← nestsHypothesis holes type then

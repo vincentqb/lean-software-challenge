@@ -1,4 +1,4 @@
-import SoftwareChallenge.Program
+import SoftwareChallenge.Source
 
 namespace SoftwareChallenge
 
@@ -32,7 +32,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
   let program ← Program.load plan.main
   let (runs, standings) ← inEnv program.env do
     return (← program.problems plan challenge, ← challenge.stated.mapM (standing program.env))
-  let errors := challenge.problems ++ runs
+  let errors := challenge.problems ++ runs ++ (← mainProblems plan program) ++ (← builtProblems plan)
   let pending := standings.filterMap id
   let proved := fun (kind plural : String) =>
     let counted := (challenge.stated.zip standings).filter (·.1.kind == kind)

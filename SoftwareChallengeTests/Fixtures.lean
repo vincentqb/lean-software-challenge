@@ -28,6 +28,57 @@ def nativeAdd : String :=
 
 def simplified : String := "def output (e : Expr) : String := sorry\n\ndef simplify (e : Expr) : Expr := sorry"
 
+def buildTime : String := "module
+
+public import Solution.Output
+public meta import Lean.Elab.Command
+
+public section
+
+namespace ConstantFolding
+
+#eval (1 : Nat)
+
+#eval! (2 : Nat)
+
+run_cmd pure ()
+
+run_elab pure ()
+
+run_meta pure ()
+
+def viaElab : Nat := by_elab pure (Lean.mkNatLit 1)
+
+example : True := by
+  run_tac pure ()
+  trivial
+
+macro \"mymac\" : term => `(1)
+
+macro_rules | `(mymac) => `(2)
+
+syntax \"mysyn\" : term
+
+elab \"myelab\" : term => pure (Lean.mkNatLit 3)
+
+elab_rules : term | `(mysyn) => pure (Lean.mkNatLit 4)
+
+local notation \"⟪\" e \"⟫\" => fold e
+
+theorem folded : ⟪.lit 1⟫ = fold (.lit 1) := rfl
+
+infixl:65 \" +++ \" => Nat.add
+
+declare_syntax_cat mycat
+
+meta def metaHelper : Nat := 1
+
+set_option compiler.checkMeta false in
+def checked : Nat := 1
+
+end ConstantFolding
+"
+
 def fixtures : List Fixture := [
   { rule := .statement, command := statement, code := 1
     says := ["Challenge.lean:1: Challenge imports Solution.Extra, so the agent may change the statement it solves",
@@ -51,7 +102,10 @@ def fixtures : List Fixture := [
       "no kill replaces hole ConstantFolding.evaluate",
       "Add `theorem evaluate_folds_rejects : kill ConstantFolding.evaluate_folds (ConstantFolding.evaluate := …) := …`",
       "kill ConstantFolding.evaluate_folds_rejects_constant uses sorryAx",
-      "ConstantFolding.bogus_rejects is not `kill t (h := w)`"]
+      "ConstantFolding.bogus_rejects is not `kill t (h := w)`",
+      "kill ConstantFolding.fold_normalizes_rejects_choice replaces a hole by code that uses Classical.propDecidable, \
+        which Lean does not compile, so it shows no program that the headline rejects",
+      "kill ConstantFolding.fold_normalizes_rejects_axiom replaces a hole by code that uses Classical.choice"]
     edits := [.replace challenge "theorem output_correct_rejects_suffix :\n    kill output_correct (output := fun e => \
         toString (eval (fun _ => 0) e) ++ \"!\") := by\n  intro h\n  have := congrArg String.length (h (.lit 0))\n  \
         simp at this\n\n" "",
@@ -59,7 +113,12 @@ def fixtures : List Fixture := [
       .replace challenge "end ConstantFolding" "theorem evaluate_folds (e : Expr) : evaluate (fold e) = evaluate e := by\n  \
         sorry\n\ntheorem evaluate_folds_rejects_constant : kill evaluate_folds (fold := fun _ => Expr.lit 0) := by\n  \
         sorry\n\ntheorem bogus_rejects : ¬ ((fun (f : Nat → Nat) => f 0 = 1) id) := by\n  intro h\n  simp at h\n\n\
-        end ConstantFolding"] },
+        theorem fold_normalizes_rejects_choice :\n    \
+        kill fold_normalizes (fold := fun e => @ite _ (e = e) (Classical.propDecidable _) e e) := by\n  intro h\n  \
+        exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\n\
+        theorem fold_normalizes_rejects_axiom :\n    \
+        kill fold_normalizes (fold := fun e => if Classical.choice ⟨true⟩ then e else e) := by\n  intro h\n  \
+        exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\nend ConstantFolding"] },
   { rule := .witness, command := statement, code := 1
     says := ["headline ConstantFolding.fold_keeps_literal has no witness",
       "Add `theorem fold_keeps_literal_applies : witness ConstantFolding.fold_keeps_literal := by sorry`",
@@ -155,6 +214,30 @@ def fixtures : List Fixture := [
         "fold (fold e) = fold e := by\n  sorry",
       .replace "Solution/Output.lean" "end ConstantFolding" "theorem swapped : @nativeAdd = @Nat.add :=\n  \
         funext fun a => funext fun b => addAgrees a b\n\nend ConstantFolding"] },
+  { rule := .builds, command := lint, code := 1
+    says := ["Solution/Built.lean:4: `meta` runs code of the agent while Lean builds the solution, so the build does what \
+        no headline states and no check reads. Delete the `meta`, and write the solution in the syntax of Lean and of the \
+        owner's modules alone, then run `lake lint`.",
+      "Solution/Built.lean:10: `#eval` runs code",
+      "Solution/Built.lean:12: `#eval!` runs code",
+      "Solution/Built.lean:14: `run_cmd` runs code",
+      "Solution/Built.lean:16: `run_elab` runs code",
+      "Solution/Built.lean:18: `run_meta` runs code",
+      "Solution/Built.lean:20: `by_elab` runs code",
+      "Solution/Built.lean:23: `run_tac` runs code",
+      "Solution/Built.lean:26: `macro` runs code",
+      "Solution/Built.lean:28: `macro_rules` runs code",
+      "Solution/Built.lean:30: `syntax` runs code",
+      "Solution/Built.lean:32: `elab` runs code",
+      "Solution/Built.lean:34: `elab_rules` runs code",
+      "Solution/Built.lean:36: `notation` runs code",
+      "Solution/Built.lean:40: `infix` runs code",
+      "Solution/Built.lean:42: `declare_syntax_cat` runs code",
+      "Solution/Built.lean:44: `meta` runs code",
+      "Solution/Built.lean:46: `compiler.checkMeta` runs code",
+      "Solution/Built.lean:38: LSC cannot read this command with the syntax of Lean and of the owner's modules"]
+    edits := [.write "Solution/Built.lean" buildTime,
+      .replace solution "public import Solution.Output" "public import Solution.Output\nimport Solution.Built"] },
   { rule := .pending, command := lint, code := 2
     says := ["hole ConstantFolding.output is not implemented yet", "headline ConstantFolding.fold_idempotent uses sorry",
       "headline ConstantFolding.output_correct uses sorry",

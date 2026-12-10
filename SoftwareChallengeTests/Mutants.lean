@@ -16,6 +16,8 @@ def statementFile : String := "SoftwareChallenge/Statement.lean"
 
 def programFile : String := "SoftwareChallenge/Program.lean"
 
+def sourceFile : String := "SoftwareChallenge/Source.lean"
+
 def lintFile : String := "SoftwareChallenge/Lint.lean"
 
 def lakeFile : String := "lakefile.lean"
@@ -165,6 +167,66 @@ def mutants : List Mutant := [
     new := "toJson standardAxioms", check := "template" },
   { file := statementFile, old := "(\"solution_module\", toJson plan.main)"
     new := "(\"solution_module\", toJson plan.challenge.module)", check := "grade stages" },
+  { file := statementFile, old := "c == ``Classical.choice || isNoncomputable env c"
+    new := "isNoncomputable env c", check := "rule kill" },
+  { file := statementFile, old := "c == ``Classical.choice || isNoncomputable env c"
+    new := "c == ``Classical.choice", check := "rule kill" },
+  { file := sourceFile, old := "if stx.isToken \"meta\" then some \"meta\""
+    new := "if false then some \"meta\"", check := "rule builds" },
+  { file := sourceFile, old := "else if stx.isIdent && stx.getId == `compiler.checkMeta then"
+    new := "else if false then", check := "rule builds" },
+  { file := sourceFile, old := "(``Parser.Command.eval, \"#eval\"), "
+    new := "", check := "rule builds" },
+  { file := sourceFile, old := "(``Parser.Tactic.runTac, \"run_tac\"), "
+    new := "", check := "rule builds" },
+  { file := sourceFile, old := ",\n  (``Parser.Command.mixfix, \"infix\")]"
+    new := "]", check := "rule builds" },
+  { file := sourceFile, old := "#[``Parser.Command.namespace, ``Parser.Command.end"
+    new := "#[``Parser.Command.end", check := "coverage" },
+  { file := sourceFile, old := "``Parser.Command.end, ``Parser.Command.open]"
+    new := "``Parser.Command.open]", check := "coverage" },
+  { file := sourceFile, old := "``Parser.Command.end, ``Parser.Command.open]"
+    new := "``Parser.Command.end]", check := "coverage" },
+  { file := sourceFile, old := "(read.push (command, log.hasErrors))"
+    new := "(read.push (command, false))", check := "rule builds" },
+  { file := sourceFile, old := "let agents := plan.modules.filter (isAgent ·.module)"
+    new := "let agents := plan.modules", check := "template" },
+  { file := sourceFile, old := "  unsafe enableInitializersExecution\n  let env ← importModules"
+    new := "  let env ← importModules", check := "template" },
+  { file := sourceFile, old := "  unsafe enableInitializersExecution\n  let (env, messages) ← processHeaderCore"
+    new := "  let (env, messages) ← processHeaderCore", check := "template" },
+  { file := sourceFile, old := "if isAgent i.module then { i with module := plan.challenge.module } else i"
+    new := "i", check := "template" },
+  { file := sourceFile, old := "if let some error := state.commandState.messages.toList.find? (·.severity == .error) then"
+    new := "if let some error := (none : Option Message) then", check := "template" },
+  { file := sourceFile, old := "!info.isTheorem && "
+    new := "", check := "coverage" },
+  { file := sourceFile, old := "(← isProof e)"
+    new := "false", check := "coverage" },
+  { file := sourceFile, old := "if expected == some (← inEnv program.env (shapeOf info)) then return #[]"
+    new := "if true then return #[]", check := "template" },
+  { file := sourceFile, old := "moduleOf program.env info.name == plan.main"
+    new := "true", check := "template" },
+  { file := sourceFile, old := "← (info.value? (allowOpaque := true)).mapM erased"
+    new := "← pure none", check := "template" },
+  { file := lintFile, old := " ++ (← mainProblems plan program)"
+    new := "", check := "template" },
+  { file := lintFile, old := " ++ (← builtProblems plan)"
+    new := "", check := "rule builds" },
+  { file := lakeFile, old := "(\"precompileImports\", config.precompileImports), "
+    new := "", check := "template" },
+  { file := lakeFile, old := "if lib.name == `World && [\"moreLinkObjs\", \"precompileModules\"].contains field then none"
+    new := "if false then none", check := "template" },
+  { file := lakeFile, old := "[\"moreLinkObjs\", \"precompileModules\"]"
+    new := "[\"moreLinkObjs\", \"precompileModules\", \"moreLinkArgs\"]", check := "template" },
+  { file := lakeFile, old := "  (pkg.leanExes.flatMap fun exe => (routesOf exe.config.toLeanConfig false).map (s!\"lean_exe {exe.name} sets {·}\")) ++\n"
+    new := "", check := "template" },
+  { file := lakeFile, old := "  (routesOf pkg.config.toLeanConfig pkg.config.precompileModules).map (s!\"package {pkg.baseName} sets {·}\") ++\n"
+    new := "", check := "template" },
+  { file := lakeFile, old := " ++\n  pkg.externLibs.map (s!\"extern_lib {·.name} links a library\")"
+    new := "", check := "template" },
+  { file := lakeFile, old := "  unless unlisted.isEmpty do error"
+    new := "  unless true do error", check := "template" },
   { file := programFile, old := "return if lib.components.isPrefixOf file.components then trusted.insert module else trusted"
     new := "return trusted", check := "template" },
   { file := programFile, old := "return if lib.components.isPrefixOf file.components then trusted.insert module else trusted"

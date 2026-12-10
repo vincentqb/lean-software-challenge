@@ -44,6 +44,39 @@ def comparatorIn (dir : System.FilePath) (config : String) (code : UInt32 := 0)
 def lastLines (output : String) (count : Nat) : String :=
   "\n".intercalate (((output.splitOn "\n").filter (!·.isEmpty)).reverse.take count).reverse
 
+def Edit.undo : Edit → Edit
+  | .replace file old new => .replace file new old
+  | edit => edit
+
+def routed : List Edit := [.replace "lakefile.lean" "  moreLinkObjs := #[nativeO]\n\nlean_lib «ConstantFolding» where\n  \
+    roots := #[`ConstantFolding.Expr]\n" "  moreLinkObjs := #[nativeO]\n  moreLinkArgs := #[\"-lm\"]\n\n\
+    target fakeLib : Lake.Dynlib := return Job.pure { path := \"fake.so\", name := \"fake\" }\n\n\
+    extern_lib «extra» := nativeO.fetch\n\nlean_lib «ConstantFolding» where\n  roots := #[`ConstantFolding.Expr]\n  \
+    moreLinkObjs := #[nativeO]\n  moreLinkLibs := #[fakeLib]\n  moreLinkArgs := #[\"-lm\"]\n  weakLinkArgs := #[\"-lm\"]\n  \
+    dynlibs := #[fakeLib]\n  plugins := #[fakeLib]\n  moreLeanArgs := #[\"-q\"]\n  weakLeanArgs := #[\"-q\"]\n  \
+    moreLeancArgs := #[\"-O2\"]\n  weakLeancArgs := #[\"-O2\"]\n  precompileImports := true\n  precompileModules := true\n",
+  .replace "lakefile.lean" "  root := `Main" "  root := `Main\n  moreLinkArgs := #[\"-lm\"]",
+  .replace "lakefile.lean" "  leanOptions := #[⟨`autoImplicit, false⟩]\n" "  leanOptions := #[⟨`autoImplicit, false⟩]\n  \
+    moreLinkArgs := #[\"-lm\"]\n"]
+
+def refusedInTemplate : List (List Edit × List String) := [
+  ([.replace challenge "kill fold_normalizes (fold := id)" "kill fold_normalizes (normal := id)"],
+    ["ConstantFolding.normal is not a hole that ConstantFolding.fold_normalizes mentions"]),
+  ([.replace challenge "witness fold_keeps_literal :=" "witness Nat.zero :="], ["Nat.zero has no hypothesis"]),
+  ([.replace "Solution/Fold.lean" "end ConstantFolding" "instance (priority := high) : ToString String := \
+      ⟨fun _ => \"6\"⟩\n\nend ConstantFolding"],
+    ["Main.lean:5: main elaborates otherwise against Solution than against Challenge alone, so the agent's modules change \
+      what the owner's main runs. Delete the instances and attributes of Solution that it picks up, then run `lake lint`."]),
+  ([.replace "Main.lean" "ConstantFolding.output (.add (.lit 2) (.lit 3))" "ConstantFolding.evalNative (fun _ => 0) (.lit 5)"],
+    ["Main.lean:5: Main does not elaborate against Challenge alone: Unknown identifier `ConstantFolding.evalNative`"]),
+  (routed, ["lakefile.lean: lean_lib World sets moreLinkArgs, lean_lib ConstantFolding sets moreLinkObjs, lean_lib \
+      ConstantFolding sets moreLinkLibs, lean_lib ConstantFolding sets moreLinkArgs, lean_lib ConstantFolding sets \
+      weakLinkArgs, lean_lib ConstantFolding sets dynlibs, lean_lib ConstantFolding sets plugins, lean_lib ConstantFolding \
+      sets moreLeanArgs, lean_lib ConstantFolding sets weakLeanArgs, lean_lib ConstantFolding sets moreLeancArgs, lean_lib \
+      ConstantFolding sets weakLeancArgs, lean_lib ConstantFolding sets precompileImports, lean_lib ConstantFolding sets \
+      precompileModules, lean_exe constant_folding sets moreLinkArgs, package constant_folding sets moreLinkArgs, \
+      extern_lib extra links a library, so native code enters the build or the program outside World"])]
+
 def templateRun (context : Context) : Check String := do
   let dir := context.dir "template"
   templateCopy context.lsc dir []
@@ -53,12 +86,10 @@ def templateRun (context : Context) : Check String := do
       ConstantFolding.addAgrees_carry"]
   let compared ← comparatorIn dir "solver"
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
-  for (old, new, says) in [("kill fold_normalizes (fold := id)", "kill fold_normalizes (normal := id)",
-      "ConstantFolding.normal is not a hole that ConstantFolding.fold_normalizes mentions"),
-      ("witness fold_keeps_literal :=", "witness Nat.zero :=", "Nat.zero has no hypothesis")] do
-    (Edit.replace challenge old new).apply dir
-    discard <| step dir lint 1 [says]
-    (Edit.replace challenge new old).apply dir
+  for (edits, says) in refusedInTemplate do
+    for edit in edits do edit.apply dir
+    discard <| step dir lint 1 says
+    for edit in edits.reverse do edit.undo.apply dir
   (Edit.replace "Main.lean" "public def main" "def main").apply dir
   discard <| step dir lint 1 ["Main.lean:1: Main declares no `public def main`"]
   (Edit.replace "lakefile.lean" "root := `Main" "root := `Solution").apply dir
@@ -216,6 +247,37 @@ def everything (n : Nat) : Nat :=
 end Helpers
 "
 
+def scopedUse : String := "module
+
+public import Solution.Output
+
+public section
+
+namespace Other
+
+end Other
+
+namespace ConstantFolding
+
+section
+
+end
+
+@[simp ↓ high] theorem spec_two_lt : spec 2 < (List.range 5).length := by simp [spec]
+
+theorem eval_brackets : ⟦.lit 1⟧ = 1 := rfl
+
+end ConstantFolding
+
+namespace Elsewhere
+
+open ConstantFolding
+
+theorem eval_brackets_open : ⟦.lit 2⟧ = 2 := rfl
+
+end Elsewhere
+"
+
 def coverage : List Edit := [
   .replace challenge "meta import SoftwareChallenge" "meta import SoftwareChallenge\npublic import Ffi",
   .write "Solution/Helpers.lean" helpers,
@@ -223,13 +285,21 @@ def coverage : List Edit := [
   .replace "Solution/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := Helpers.everything n; .lit n\n",
   .replace "Main.lean" "public def main : IO Unit := IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
     "def index : Fin 6 := ⟨5, by decide⟩\n\npublic def main : IO Unit := do\n  \
-    IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))\n  IO.println index",
+    IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))\n  IO.println index\n  \
+    IO.println ((List.range 5)[3]'(by simp))\n  IO.println (Fin.mk 2 (by omega : 2 < 5))\n  \
+    IO.println ((List.range 5)[ConstantFolding.spec 2]'(by simp [ConstantFolding.spec]))",
+  .write "Solution/Scoped.lean" scopedUse,
+  .replace solution "public import Solution.Output" "public import Solution.Output\npublic import Solution.Scoped",
   .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "inductive Literal : Expr → Prop where
   | lit (n : Nat) : Literal (.lit n)
 
 @[expose] def keepsLiterals (f : Expr → Expr) : Prop := ∀ {n m}, f (.lit n) = .lit m → m = n
 
 initialize ownerCount : IO.Ref Nat ← IO.mkRef 0
+
+@[expose] def spec (n : Nat) : Nat := n + 1
+
+scoped notation \"⟦\" e \"⟧\" => eval (fun _ => 0) e
 
 end ConstantFolding",
   .replace challenge "theorem fold_keeps_literal_applies" "theorem fold_normal_everywhere (e : Expr) :

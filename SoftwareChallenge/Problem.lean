@@ -2,7 +2,7 @@ namespace SoftwareChallenge
 
 inductive Rule where
   | statement | kill | witness | world | test
-  | runs | pending
+  | runs | builds | pending
   | owned
   deriving BEq
 

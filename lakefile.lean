@@ -58,7 +58,27 @@ def stepProcess (pkg : Package) (step : String) (plan : Json) (lean : System.Fil
   return { cmd := lean.toString, args := #["--run", runner.toString, step, (stepDir pkg / s!"{step}.json").toString]
            cwd := pkg.dir, env }
 
+def routesOf (config : LeanConfig) (precompiled : Bool) : Array String :=
+  ((#[("moreLinkObjs", !config.moreLinkObjs.isEmpty), ("moreLinkLibs", !config.moreLinkLibs.isEmpty),
+    ("moreLinkArgs", !config.moreLinkArgs.isEmpty), ("weakLinkArgs", !config.weakLinkArgs.isEmpty),
+    ("dynlibs", !config.dynlibs.isEmpty), ("plugins", !config.plugins.isEmpty),
+    ("moreLeanArgs", !config.moreLeanArgs.isEmpty), ("weakLeanArgs", !config.weakLeanArgs.isEmpty),
+    ("moreLeancArgs", !config.moreLeancArgs.isEmpty), ("weakLeancArgs", !config.weakLeancArgs.isEmpty),
+    ("precompileImports", config.precompileImports), ("precompileModules", precompiled)]).filter (·.2)).map (·.1)
+
+def routes (pkg : Package) : Array String :=
+  (pkg.leanLibs.flatMap fun lib => (routesOf lib.config.toLeanConfig lib.config.precompileModules).filterMap fun field =>
+    if lib.name == `World && ["moreLinkObjs", "precompileModules"].contains field then none
+    else some s!"lean_lib {lib.name} sets {field}") ++
+  (pkg.leanExes.flatMap fun exe => (routesOf exe.config.toLeanConfig false).map (s!"lean_exe {exe.name} sets {·}")) ++
+  (routesOf pkg.config.toLeanConfig pkg.config.precompileModules).map (s!"package {pkg.baseName} sets {·}") ++
+  pkg.externLibs.map (s!"extern_lib {·.name} links a library")
+
 def programOf (pkg : Package) : FetchM Lake.Module := do
+  let unlisted := routes pkg
+  unless unlisted.isEmpty do error s!"{pkg.relConfigFile}: {", ".intercalate unlisted.toList}, so native code enters \
+    the build or the program outside World, where no world claim describes it. Delete them, and link native code only \
+    by `moreLinkObjs` of lean_lib World, as Examples/ConstantFolding does, then run `lake lint`."
   let #[exe] := pkg.leanExes | error s!"{pkg.relConfigFile}: package {pkg.baseName} has {pkg.leanExes.size} lean_exe \
     targets, so no one program runs the holes. Declare exactly one, `lean_exe «{pkg.baseName}» where root := `Main`, \
     as Examples/ConstantFolding does, then run `lake lint`."
