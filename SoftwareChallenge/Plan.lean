@@ -1,5 +1,5 @@
 import Lean
-import SoftwareChallenge.Attributes
+import SoftwareChallenge.Syntax
 
 namespace SoftwareChallenge
 
@@ -12,11 +12,10 @@ structure Source where
 
 structure Plan where
   packageDir : String
+  stepDir : String
   challenge : Source
-  solution : Name
+  main : Name
   modules : Array Source
-  programs : Array Name
-  tests : Option Name
   deriving FromJson
 
 def Plan.load (file : System.FilePath) : IO Plan := do
@@ -26,22 +25,22 @@ def Plan.load (file : System.FilePath) : IO Plan := do
 
 def Plan.owns (plan : Plan) (module : Name) : Bool := plan.modules.any (·.module == module)
 
-def Plan.fileOf (plan : Plan) (module : Name) : String :=
-  ((plan.modules.find? (·.module == module)).map (·.file)).getD (sourceOf module)
+def isAgent (module : Name) : Bool := module.getRoot == `Solution
 
-def importEnv (module : Name) : IO Environment := do
-  unsafe enableInitializersExecution
-  importModules #[{ module }] {} (loadExts := true)
+def isWorld (module : Name) : Bool := module.getRoot == `World
+
+def Plan.fileOf (plan : Plan) (module : Name) : String :=
+  ((plan.modules.find? (·.module == module)).map (·.file)).getD module.toString
+
+def envOf (module : Name) : IO Environment :=
+  importModules #[{ module }] {}
 
 def inEnv {α : Type} (env : Environment) (action : MetaM α) : IO α := do
-  let (value, _) ← (action.run' {} {}).toIO { fileName := "", fileMap := default, maxHeartbeats := 0 } { env }
+  let (value, _) ← (action.run' {} {}).toIO { fileName := "", fileMap := default } { env }
   return value
 
 def moduleOf (env : Environment) (name : Name) : Name :=
   ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
-
-def Plan.inPackage (plan : Plan) (env : Environment) (name : Name) : Bool :=
-  (env.getModuleIdxFor? name).any (plan.owns env.header.moduleNames[·.toNat]!)
 
 def lineOf (name : Name) : CoreM Nat := do
   return ((← findDeclarationRanges? name).map (·.range.pos.line)).getD 0
@@ -52,14 +51,17 @@ def Plan.place (plan : Plan) (name : Name) : CoreM String := do
 def isWritten (name : Name) : CoreM Bool := do
   return (← findDeclarationRangesCore? name).any fun ranges => ranges.range != ranges.selectionRange
 
-def declaredIn (module : Name) : MetaM (Array ConstantInfo) := do
+def declaredIn (module : Name) : CoreM (Array ConstantInfo) := do
   let env ← getEnv
   let some index := env.getModuleIdx? module | return #[]
   let found := env.header.moduleData[index.toNat]!.constNames.filterMap env.find?
   let lines ← found.mapM (lineOf ·.name)
   return ((found.zip lines).qsort (·.2 < ·.2)).map (·.1)
 
+def writtenIn (module : Name) : CoreM (Array ConstantInfo) := do
+  (← declaredIn module).filterM (isWritten ·.name)
+
 def shown (expr : Expr) : MetaM String := do
-  return (← withOptions (·.setBool `pp.funBinderTypes true) (ppExpr expr)).pretty 10000
+  return (← ppExpr expr).pretty 10000
 
 end SoftwareChallenge

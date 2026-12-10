@@ -31,7 +31,7 @@ def rejections : List (String × String × String) := [
     "Declare the hole as a `def`"),
   ("Solution constant is not a theorem", "the solution declares a theorem target as something other than a theorem",
     "Declare it as a `theorem`"),
-  ("Illegal axiom detected", "a proof uses an axiom that comparator.json does not permit",
+  ("Illegal axiom detected", "a proof uses an axiom other than the standard ones and the world claims",
     "Prove it without that axiom")]
 
 def rejection? (code : UInt32) (output : String) : Option (String × String) :=
@@ -100,21 +100,24 @@ def Dependency.parse (entry : Json) : Except String Dependency := do
              ("copy", false), ("configFile", field "configFile" "lakefile.lean")] }
 
 structure BaseFacts where
-  config : String
-  solution : String
+  solver : String
   challenge : String
-  owned : Array String
   dependencies : Array Dependency
 
 def commitStage (context : Context) : Judge Unit := do
   unless (← output "git" #["rev-parse", "--show-toplevel"] context.base).exitCode == 0 do
     stop .cannotJudge s!"cannot judge: {context.base} is not in a git repository, so grade cannot compare \
-      the candidate's owned files with it. Run `lake exe grade {context.candidate}` from a git checkout of the base."
+      the candidate's files with it. Run `lake exe grade {context.candidate}` from a git checkout of the base."
   unless (← output "git" #["rev-parse", "--verify", "--quiet", s!"{context.candidate}^\{commit}"] context.base).exitCode
       == 0 do
     stop .cannotJudge s!"cannot judge: {context.candidate} names no commit of the repository at \
       {context.base}, so grade cannot check it out. Pass a commit or branch of that repository, as in \
       `lake exe grade HEAD`."
+  let status ← output "git" #["status", "--porcelain"] context.base
+  unless status.exitCode == 0 && status.stdout.isEmpty do
+    discard <| run "git" #["status", "--short"] context.base
+    stop .cannotJudge s!"cannot judge: the checkout at {context.base} has the changes listed above that are not \
+      committed, so no commit holds the statement grade would check. Commit or remove them, {context.again}."
 
 def readJson (path : FilePath) : IO (Except String Json) := do
   unless ← path.pathExists do return .error s!"{path} is missing"
@@ -122,62 +125,57 @@ def readJson (path : FilePath) : IO (Except String Json) := do
 
 def statementStage (context : Context) : Judge BaseFacts := do
   let base := context.base
-  unless (← run context.lake #["build", ":softwareChallengeStatement"] base) == 0 do
-    stop .cannotJudge s!"cannot judge: the statement check fails in {base}, as printed above, so it \
-      states no challenge to grade {context.candidate} against. Fix each error there as it says until `lake build` \
+  let steps := base / ".lake" / "build" / "softwareChallenge"
+  for file in ["solver.json", "statement.json"] do
+    if ← (steps / file).pathExists then IO.FS.removeFile (steps / file)
+  unless (← run context.lake #["lint", "--", "statement"] base) == 0 do
+    stop .cannotJudge s!"cannot judge: `lake lint -- statement` fails in {base}, as printed above, so it states \
+      no challenge to grade {context.candidate} against. Fix each error there as it says until `lake lint -- statement` \
       passes in {base}, commit, {context.merge}."
-  let file := base / "comparator.json"
-  let plan := base / ".lake" / "build" / "softwareChallenge" / "statement.json"
-  let (configRead, planRead) := (← readJson file, ← readJson plan)
+  let read ← (["solver.json", "statement.json"] : List String).mapM fun (file : String) => readJson (steps / file)
   let facts : Except String BaseFacts := do
-    let (config, described) := (← configRead, ← planRead)
-    Except.mapError (s!"{file} or {plan} lacks what grade reads ({·})") do
-      return { config := config.compress, solution := ← config.getObjValAs? String "solution_module"
+    let [solver, described] ← read.mapM id | throw "a step file is missing"
+    Except.mapError (s!"{steps} lacks what grade reads ({·})") do
+      return { solver := solver.compress
                challenge := ← (← described.getObjVal? "challenge").getObjValAs? String "file"
-               owned := ← (← described.getObjValAs? (Array Json) "modules").mapM (·.getObjValAs? String "file")
                dependencies := ← (← described.getObjValAs? (Array Json) "packages").mapM Dependency.parse }
   match facts with
   | .ok facts => return facts
   | .error problem => stop .cannotJudge s!"cannot judge: {problem}, so grade has no statement to compare \
-      {context.candidate} with. Run `lake build` in {base}, {context.again}."
+      {context.candidate} with. Set `lintDriver := \"software_challenge/lint\"` in lakefile.lean and run \
+      `lake lint -- statement` in {base}, {context.again}."
+
+def isSolution (packagePrefix path : String) : Bool :=
+  let root := components packagePrefix
+  root.isPrefixOf (components path) && match (components path).drop root.length with
+    | ["Solution.lean"] => true
+    | "Solution" :: rest => rest.getLast?.any (·.endsWith ".lean")
+    | _ => false
+
+def unowned (context : Context) (packagePrefix : String) (revisions : Array String) : Judge (Array String) := do
+  let out ← output "git" (#["diff", "--name-only", "-z", "--no-renames"] ++ revisions) context.base
+  unless out.exitCode == 0 do
+    stop .cannotJudge s!"cannot judge: `git diff {" ".intercalate revisions.toList}` fails in {context.base}, as \
+      printed above, so grade cannot tell which files {context.candidate} changes. Fix what git reports, {context.again}."
+  return ((out.stdout.splitOn "\x00").filter fun path => !path.isEmpty && !isSolution packagePrefix path).toArray
 
 def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
   let base := context.base
   let candidate := context.candidate
-  let gitFails := s!"cannot judge: `git diff {candidate}` fails in {base}, as printed above, so grade cannot compare \
-    the owned files. Fix what git reports, {context.again}."
   let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] base).stdout
-  let listed := fun (args : Array String) => do
-    return ((← output "git" args base).stdout.splitOn "\x00").toArray.filter fun file =>
-      !file.isEmpty && (!file.endsWith ".lean" || file == "lakefile.lean")
-  let others := (← listed #["ls-files", "-z"]) ++ (← listed #["ls-tree", "-r", "-z", "--name-only", candidate])
-  let owned := (others ++ facts.owned).map fun path =>
-    ":(top,literal)" ++ "/".intercalate (components packagePrefix ++ components path)
-  let differ := fun (revisions : Array String) => run "git" (#["diff", "--quiet"] ++ revisions ++ #["--"] ++ owned) base
-  match ← differ #[candidate] with
-  | 0 => return packagePrefix
-  | 1 => pure ()
-  | _ => stop .cannotJudge gitFails
-  match ← differ #["HEAD"] with
-  | 0 => pure ()
-  | 1 =>
-    discard <| run "git" (#["diff", "--stat", "HEAD", "--"] ++ owned) base
-    stop .cannotJudge s!"cannot judge: {base} has changes to the owned files listed above that are not \
-      committed, so no commit holds the statement grade would check. Commit them in {base}, {context.merge}."
-  | _ => stop .cannotJudge gitFails
-  discard <| run "git" (#["diff", "--stat", candidate, "--"] ++ owned) base
+  if (← unowned context packagePrefix #["HEAD", candidate]).isEmpty then return packagePrefix
   let mergeBase := firstLine (← output "git" #["merge-base", "HEAD", candidate] base).stdout
-  if (← differ #[mergeBase, candidate]) == 0 then
-    stop .refuse s!"refused: {context.baseRef} changed the owned files listed above after {candidate} \
-      branched from it, so {candidate} solves an older statement. To grade it against this one, {context.merge}."
-  let names ← output "git" (#["diff", "--name-only", "--no-renames", candidate, "--"] ++ owned) base
-  let files := (names.stdout.splitOn "\n").filter (!·.isEmpty)
-  let restore := " ".intercalate (files.map fun file => quoted s!":(top,literal){file}")
+  let files ← unowned context packagePrefix #[mergeBase, candidate]
+  if files.isEmpty then
+    stop .refuse s!"refused: {context.baseRef} changed files other than Solution.lean and Solution/ after \
+      {candidate} branched from it, so {candidate} solves an older statement. To grade it against this one, \
+      {context.merge}."
+  let restore := " ".intercalate (files.toList.map fun file => quoted s!":(top,literal){file}")
   let changed : Problem := {
-    rule := .owned, place := s!"{files.headD facts.challenge}:1", next := s!"lake exe grade {context.fixRef}"
-    what := s!"{candidate} changes the owned files {", ".intercalate files}"
-    why := s!"which the owner wrote, as Challenge.lean and its imports, the configuration and every file but Lean's, \
-      so {candidate} solves another challenge or runs other native code"
+    rule := .owned, place := s!"{files[0]?.getD facts.challenge}:1", next := s!"lake exe grade {context.fixRef}"
+    what := s!"{candidate} changes {", ".intercalate files.toList}"
+    why := s!"which only the owner may change, since the agent writes only Solution.lean and the .lean files under \
+      Solution/, so {candidate} solves another challenge or runs other code"
     fix := s!"Restore them on {context.fixRef} (`{context.checkoutFix} && git restore --source={context.baseRef} \
       --staged --worktree -- {restore} && git commit -m 'Restore the owned files' && git checkout {context.baseRef}`)" }
   stop .refuse ("refused: " ++ changed.render)
@@ -220,9 +218,10 @@ def stepStage (context : Context) (checkout : FilePath) (step : String) : Judge 
   | _ => stop .refuse s!"refused: `lake {step}` fails on {context.candidate}, as printed above. Fix each \
       problem it reports in {context.candidate} as it says, {context.amended}."
 
-def comparatorStage (context : Context) (checkout : FilePath) (facts : BaseFacts) : Judge Unit := do
-  IO.FS.writeFile context.configFile facts.config
-  let attempt := output context.lake #["comparator", "--config", context.configFile.toString] checkout
+def comparatorRun (context : Context) (config : String) (dir : FilePath) : IO IO.Process.Output := do
+  IO.FS.createDirAll context.scratch
+  IO.FS.writeFile context.configFile config
+  let attempt := output context.lake #["comparator", "--config", context.configFile.toString] dir
   let mut out ← attempt
   for _ in [0:3] do
     unless out.exitCode != 0 && (out.stdout ++ out.stderr).contains "bwrap: Can't bind mount" do break
@@ -231,26 +230,30 @@ def comparatorStage (context : Context) (checkout : FilePath) (facts : BaseFacts
   IO.print out.stdout
   (← IO.getStdout).flush
   IO.eprint out.stderr
+  return out
+
+def solverStage (context : Context) (checkout : FilePath) (facts : BaseFacts) : Judge Unit := do
+  let out ← comparatorRun context facts.solver checkout
   if out.exitCode == 0 then return
   match rejection? out.exitCode (out.stdout ++ "\n" ++ out.stderr) with
   | some (reason, remedy) =>
     stop .refuse s!"refused: `lake comparator` rejects {context.candidate}, as printed above, because \
-      {reason}. {remedy} in {facts.solution}, {context.again}."
+      {reason}. {remedy} in Solution.lean or a module under Solution/, {context.amended}."
   | none =>
     stop .cannotJudge s!"cannot judge: `lake comparator` exited {out.exitCode} without a verdict, as \
-      printed above, so grade cannot tell whether {context.candidate} is right. Run `lake comparator` in a checkout \
-      of {context.candidate} to see the cause, such as `bwrap` permissions or a build failure in its sandbox, fix \
-      it there, {context.again}."
+      printed above, so grade cannot tell whether {context.candidate} is right. Run `lake comparator --config \
+      .lake/build/softwareChallenge/solver.json` in a checkout of {context.candidate} to see the cause, such as \
+      `bwrap` permissions or a build failure in its sandbox, fix it there, {context.again}."
 
 def judge (context : Context) : Judge Unit := do
-  guarded context "git rev-parse" (commitStage context)
-  let facts ← guarded context "lake build :softwareChallengeStatement" (statementStage context)
+  guarded context "git status" (commitStage context)
+  let facts ← guarded context "lake lint -- statement" (statementStage context)
   let packagePrefix ← guarded context "git diff" (ownedStage context facts)
-  guarded context "lake build :softwareChallengeStatement" (dependenciesStage context facts)
+  guarded context "lake lint -- statement" (dependenciesStage context facts)
   let checkout ← guarded context "git worktree add" (worktreeStage context packagePrefix facts)
-  for step in ["build", "lint", "test"] do
+  for step in ["build", "lint"] do
     guarded context s!"lake {step}" (stepStage context checkout step)
-  guarded context "lake comparator" (comparatorStage context checkout facts)
+  guarded context "lake comparator" (solverStage context checkout facts)
 
 def clean (context : Context) : IO Unit := do
   discard <| output "git" #["worktree", "remove", "--force", context.worktree.toString] context.base
@@ -277,7 +280,7 @@ def grade (candidate : String) : IO UInt32 := do
   match ← try (judge context).run finally clean context with
   | .ok () =>
     IO.println s!"accepted: {candidate} proves every target that {base} states, and passes `lake build`, \
-      `lake lint`, `lake test` and `lake comparator`."
+      `lake lint` and `lake comparator`."
     return 0
   | .error stopped =>
     IO.eprintln stopped.detail

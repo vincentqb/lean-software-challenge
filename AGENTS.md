@@ -14,5 +14,5 @@
   marks code that no check needs: add a fixture that fails without it, or delete it.
 - Every message names the declaration, file and line, says why it matters in one clause, gives the exact fix, and the
   command to run next.
-- In `Examples/ConstantFolding/`, propose changes to `Challenge.lean`, `ConstantFolding/Expr.lean` and
-  `ConstantFolding/Native.lean` instead of editing them.
+- In `Examples/ConstantFolding/`, propose changes to the owner's files, all but `Solution.lean` and `Solution/`,
+  instead of editing them.

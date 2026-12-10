@@ -1,3 +1,3 @@
 module
 
-public meta import SoftwareChallenge.Attributes
+public meta import SoftwareChallenge.Syntax

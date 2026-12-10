@@ -1,7 +1,7 @@
 module
 
-public import ConstantFolding.Fold
-public import ConstantFolding.Native
+public import Solution.Fold
+public import World
 
 public section
 

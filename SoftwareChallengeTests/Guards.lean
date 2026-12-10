@@ -5,7 +5,7 @@ namespace SoftwareChallengeTests
 
 open Lean
 
-def lineBudget : Nat := 1022
+def lineBudget : Nat := 971
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do
@@ -65,7 +65,7 @@ def isLibrary (module : Name) : Bool :=
   module.getRoot == `SoftwareChallenge || module == `SoftwareChallengeRun
 
 def entryPoint (env : Environment) (info : ConstantInfo) : Bool :=
-  [`main, `SoftwareChallenge.runTests, `SoftwareChallenge.holds].contains info.name || isIOUnitInitFn env info.name ||
+  info.name == `main || isIOUnitInitFn env info.name ||
     (getInitFnNameFor? env info.name).isSome ||
     [``Lean.Elab.Term.TermElab, ``Lean.ParserDescr, ``Lean.TrailingParserDescr].any info.type.isConstOf
 

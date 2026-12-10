@@ -30,14 +30,15 @@ def fixtureRun (context : Context) (fixture : Fixture) (name : String) : Check U
   unless fixture.candidate.isEmpty do committed dir fixture.candidate
   discard <| step dir fixture.command fixture.code fixture.says
 
-def comparatorIn (dir : System.FilePath) (code : UInt32 := 0) (says : List String := ["Your solution is okay!"]) :
-    Check String := do
-  let mut ran ← lakeIn dir #["comparator"]
+def comparatorIn (dir : System.FilePath) (config : String) (code : UInt32 := 0)
+    (says : List String := ["Your solution is okay!"]) : Check String := do
+  let args := #["comparator", "--config", s!".lake/build/softwareChallenge/{config}.json"]
+  let mut ran ← lakeIn dir args
   for _ in [0:3] do
     unless ran.code != 0 && ran.output.contains "bwrap: Can't bind mount" do break
     IO.sleep 20000
-    ran ← lakeIn dir #["comparator"]
-  ExceptT.mk (pure (expect ran s!"`lake comparator` in {dir}" code says))
+    ran ← lakeIn dir args
+  ExceptT.mk (pure (expect ran s!"`lake comparator` with {config}.json in {dir}" code says))
   return ran.output
 
 def lastLines (output : String) (count : Nat) : String :=
@@ -47,36 +48,49 @@ def templateRun (context : Context) : Check String := do
   let dir := context.dir "template"
   templateCopy context.lsc dir []
   discard <| step dir #["build"] 0 []
-  let linted ← step dir #["lint"] 0
-    ["Proved: 6 of 6 headlines, 6 of 6 kills, 1 of 1 witnesses",
-      "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_carry, \
-        ConstantFolding.addAgrees_grid"]
-  let tested ← step dir #["test"] 0 ["ConstantFolding/Checks.lean:11: ConstantFolding.addAgrees_beyond_64_bits passed", "Tests: 3 of 3 passed"]
-  let compared ← comparatorIn dir
+  let linted ← step dir lint 0 ["Done: 2 of 2 holes, 6 of 6 headlines, 1 of 1 witnesses",
+    "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, \
+      ConstantFolding.addAgrees_carry"]
+  let compared ← comparatorIn dir "solver"
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
-  (Edit.replace "ConstantFolding/Native.lean" "@[extern \"lsc_nat_add\"] opaque nativeAdd : @& Nat → @& Nat → Nat\n\n\
-    axiom addAgrees : ∀ a b, nativeAdd a b = a + b\n\n" "").apply dir
-  discard <| step dir statement 0 []
-  (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
-    "axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding").apply dir
-  discard <| step dir statement 1 ["world claim ConstantFolding.closedLit is not `∀ x…, f x… = twin x…`"]
-  (Edit.replace "lakefile.lean" "  lintDriver := \"software_challenge/lint\"\n" "").apply dir
-  discard <| step dir statement 1 ["has lintDriver \"\"", "Set `lintDriver := \"software_challenge/lint\"`"]
-  return "\n".intercalate [lastLines linted 1, lastLines tested 3, lastLines compared 1, lastLines program 1]
+  for (old, new, says) in [("kill fold_normalizes (fold := id)", "kill fold_normalizes (normal := id)",
+      "ConstantFolding.normal is not a hole that ConstantFolding.fold_normalizes mentions"),
+      ("witness fold_keeps_literal :=", "witness Nat.zero :=", "Nat.zero has no hypothesis")] do
+    (Edit.replace challenge old new).apply dir
+    discard <| step dir lint 1 [says]
+    (Edit.replace challenge new old).apply dir
+  (Edit.replace "Main.lean" "public def main" "def main").apply dir
+  discard <| step dir lint 1 ["Main.lean:1: Main declares no `public def main`"]
+  (Edit.replace "lakefile.lean" "root := `Main" "root := `Solution").apply dir
+  discard <| step dir lint 1 ["lean_exe constant_folding has root Solution", "Set `root := `Main`"]
+  (Edit.replace "lakefile.lean" "root := `Solution" "root := `Main\n\nlean_exe «extra» where\n  root := `Solution").apply dir
+  discard <| step dir lint 1 ["package constant_folding has 2 lean_exe targets"]
+  return "\n".intercalate [lastLines linted 2, lastLines compared 1, lastLines program 1]
+
+def stub : List Edit := [.write solution "module\n", .remove "Solution/Fold.lean", .remove "Solution/Output.lean"]
+
+def solved (context : Context) : IO (List Edit) :=
+  [solution, "Solution/Fold.lean", "Solution/Output.lean"].mapM fun (file : String) => do
+    return .write file (← IO.FS.readFile (context.lsc / "Examples" / "ConstantFolding" / file))
+
+def Edit.under (dir : String) : Edit → Edit
+  | .replace file old new => .replace s!"{dir}/{file}" old new
+  | .write file text => .write s!"{dir}/{file}" text
+  | .remove file => .remove s!"{dir}/{file}"
 
 def gradeRun (context : Context) : Check String := do
-  let dir := context.dir "grade"
-  templateCopy context.lsc dir []
-  committed dir [.replace "ConstantFolding/Fold.lean" "end ConstantFolding"
-      "theorem fold_lit (n : Nat) : fold (.lit n) = .lit n := fold_eq_self_of_normal _ rfl\n\nend ConstantFolding",
-    .replace "ConstantFolding/Expr.lean" "end ConstantFolding"
-      "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding"]
-  let sha := (← gitIn dir #["rev-parse", "candidate"]).output.trimAscii.toString
-  let fixRef := s!"fix-{(← gitIn dir #["rev-parse", "--short", "candidate"]).output.trimAscii}"
-  let refused ← step dir #["exe", "grade", sha] 1
-    [s!"(`git switch -c {fixRef} {sha} && ", s!"then run `lake exe grade {fixRef}`"]
+  let repo := context.dir "nested"
+  let dir := repo / "package"
+  templateCopy context.lsc dir stub
+  let candidate := (← solved context) ++ [.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
+    "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding"]
+  committed repo (candidate.map (Edit.under "package") ++ [.write "other/Solution.lean" "theorem outside : True := trivial\n"])
+  let sha := (← gitIn repo #["rev-parse", "candidate"]).output.trimAscii.toString
+  let fixRef := s!"fix-{(← gitIn repo #["rev-parse", "--short", "candidate"]).output.trimAscii}"
+  let refused ← step dir #["exe", "grade", sha] 1 [s!"(`git switch -c {fixRef} {sha} && ",
+    s!"then run `lake exe grade {fixRef}`", "changes other/Solution.lean, package/ConstantFolding/Expr.lean"]
   for setting in [#["user.name", "lsc-test"], #["user.email", "lsc-test@localhost"], #["commit.gpgsign", "false"]] do
-    discard <| gitIn dir (#["config"] ++ setting)
+    discard <| gitIn repo (#["config"] ++ setting)
   let restore := (((refused.splitOn "(`").getLastD "").splitOn "`)").headD ""
   let restored ← runIn dir "sh" #["-c", restore]
   ExceptT.mk (pure (expect restored s!"`{restore}` in {dir}" 0 []))
@@ -86,26 +100,255 @@ def gradeRun (context : Context) : Check String := do
 def stagesRun (context : Context) : Check Unit := do
   let dir := context.dir "stages"
   templateCopy context.lsc dir []
-  for (stage, candidate) in stages do
+  for (candidate, says) in [
+      ([Edit.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold e) = true :=\n  normal_fold"],
+        "refused: `lake build` fails on candidate"),
+      ([.replace "Solution/Fold.lean" "end ConstantFolding" "@[export lsc_mirror] def mirror (n : Nat) : Nat := n\n\n\
+        end ConstantFolding"], "refused: `lake lint` fails on candidate"),
+      ([.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold (fold e)) = true :=\n  normal_fold _"],
+        "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise"),
+      ([.replace solution "fold_keeps_literal_applies : ∃ n m, fold (.lit n) = .lit m :=\n  ⟨0, 0, fold_eq_self_of_normal _ rfl⟩"
+          "fold_keeps_literal_applies : True :=\n  trivial"],
+        "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise")] do
     committed dir candidate
-    discard <| step dir #["exe", "grade", "candidate"] 1 [s!"refused: `lake {stage}` fails on candidate"]
-  (Edit.replace "comparator.json" "\n  \"ConstantFolding.output_correct\"," "").apply dir
+    discard <| step dir grade 1 [says]
   committed dir []
-  discard <| step dir #["exe", "grade", "candidate"] 3 ["comparator.json", "that are not committed"]
+  (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding" "theorem eval_zero (env : Nat → Nat) : \
+    eval env (.lit 0) = 0 := rfl\n\nend ConstantFolding").apply dir
+  for args in [#["add", "-A"], #["commit", "-q", "-m", "moved"]] do discard <| gitIn dir args
+  discard <| step dir grade 1 ["refused: base changed files other than Solution.lean and Solution/ after candidate branched"]
+  (Edit.replace "World.lean" "end ConstantFolding" "\nend ConstantFolding").apply dir
+  discard <| step dir grade 3 ["World.lean", "that are not committed"]
+  (Edit.replace challenge "theorem fold_keeps_literal_applies : witness fold_keeps_literal := by\n  sorry\n\n" "").apply dir
+  committed dir []
+  discard <| step dir grade 3 ["cannot judge: `lake lint -- statement` fails"]
+  (Edit.write challenge (← IO.FS.readFile (context.lsc / "Examples" / "ConstantFolding" / challenge))).apply dir
+  (Edit.replace "lakefile.lean" "lintDriver := \"software_challenge/lint\"" "lintDriver := \"constant_folding/quiet\"").apply dir
+  (Edit.replace "lakefile.lean" "@[default_target]\nlean_exe" "script quiet do\n  return 0\n\n@[default_target]\nlean_exe").apply dir
+  committed dir []
+  discard <| step dir grade 3 ["solver.json is missing", "Set `lintDriver := \"software_challenge/lint\"`"]
+  (Edit.replace "lakefile.lean" "lintDriver := \"constant_folding/quiet\"" "lintDriver := \"software_challenge/lint\"").apply dir
+  IO.FS.withTempDir fun hidden => do
+    IO.FS.writeFile (hidden / "lakefile.lean") "import Lake\nopen Lake DSL\n\npackage «hidden»\n"
+    (Edit.replace "lakefile.lean" "require software_challenge from git"
+      s!"require «hidden» from \"{hidden}\"\n\nrequire software_challenge from git").apply dir
+    discard <| step dir #["update", "hidden"] 0 []
+    committed dir []
+    discard <| step dir grade 3 [s!"the comparator's sandbox hides package hidden at {← IO.FS.realPath hidden}"]
 
-def builtinLintRun (context : Context) : Check Unit := do
-  let dir := context.dir "builtinLint"
-  templateCopy context.lsc dir [.replace "lakefile.lean" "  testDriver := \"tests\"\n"
-      "  testDriver := \"tests\"\n  builtinLint := true\n",
-    .replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
-      "fold (fold e) = fold e := by\n  sorry",
-    .replace "ConstantFolding/Fold.lean" "end ConstantFolding" "def unusedArgument (n : Nat) : Nat := 0\n\nend ConstantFolding"]
-  discard <| step dir #["lint"] 1 ["Variable name `n` is not explicitly referenced", "Pending: 1"]
+def helpers : String := "module
+
+public section
+
+namespace Helpers
+
+inductive Tree where
+  | leaf
+  | node (children : List Tree)
+  deriving Repr, BEq
+
+structure Box where
+  value : Nat
+  deriving Repr, DecidableEq, Hashable
+
+instance : Inhabited Box := ⟨⟨0⟩⟩
+
+abbrev Count := Nat
+
+def structural : Nat → Count
+  | 0 => 0
+  | n + 1 => structural n
+
+theorem structural_eta : structural = fun n => structural n := rfl
+
+theorem structural_same : @structural = @structural := rfl
+
+def wellFounded (n : Nat) : Nat := if h : n ≤ 1 then n else wellFounded (n / 2)
+termination_by n
+decreasing_by omega
+
+def withWhere (n : Nat) : Nat := go n
+where go (m : Nat) : Nat := m
+
+def matching : Nat → Bool
+  | 0 => true
+  | _ => false
+
+theorem matching_zero : matching 0 = true := by simp [matching]
+
+mutual
+def isEven : Nat → Bool
+  | 0 => true
+  | n + 1 => isOdd n
+def isOdd : Nat → Bool
+  | 0 => false
+  | n + 1 => isEven n
+end
+
+class Sized (α : Type) where
+  size : α → Nat
+
+instance : Sized Box := ⟨Box.value⟩
+
+def withLetRec (n : Nat) : Nat :=
+  let rec go : Nat → Nat
+    | 0 => 0
+    | k + 1 => go k
+  go n
+
+partial def looping (n : Nat) : Nat := if n > 100 then n else looping (n * 2 + 1)
+
+def descends (n : Nat) : Prop := n = 0 ∨ descends (n - 1)
+inductive_fixpoint
+
+def countDown (n : Nat) : Nat := Id.run do
+  let mut k := n
+  while k > 0 do
+    k := k - 1
+  return k
+
+def everything (n : Nat) : Nat :=
+  structural n + wellFounded n + withWhere n + (if matching n then 1 else 0) + looping n +
+    (default : Box).value + (if Tree.leaf == Tree.node [] then 1 else 0) + (hash (Box.mk n)).toNat +
+    (if decide (Box.mk n = Box.mk 0) then 1 else 0) + (toString (repr Tree.leaf ++ repr (Box.mk n))).length +
+    (if isEven n then 1 else 0) + Sized.size (Box.mk n) + withLetRec n + countDown n
+
+end Helpers
+"
+
+def coverage : List Edit := [
+  .replace challenge "meta import SoftwareChallenge" "meta import SoftwareChallenge\npublic import Ffi",
+  .write "Solution/Helpers.lean" helpers,
+  .replace "Solution/Fold.lean" "public import ConstantFolding.Expr" "public import ConstantFolding.Expr\npublic import Solution.Helpers",
+  .replace "Solution/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := Helpers.everything n; .lit n\n",
+  .replace "Main.lean" "public def main : IO Unit := IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
+    "def index : Fin 6 := ⟨5, by decide⟩\n\npublic def main : IO Unit := do\n  \
+    IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))\n  IO.println index",
+  .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "inductive Literal : Expr → Prop where
+  | lit (n : Nat) : Literal (.lit n)
+
+@[expose] def keepsLiterals (f : Expr → Expr) : Prop := ∀ {n m}, f (.lit n) = .lit m → m = n
+
+initialize ownerCount : IO.Ref Nat ← IO.mkRef 0
+
+end ConstantFolding",
+  .replace challenge "theorem fold_keeps_literal_applies" "theorem fold_normal_everywhere (e : Expr) :
+    normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e := by
+  sorry
+
+theorem fold_normal_everywhere_rejects_constant : kill fold_normal_everywhere (fold := fun _ => Expr.lit 0) := by
+  intro h
+  exact absurd ((h (.lit 1)).2 (fun _ => 0)) (by decide)
+
+theorem fold_agrees (f : Expr → Expr)
+    (h : ∀ e, eval (fun _ => 0) (f e) = eval (fun _ => 0) e) (e : Expr) :
+    eval (fun _ => 0) (f (fold e)) = eval (fun _ => 0) e := by
+  sorry
+
+theorem fold_agrees_rejects_constant : kill fold_agrees (fold := fun _ => Expr.lit 1) := by
+  intro h
+  exact absurd (h id (fun _ => rfl) (.lit 0)) (by decide)
+
+theorem fold_leaves_no_literal_sum (e : Expr) (a b : Nat) (h : fold e = .add (.lit a) (.lit b)) : False := by
+  sorry
+
+theorem fold_leaves_no_literal_sum_rejects_identity : kill fold_leaves_no_literal_sum (fold := id) := by
+  intro h
+  exact h (.add (.lit 0) (.lit 0)) 0 0 rfl
+
+theorem fold_vocabulary (e : Expr) (h : closed e = true) :
+    Literal (fold e) ∧ (∃ n, fold e = .lit n) ∧ (fold e = fold e ↔ fold e ∈ [fold e]) ∧
+      (¬ fold e ≠ fold e ∨ fold e = e) ∧ eval (fun _ => 0) (fold e) ≤ eval (fun _ => 0) e ∧
+      eval (fun _ => 0) (fold e) ≥ eval (fun _ => 0) e ∧ eval (fun _ => 0) (fold e) < eval (fun _ => 0) e + 1 ∧
+      eval (fun _ => 0) e + 1 > eval (fun _ => 0) (fold e) ∧ Literal (.lit 0) := by
+  sorry
+
+theorem fold_vocabulary_rejects_identity : kill fold_vocabulary (fold := id) := by
+  intro h
+  exact nomatch (h (.add (.lit 0) (.lit 0)) rfl).1
+
+theorem fold_keeps_literals : keepsLiterals fold := by
+  sorry
+
+theorem fold_keeps_literals_rejects_zero : kill fold_keeps_literals (fold := fun _ => Expr.lit 0) := by
+  intro h
+  exact absurd (@h 1 0 rfl) (by decide)
+
+theorem fold_keeps_literals_applies : witness fold_keeps_literals := by
+  sorry
+
+theorem fold_native (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
+  sorry
+
+theorem fold_native_rejects_one : kill fold_native (fold := fun _ => Expr.lit 1) := by
+  intro h
+  have := h (.lit 0)
+  rw [addAgrees] at this
+  exact absurd this (by decide)
+
+theorem fold_output (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
+  sorry
+
+theorem fold_output_rejects_empty : kill fold_output (output := fun _ => \"\") := by
+  intro ⟨_, h⟩
+  exact Nat.repr_ne_empty (h (.lit 0)).symm
+
+theorem fold_output_rejects_seven : kill fold_output (fold := fun _ => Expr.lit 7) := by
+  intro ⟨_, h⟩
+  have := congrArg String.length ((h (.lit 0)).symm.trans (h (.lit 10)))
+  have := (Nat.length_repr_le_iff (n := 10) Nat.one_pos).1 (this ▸ (Nat.length_repr_le_iff Nat.one_pos).2 (by decide))
+  simp at this
+
+theorem addAgrees_typed : ∀ a ∈ ([0] : List Nat), ∀ b ∈ [1], nativeAdd a b = a + b := by
+  native_decide
+
+theorem fold_keeps_literal_applies",
+  .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
+    normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
+  ⟨normal_fold e, fun env => fold_preserves_meaning env e⟩
+
+theorem fold_agrees (f : Expr → Expr)
+    (h : ∀ e, eval (fun _ => 0) (f e) = eval (fun _ => 0) e) (e : Expr) :
+    eval (fun _ => 0) (f (fold e)) = eval (fun _ => 0) e := by
+  rw [h, fold_preserves_meaning]
+
+theorem fold_leaves_no_literal_sum (e : Expr) (a b : Nat) (h : fold e = .add (.lit a) (.lit b)) : False := by
+  simpa [h, normal, Expr.isLit] using normal_fold e
+
+theorem fold_vocabulary (e : Expr) (h : closed e = true) :
+    Literal (fold e) ∧ (∃ n, fold e = .lit n) ∧ (fold e = fold e ↔ fold e ∈ [fold e]) ∧
+      (¬ fold e ≠ fold e ∨ fold e = e) ∧ eval (fun _ => 0) (fold e) ≤ eval (fun _ => 0) e ∧
+      eval (fun _ => 0) (fold e) ≥ eval (fun _ => 0) e ∧ eval (fun _ => 0) (fold e) < eval (fun _ => 0) e + 1 ∧
+      eval (fun _ => 0) e + 1 > eval (fun _ => 0) (fold e) ∧ Literal (.lit 0) := by
+  have meaning := fold_preserves_meaning (fun _ => 0) e
+  obtain ⟨n, folded⟩ := fold_eq_lit_of_closed e h
+  refine ⟨folded ▸ .lit n, ⟨n, folded⟩, ⟨fun _ => List.mem_singleton_self _, fun _ => rfl⟩, .inl (· rfl), ?_, ?_, ?_, ?_,
+    .lit 0⟩ <;> omega
+
+theorem fold_keeps_literals : keepsLiterals fold := fun h => fold_keeps_literal _ _ h
+
+theorem fold_native (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
+  rw [addAgrees, Nat.zero_add, fold_preserves_meaning]
+
+theorem fold_keeps_literals_applies : ∃ n m, fold (.lit n) = .lit m :=
+  ⟨0, 0, fold_eq_self_of_normal _ rfl⟩
+
+theorem fold_output (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
+  rw [output_correct, fold_preserves_meaning]
+
+end ConstantFolding"]
 
 def coverageRun (context : Context) : Check Unit := do
   let dir := context.dir "coverage"
-  templateCopy context.lsc dir coverage
+  let ffi := context.dir "ffi"
+  (Edit.write "lakefile.lean" "import Lake\nopen Lake DSL\n\npackage «ffi»\n\nlean_lib «Ffi»\n").apply ffi
+  (Edit.write "Ffi.lean" "module\n\npublic section\n\n@[extern \"ffi_twin\"] opaque ffiTwin : Nat → Nat\n\n\
+    axiom ffiAssumed : True\n").apply ffi
+  templateCopy context.lsc dir (coverage ++ [.replace "lakefile.lean" "require software_challenge from git"
+    s!"require «ffi» from \"{ffi}\"\n\nrequire software_challenge from git"])
+  discard <| step dir #["update", "ffi"] 0 []
   discard <| step dir #["build"] 0 []
-  discard <| step dir #["lint"] 1 coverageSays
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 13 of 13 headlines, 2 of 2 witnesses"]
+  discard <| comparatorIn dir "solver"
 
 end SoftwareChallengeTests
