@@ -87,12 +87,19 @@ def mutants : List Mutant := [
     new := "return statement.replaceFVars bound inputs == body", check := "coverage" },
   { file := statementFile, old := "=> base == test"
     new := "=> true", check := "rule test" },
-  { file := statementFile, old := "  | _ => false\n\ndef killOf"
-    new := "  | _ => true\n\ndef killOf", check := "template" },
-  { file := statementFile, old := "hole) == some lambda"
-    new := "hole) != none", check := "rule kill" },
-  { file := statementFile, old := "(headlines.flatMap fun headline => holes.map (headline, ·)).filterM"
-    new := "Option.toArray <$> (headlines.flatMap fun headline => holes.map (headline, ·)).findM?", check := "rule pending" },
+  { file := statementFile, old := "  | _ => false\n\ndef needsWitness"
+    new := "  | _ => true\n\ndef needsWitness", check := "template" },
+  { file := statementFile, old := "let refutes := (lambdas.getD lambda #[]).map (·.2)"
+    new := "let refutes := (lambdas.fold (fun pairs _ more => pairs ++ more) #[]).map (·.2)", check := "rule kill" },
+  { file := statementFile, old := "(lambdas.getD lambda #[]).map (·.2)"
+    new := "((lambdas.getD lambda #[]).take 1).map (·.2)", check := "rule pending" },
+  { file := statementFile, old := "      let refutes := (lambdas.getD lambda #[]).map (·.2)"
+    new := "      let refutes := ((← headlines.flatMapM fun headline => do let info ← getConstInfo headline; \
+      let mentioned := info.type.getUsedConstants.filter holeSet.contains; mentioned.filterMapM fun hole => \
+      return (← killLambda mentioned info hole).map (·, headline, hole)).filter (·.1 == lambda)).map (·.2)",
+    check := "scale" },
+  { file := statementFile, old := "inEnv (← envOf #[plan.challenge.module]) do"
+    new := "inEnv (← importModules #[{ module := plan.challenge.module }] {}) do", check := "scale" },
   { file := statementFile, old := "binders.anyM fun binder => return (← inferType binder).getUsedConstants.any holes.contains"
     new := "binders.anyM fun _ => return false", check := "rule witness" },
   { file := statementFile, old := "binders.anyM fun binder => return (← inferType binder).getUsedConstants.any holes.contains"
@@ -125,7 +132,7 @@ def mutants : List Mutant := [
     new := "for module in (← getEnv).header.moduleNames.filter (fun _ => false) do", check := "rule statement" },
   { file := statementFile, old := "    if doesIO (← getEnv) type then"
     new := "    if false then", check := "rule statement" },
-  { file := statementFile, old := "    if isHole info || aboutHoles.any (·.name == info.name) then continue"
+  { file := statementFile, old := "    if isHole info || isAboutHoles info then continue"
     new := "    if false then continue", check := "template" },
   { file := statementFile, old := "    if info.isTheorem && killShaped info.type then"
     new := "    if false then", check := "template" },
@@ -135,11 +142,11 @@ def mutants : List Mutant := [
     new := "    else if false then", check := "template" },
   { file := statementFile, old := "    else if !info.isTheorem && info.value?.any (·.hasSorry) then"
     new := "    else if false then", check := "rule statement" },
-  { file := statementFile, old := "    unless kills.any (·.2.any (·.1 == headline)) do"
+  { file := statementFile, old := "    unless covered.contains headline do"
     new := "    unless true do", check := "rule kill" },
   { file := statementFile, old := "(holes.filter (← getConstInfo headline).type.getUsedConstants.contains)[0]!"
     new := "holes[0]!", check := "rule kill" },
-  { file := statementFile, old := "    unless kills.any (·.2.any (·.2 == hole)) do"
+  { file := statementFile, old := "    unless covered.contains hole do"
     new := "    unless true do", check := "rule kill" },
   { file := statementFile, old := "headlines.findM? fun h => return (← getConstInfo h).type.getUsedConstants.contains hole with"
     new := "headlines.findM? fun _ => return false with", check := "rule kill" },
@@ -147,14 +154,14 @@ def mutants : List Mutant := [
     new := "if let some extra := (none : Option Name) then", check := "rule kill" },
   { file := statementFile, old := "!(standardAxioms ++ claims).contains a then"
     new := "!standardAxioms.contains a then", check := "coverage" },
-  { file := statementFile, old := "    if let some what ← nestsHypothesis holes type then"
+  { file := statementFile, old := "    if let some what ← nestsHypothesis holeSet type then"
     new := "    if let some what := (none : Option String) then", check := "rule witness" },
   { file := statementFile, old := "!witnesses.any (·.2.contains headline) then"
     new := "false then", check := "rule witness" },
-  { file := statementFile, old := "    if (← needsWitness holes type) && !witnesses"
+  { file := statementFile, old := "    if (← needsWitness holeSet type) && !witnesses"
     new := "    if !witnesses", check := "template" },
-  { file := statementFile, old := "(witnessTypes.filter (·.2 == info.type)).map (·.1)"
-    new := "((witnessTypes.find? (·.2 == info.type)).map (·.1)).toArray", check := "coverage" },
+  { file := statementFile, old := "(info.name, shown.map (·.1))"
+    new := "(info.name, (shown.take 1).map (·.1))", check := "coverage" },
   { file := statementFile, old := "if let some extra := (← collectAxioms test).find? fun a => !standardAxioms.contains a && !isOwnNativeAxiom test a then"
     new := "if let some extra := (none : Option Name) then", check := "rule test" },
   { file := statementFile, old := "    unless tests.any (·.2 == claim) do"
@@ -191,8 +198,8 @@ def mutants : List Mutant := [
     new := "(read.push (command, false))", check := "rule builds" },
   { file := sourceFile, old := "let agents := plan.modules.filter (isAgent ·.module)"
     new := "let agents := plan.modules", check := "template" },
-  { file := sourceFile, old := "  unsafe enableInitializersExecution\n  let env ← importModules"
-    new := "  let env ← importModules", check := "template" },
+  { file := planFile, old := "  unsafe enableInitializersExecution\n  importModules"
+    new := "  importModules", check := "template" },
   { file := sourceFile, old := "  unsafe enableInitializersExecution\n  let (env, messages) ← processHeaderCore"
     new := "  let (env, messages) ← processHeaderCore", check := "template" },
   { file := sourceFile, old := "if isAgent i.module then { i with module := plan.challenge.module } else i"

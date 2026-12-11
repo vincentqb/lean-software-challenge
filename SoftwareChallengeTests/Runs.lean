@@ -421,4 +421,55 @@ def coverageRun (context : Context) : Check Unit := do
   discard <| step dir lint 0 ["Done: 2 of 2 holes, 13 of 13 headlines, 2 of 2 witnesses"]
   discard <| comparatorIn dir "solver"
 
+def copiedProofs : String := "def fold : Expr → Expr := ConstantFolding.fold
+
+def output (e : Expr) : String := ConstantFolding.output (fold e)
+
+theorem fold_preserves_meaning (env : Nat → Nat) (e : Expr) :
+    eval env (fold e) = eval env e :=
+  ConstantFolding.fold_preserves_meaning env e
+
+theorem fold_closed_literal (e : Expr) (h : closed e = true) : ∃ n, fold e = .lit n :=
+  ConstantFolding.fold_closed_literal e h
+
+theorem fold_normalizes (e : Expr) : normal (fold e) = true :=
+  ConstantFolding.fold_normalizes e
+
+theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=
+  ConstantFolding.fold_idempotent e
+
+theorem fold_keeps_literal (n m : Nat) (h : fold (.lit n) = .lit m) : m = n :=
+  ConstantFolding.fold_keeps_literal n m h
+
+theorem output_correct (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
+  simp only [output, fold, ConstantFolding.output_correct, ConstantFolding.fold_preserves_meaning]
+
+theorem fold_keeps_literal_applies : ∃ n m, fold (.lit n) = .lit m :=
+  ConstantFolding.fold_keeps_literal_applies
+
+"
+
+def copied (count : Nat) (text : String) : String :=
+  String.join ((List.range count).map fun index => s!"namespace Copy{index}\n\n{text}end Copy{index}\n\n")
+
+def killedFiveTimes (block : String) : String :=
+  "\n\n".intercalate ((block.splitOn "\n\n").flatMap fun chunk =>
+    let name := ((chunk.splitOn " ")[1]?).getD ""
+    if chunk.startsWith "theorem " && chunk.contains "kill " then
+      chunk :: (List.range 4).map fun index => chunk.replace name s!"{name}_{index}"
+    else [chunk])
+
+def scaleRun (context : Context) : Check Unit := do
+  let dir := context.dir "scale"
+  let tests := "theorem addAgrees_beyond_64_bits"
+  let text ← IO.FS.readFile (context.lsc / "Examples" / "ConstantFolding" / challenge)
+  let block := "def fold : Expr" ++ ((((text.splitOn "def fold : Expr").getD 1 "").splitOn tests).headD "")
+  let call := "IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
+  templateCopy context.lsc dir [.replace challenge tests (copied 149 (killedFiveTimes block) ++ tests),
+    .replace solution "end ConstantFolding" (copied 149 copiedProofs ++ "end ConstantFolding"),
+    .replace "Main.lean" call ("do\n  " ++ call ++ String.join ((List.range 149).map fun index =>
+      s!"\n  IO.println (ConstantFolding.Copy{index}.output (.add (.lit 2) (.lit 3)))"))]
+  discard <| step dir #["build"] 0 []
+  discard <| step dir lint 0 ["Done: 300 of 300 holes, 900 of 900 headlines, 150 of 150 witnesses"]
+
 end SoftwareChallengeTests

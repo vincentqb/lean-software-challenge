@@ -94,12 +94,7 @@ def killShaped : Expr → Bool
   | .app (.const ``Not _) (.app (.lam ..) _) => true
   | _ => false
 
-def killOf (holes headlines : Array Name) (type : Expr) : MetaM (Array (Name × Name)) := do
-  let .app _ (.app lambda _) := type | return #[]
-  (headlines.flatMap fun headline => holes.map (headline, ·)).filterM fun (headline, hole) => do
-    return (← killLambda holes (← getConstInfo headline) hole) == some lambda
-
-def needsWitness (holes : Array Name) (headline : Expr) : MetaM Bool :=
+def needsWitness (holes : NameSet) (headline : Expr) : MetaM Bool :=
   hypothesesOf headline fun binders =>
     binders.anyM fun binder => return (← inferType binder).getUsedConstants.any holes.contains
 
@@ -119,7 +114,7 @@ def unsupported (env : Environment) (aboutHole : Expr → Bool) (sub : Expr) : O
     else none
   | _, none => none
 
-def nestsHypothesis (holes : Array Name) (headline : Expr) : MetaM (Option String) :=
+def nestsHypothesis (holes : NameSet) (headline : Expr) : MetaM (Option String) :=
   forallTelescopeReducing headline fun _ conclusion => do
     let aboutHole := fun (type : Expr) => type.getUsedConstants.any holes.contains
     let env ← getEnv
@@ -150,12 +145,16 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
   let problem := problemAt plan
   let written ← writtenIn plan.challenge.module
   let holes := (written.filter isHole).map (·.name)
-  let aboutHoles := written.filter fun info => info.isTheorem && info.type.getUsedConstants.any holes.contains
-  let witnessTypes ← aboutHoles.filterMapM fun info => return (← witnessOf info.type).map (info.name, ·)
-  let witnesses := aboutHoles.filterMap fun info =>
-    let shown := (witnessTypes.filter (·.2 == info.type)).map (·.1)
-    if shown.isEmpty then none else some (info.name, shown)
-  let headlines := (aboutHoles.filter fun info => !witnesses.any (·.1 == info.name)).map (·.name)
+  let holeSet := NameSet.ofArray holes
+  let isAboutHoles := fun (info : ConstantInfo) => info.isTheorem && info.type.getUsedConstants.any holeSet.contains
+  let aboutHoles := written.filter isAboutHoles
+  let shownBy := (← aboutHoles.filterMapM fun info => return (← witnessOf info.type).map (info.name, ·)).groupByKey (·.2)
+  let witnesses := aboutHoles.filterMap fun info => (shownBy.get? info.type).map fun shown => (info.name, shown.map (·.1))
+  let headlines := (aboutHoles.filter fun info => !shownBy.contains info.type).map (·.name)
+  let lambdas := (← headlines.flatMapM fun headline => do
+    let info ← getConstInfo headline
+    let mentioned := info.type.getUsedConstants.filter holeSet.contains
+    mentioned.filterMapM fun hole => return (← killLambda mentioned info hole).map (·, headline, hole)).groupByKey (·.1)
   let mut kills : Array (Name × Array (Name × Name)) := #[]
   let mut tests := #[]
   let mut problems := worldProblems
@@ -171,9 +170,10 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         do IO" "so the program may do what no headline states, such as run other programs"
         s!"State {hole} as a function to data, and do the IO in Main")
   for info in written do
-    if isHole info || aboutHoles.any (·.name == info.name) then continue
+    if isHole info || isAboutHoles info then continue
     if info.isTheorem && killShaped info.type then
-      let refutes ← killOf holes headlines info.type
+      let .app _ (.app lambda _) := info.type | continue
+      let refutes := (lambdas.getD lambda #[]).map (·.2)
       if refutes.isEmpty then
         problems := problems.push (← problem .kill info.name s!"{info.name} is not `kill t (h := w)` of a headline t \
           and a hole h it mentions" "so it shows no headline rejecting a wrong implementation"
@@ -193,13 +193,14 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
       problems := problems.push (← problem .statement info.name s!"{info.name} is not a hole, a headline, a kill, a \
         witness or a test" "so Challenge.lean holds code or facts that no check reads"
         "Move it to an owned module that Challenge.lean imports")
+  let covered := NameSet.ofArray (kills.flatMap (·.2.flatMap fun (headline, hole) => #[headline, hole]))
   for headline in headlines do
-    unless kills.any (·.2.any (·.1 == headline)) do
+    unless covered.contains headline do
       let hole := (holes.filter (← getConstInfo headline).type.getUsedConstants.contains)[0]!
       problems := problems.push (← problem .kill headline s!"headline {headline} has no kill"
         "so nothing shows that it rejects a wrong implementation" (killFix headline hole))
   for hole in holes do
-    unless kills.any (·.2.any (·.2 == hole)) do
+    unless covered.contains hole do
       let fix ← match ← headlines.findM? fun h => return (← getConstInfo h).type.getUsedConstants.contains hole with
         | some headline => pure (killFix headline hole)
         | none => pure s!"State a headline about {hole}, with a kill that replaces it"
@@ -218,12 +219,12 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         "Replace it by code that Lean compiles, or restate the headline so that such code breaks it")
   for headline in headlines do
     let type := (← getConstInfo headline).type
-    if let some what ← nestsHypothesis holes type then
+    if let some what ← nestsHypothesis holeSet type then
       problems := problems.push (← problem .witness headline s!"headline {headline} states {what}"
         "so no witness shows that its hypotheses about holes can hold"
         "State each hypothesis about a hole as `(h : …)` before the colon, in a headline of its own if need be, and \
         the conclusion with = ≠ ¬ ∧ ∨ ↔ ∃ ≤ < ≥ > ∈ and inductive predicates that take a hole only as an index")
-    if (← needsWitness holes type) && !witnesses.any (·.2.contains headline) then
+    if (← needsWitness holeSet type) && !witnesses.any (·.2.contains headline) then
       problems := problems.push (← problem .witness headline s!"headline {headline} has no witness"
         "so nothing shows that its hypotheses about a hole can hold"
         s!"Add `theorem {headline.getString!}_applies : witness {headline} := by sorry`")
@@ -246,7 +247,7 @@ def solverConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
     ("permitted_axioms", toJson (standardAxioms ++ challenge.claims))]
 
 def readChallenge (plan : Plan) : IO Challenge := do
-  inEnv (← envOf plan.challenge.module) do
+  inEnv (← envOf #[plan.challenge.module]) do
     let challenge ← Challenge.read plan
     IO.FS.createDirAll plan.stepDir
     IO.FS.writeFile (System.FilePath.mk plan.stepDir / "solver.json") (← solverConfig plan challenge).pretty

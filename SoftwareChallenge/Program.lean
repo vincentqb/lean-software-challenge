@@ -9,7 +9,7 @@ structure Program where
   trusted : NameSet
 
 def Program.load (module : Name) : IO Program := do
-  let env ← envOf module
+  let env ← envOf #[module]
   let lib ← IO.FS.realPath (← getLibDir (← getBuildDir))
   let trusted ← env.header.moduleNames.foldlM (init := {}) fun trusted module => do
     let file ← IO.FS.realPath (← findOLean module)

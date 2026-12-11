@@ -32,8 +32,7 @@ partial def readCommands (input : Parser.InputContext) (parser : Parser.ModulePa
 
 def builtProblems (plan : Plan) : IO (Array Problem) := do
   let agents := plan.modules.filter (isAgent ·.module)
-  unsafe enableInitializersExecution
-  let env ← importModules (agents.map ({ module := ·.module })) {} (loadExts := true)
+  let env ← envOf (agents.map (·.module))
   agents.flatMapM fun source => do
     let input := Parser.mkInputContext (← IO.FS.readFile source.file) source.file
     let (header, parser, _) ← Parser.parseHeader input

@@ -40,7 +40,7 @@ def ctorName (kind : InductiveVal) (index : Nat) : String := (kind.ctors[index]?
 def checks (rule claim : InductiveVal) : Array (String × (Context → Check String)) :=
   let quiet := fun (check : Context → Check Unit) (context : Context) => do check context; return ""
   #[("grade", gradeRun), ("template", templateRun), ("coverage", quiet coverageRun),
-    ("grade stages", quiet stagesRun)] ++
+    ("grade stages", quiet stagesRun), ("scale", quiet scaleRun)] ++
   fixtures.toArray.map (fun fixture => (s!"rule {ctorName rule fixture.rule.ctorIdx}",
     quiet (fixtureRun · fixture (ctorName rule fixture.rule.ctorIdx)))) ++
   probes.toArray.map fun (probed, probe) => (s!"claim {ctorName claim probed.ctorIdx}", quiet probe)

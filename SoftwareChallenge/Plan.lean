@@ -32,8 +32,9 @@ def isWorld (module : Name) : Bool := module.getRoot == `World
 def Plan.fileOf (plan : Plan) (module : Name) : String :=
   ((plan.modules.find? (·.module == module)).map (·.file)).getD module.toString
 
-def envOf (module : Name) : IO Environment :=
-  importModules #[{ module }] {}
+def envOf (modules : Array Name) : IO Environment := do
+  unsafe enableInitializersExecution
+  importModules (modules.map ({ module := · })) {} (loadExts := true)
 
 def inEnv {α : Type} (env : Environment) (action : MetaM α) : IO α := do
   let (value, _) ← (action.run' {} {}).toIO { fileName := "", fileMap := default } { env }
