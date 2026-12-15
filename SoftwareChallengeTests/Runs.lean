@@ -426,9 +426,9 @@ def scaleRun (context : Context) : Check Unit := do
   let tests := "theorem addAgrees_beyond_64_bits"
   let text ← IO.FS.readFile (context.lsc / "Examples" / "ConstantFolding" / challenge)
   let block := "def fold : Expr" ++ ((((text.splitOn "def fold : Expr").getD 1 "").splitOn tests).headD "")
-  templateCopy context.lsc dir [.replace challenge tests (String.join ((List.range 149).map fun index =>
+  templateCopy context.lsc dir [.replace challenge tests (String.join ((List.range 299).map fun index =>
     s!"namespace Copy{index}\n\n{block}end Copy{index}\n\n") ++ tests)]
   discard <| step dir #["build"] 0 []
-  discard <| step dir lint 2 ["Done: 2 of 300 holes, 6 of 900 headlines, 1 of 150 witnesses"]
+  discard <| step dir lint 2 ["Done: 2 of 600 holes, 6 of 1800 headlines, 1 of 300 witnesses"]
 
 end SoftwareChallengeTests
