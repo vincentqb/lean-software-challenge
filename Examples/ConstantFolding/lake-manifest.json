@@ -5,7 +5,7 @@
    "type": "git",
    "subDir": null,
    "scope": "",
-   "rev": "de6b9fa5becde0de3909ed5530d3bcd4cf7651ce",
+   "rev": "38442e7fd544e00571b5704032724f4c6c91bcd0",
    "name": "software_challenge",
    "manifestFile": "lake-manifest.json",
    "inputRev": "main",
