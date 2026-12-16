@@ -213,7 +213,8 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         "so nothing proves that its headline rejects the wrong implementation"
         "Prove it, from the standard axioms and the world claims alone")
     let .app _ (.app _ wrong) := (← getConstInfo refuted).type | continue
-    if let some used := wrong.getUsedConstants.find? fun c => c == ``Classical.choice || isNoncomputable env c then
+    if let some used := wrong.getUsedConstants.find? fun c => c == ``Classical.choice || isNoncomputable env c &&
+        ((Compiler.CSimp.ext.getState env).map.find? c).all (isNoncomputable env ·.toDeclName) then
       problems := problems.push (← problem .kill refuted s!"kill {refuted} replaces a hole by code that uses {used}, \
         which Lean does not compile" "so it shows no program that the headline rejects"
         "Replace it by code that Lean compiles, or restate the headline so that such code breaks it")

@@ -79,6 +79,11 @@ def programOf (pkg : Package) : FetchM Lake.Module := do
   unless unlisted.isEmpty do error s!"{pkg.relConfigFile}: {", ".intercalate unlisted.toList}, so native code enters \
     the build or the program outside World, where no world claim describes it. Delete them, and link native code only \
     by `moreLinkObjs` of lean_lib World, as Examples/ConstantFolding does, then run `lake lint`."
+  let cached ← (← getWorkspace).packages.filterM (·.isArtifactCacheWritable)
+  unless cached.isEmpty do error s!"{pkg.relConfigFile}: Lake writes its artifact cache for \
+    {", ".intercalate (cached.map (·.baseName.toString)).toList}, so the comparator's sandbox cannot build them and \
+    grade cannot judge the solution. Delete `enableArtifactCache := true` from lakefile.lean, unset \
+    LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."
   let #[exe] := pkg.leanExes | error s!"{pkg.relConfigFile}: package {pkg.baseName} has {pkg.leanExes.size} lean_exe \
     targets, so no one program runs the holes. Declare exactly one, `lean_exe «{pkg.baseName}» where root := `Main`, \
     as Examples/ConstantFolding does, then run `lake lint`."

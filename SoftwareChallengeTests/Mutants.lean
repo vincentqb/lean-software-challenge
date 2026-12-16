@@ -178,16 +178,86 @@ def mutants : List Mutant := [
     new := "isNoncomputable env c", check := "rule kill" },
   { file := statementFile, old := "c == ``Classical.choice || isNoncomputable env c"
     new := "c == ``Classical.choice", check := "rule kill" },
-  { file := sourceFile, old := "if stx.isToken \"meta\" then some \"meta\""
-    new := "if false then some \"meta\"", check := "rule builds" },
-  { file := sourceFile, old := "else if stx.isIdent && stx.getId == `compiler.checkMeta then"
-    new := "else if false then", check := "rule builds" },
-  { file := sourceFile, old := "(``Parser.Command.eval, \"#eval\"), "
-    new := "", check := "rule builds" },
-  { file := sourceFile, old := "(``Parser.Tactic.runTac, \"run_tac\"), "
-    new := "", check := "rule builds" },
-  { file := sourceFile, old := ",\n  (``Parser.Command.mixfix, \"infix\")]"
+  { file := statementFile, old := " &&\n        ((Compiler.CSimp.ext.getState env).map.find? c).all (isNoncomputable env ·.toDeclName)"
+    new := "", check := "coverage" },
+  { file := statementFile, old := "(isNoncomputable env ·.toDeclName)"
+    new := "(fun _ => false)", check := "rule kill" },
+  { file := sourceFile, old := "#[``Parser.Module.header, ``Parser.Command.declaration,"
+    new := "#[``Parser.Command.declaration,", check := "template" },
+  { file := sourceFile, old := "``Parser.Module.header, ``Parser.Command.declaration,"
+    new := "``Parser.Module.header,", check := "template" },
+  { file := sourceFile, old := " ``Parser.Command.moduleDoc,\n"
+    new := "\n", check := "coverage" },
+  { file := sourceFile, old := "\n  ``Parser.Command.namespace, ``Parser.Command.section,"
+    new := "\n  ``Parser.Command.section,", check := "template" },
+  { file := sourceFile, old := "``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,"
+    new := "``Parser.Command.end, ``Parser.Command.open,", check := "template" },
+  { file := sourceFile, old := "``Parser.Command.section, ``Parser.Command.end, "
+    new := "``Parser.Command.section, ", check := "template" },
+  { file := sourceFile, old := "``Parser.Command.end, ``Parser.Command.open,\n"
+    new := "``Parser.Command.end,\n", check := "coverage" },
+  { file := sourceFile, old := "\n  ``Parser.Command.variable, "
+    new := "\n  ", check := "coverage" },
+  { file := sourceFile, old := "``Parser.Command.universe, "
+    new := "", check := "coverage" },
+  { file := sourceFile, old := "``Parser.Command.include, "
+    new := "", check := "coverage" },
+  { file := sourceFile, old := " ``Parser.Command.attribute,\n"
+    new := "\n", check := "coverage" },
+  { file := sourceFile, old := ",\n  ``Parser.Command.set_option]"
+    new := "]", check := "coverage" },
+  { file := sourceFile, old := "#[`simp, `expose, `inline, `noinline, `specialize]"
+    new := "#[`expose, `inline, `noinline, `specialize]", check := "coverage" },
+  { file := sourceFile, old := "`simp, `expose, `inline"
+    new := "`simp, `inline", check := "template" },
+  { file := sourceFile, old := "`expose, `inline, `noinline"
+    new := "`expose, `noinline", check := "coverage" },
+  { file := sourceFile, old := "`inline, `noinline, `specialize]"
+    new := "`inline, `specialize]", check := "coverage" },
+  { file := sourceFile, old := ", `specialize]"
+    new := "]", check := "coverage" },
+  { file := sourceFile, old := "#[`maxRecDepth, `maxHeartbeats, "
+    new := "#[`maxHeartbeats, ", check := "coverage" },
+  { file := sourceFile, old := "`maxRecDepth, `maxHeartbeats, "
+    new := "`maxRecDepth, ", check := "coverage" },
+  { file := sourceFile, old := ", `linter.unusedVariables]"
+    new := "]", check := "coverage" },
+  { file := sourceFile, old := "#[\"meta\", \"unsafe\", "
+    new := "#[\"unsafe\", ", check := "rule builds" },
+  { file := sourceFile, old := "\"meta\", \"unsafe\", \"include_str\""
+    new := "\"meta\", \"include_str\"", check := "rule builds" },
+  { file := sourceFile, old := "\"unsafe\", \"include_str\", \"by_elab\""
+    new := "\"unsafe\", \"by_elab\"", check := "rule builds" },
+  { file := sourceFile, old := "\"include_str\", \"by_elab\", \"run_tac\"]"
+    new := "\"include_str\", \"run_tac\"]", check := "rule builds" },
+  { file := sourceFile, old := ", \"run_tac\"]"
     new := "]", check := "rule builds" },
+  { file := sourceFile, old := "[``Parser.Command.docComment, ``Parser.Term.attrKind]"
+    new := "[``Parser.Term.attrKind]", check := "rule builds" },
+  { file := sourceFile, old := "[``Parser.Command.docComment, ``Parser.Term.attrKind]"
+    new := "[``Parser.Command.docComment]", check := "rule builds" },
+  { file := sourceFile, old := "#[stx[0], stx[2]].findSome? unsupportedCommand"
+    new := "#[stx[2]].findSome? unsupportedCommand", check := "rule builds" },
+  { file := sourceFile, old := "#[stx[0], stx[2]].findSome? unsupportedCommand"
+    new := "#[stx[0]].findSome? unsupportedCommand", check := "rule builds" },
+  { file := sourceFile, old := "  if stx.isOfKind ``Parser.Command.in then #[stx[0], stx[2]].findSome? unsupportedCommand\n  else "
+    new := "  ", check := "coverage" },
+  { file := sourceFile, old := "then stx[1].getArgs.findSome? unsupportedCommand"
+    new := "then none", check := "rule builds" },
+  { file := sourceFile, old := "  else if stx.isOfKind ``Parser.Command.mutual then stx[1].getArgs.findSome? unsupportedCommand\n"
+    new := "", check := "coverage" },
+  { file := sourceFile, old := "else if commands.contains stx.getKind then none else some stx"
+    new := "else none", check := "rule builds" },
+  { file := sourceFile, old := "if head.isIdent then head.getId else Name.mkSimple head.getAtomVal"
+    new := "Name.mkSimple head.getAtomVal", check := "template" },
+  { file := sourceFile, old := "if head.isIdent then head.getId else Name.mkSimple head.getAtomVal"
+    new := "head.getId", check := "coverage" },
+  { file := sourceFile, old := "stx.isOfKind ``Parser.Term.attrInstance && !attributes.contains (attributeOf stx)"
+    new := "false", check := "rule builds" },
+  { file := sourceFile, old := "stx[0].isToken \"set_option\" && !options.contains stx[1].getId"
+    new := "false", check := "rule builds" },
+  { file := sourceFile, old := "(Command.mkState env) #[(header, false)]"
+    new := "(Command.mkState env) #[]", check := "rule builds" },
   { file := sourceFile, old := "#[``Parser.Command.namespace, ``Parser.Command.end"
     new := "#[``Parser.Command.end", check := "coverage" },
   { file := sourceFile, old := "``Parser.Command.end, ``Parser.Command.open]"
@@ -290,6 +360,8 @@ def mutants : List Mutant := [
     new := "let errors := runs", check := "rule runs" },
   { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"
     new := "return if !pending.isEmpty then 2 else if !errors.isEmpty then 1 else 0", check := "rule runs" },
+  { file := lakeFile, old := "  unless cached.isEmpty do error"
+    new := "  unless true do error", check := "template" },
   { file := lakeFile, old := "  unless exe.root.name == `Main do error"
     new := "  unless true do error", check := "template" },
   { file := lakeFile, old := "let step := if args == [\"statement\"] then \"statement\" else \"lint\""

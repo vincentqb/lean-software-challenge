@@ -75,7 +75,12 @@ def refusedInTemplate : List (List Edit × List String) := [
       sets moreLeanArgs, lean_lib ConstantFolding sets weakLeanArgs, lean_lib ConstantFolding sets moreLeancArgs, lean_lib \
       ConstantFolding sets weakLeancArgs, lean_lib ConstantFolding sets precompileImports, lean_lib ConstantFolding sets \
       precompileModules, lean_exe constant_folding sets moreLinkArgs, package constant_folding sets moreLinkArgs, \
-      extern_lib extra links a library, so native code enters the build or the program outside World"])]
+      extern_lib extra links a library, so native code enters the build or the program outside World"]),
+  ([.replace "lakefile.lean" "  leanOptions := #[⟨`autoImplicit, false⟩]\n" "  leanOptions := #[⟨`autoImplicit, false⟩]\n  \
+      enableArtifactCache := true\n"],
+    ["lakefile.lean: Lake writes its artifact cache for constant_folding, software_challenge, so the comparator's \
+      sandbox cannot build them and grade cannot judge the solution. Delete `enableArtifactCache := true` from \
+      lakefile.lean, unset LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."])]
 
 def templateRun (context : Context) : Check String := do
   let dir := context.dir "template"
@@ -251,9 +256,39 @@ def scopedUse : String := "module
 
 public import Solution.Output
 
+/-!
+The forms that the agent's files may use.
+-/
+
 public section
 
+universe u
+
 namespace Other
+
+variable {α : Type u}
+
+@[inline] def first (default : α) : List α → α
+  | [] => default
+  | a :: _ => a
+
+@[noinline] def second (default : α) (xs : List α) : α := first default (xs.drop 1)
+
+@[specialize] def twice (f : α → α) (a : α) : α := f (f a)
+
+section Included
+
+variable (bound : Nat) (positive : bound > 0)
+
+include positive in
+theorem bound_ne_zero : bound ≠ 0 := by omega
+
+end Included
+
+set_option maxRecDepth 1000 in
+set_option maxHeartbeats 400000 in
+set_option linter.unusedVariables false in
+def ignores (n : Nat) : Nat := 0
 
 end Other
 
@@ -264,6 +299,10 @@ section
 end
 
 @[simp ↓ high] theorem spec_two_lt : spec 2 < (List.range 5).length := by simp [spec]
+
+theorem spec_zero : spec 0 = 1 := rfl
+
+attribute [scoped simp] spec_zero
 
 theorem eval_brackets : ⟦.lit 1⟧ = 1 := rfl
 
@@ -346,6 +385,11 @@ theorem fold_keeps_literals_rejects_zero : kill fold_keeps_literals (fold := fun
 
 theorem fold_keeps_literals_applies : witness fold_keeps_literals := by
   sorry
+
+theorem fold_preserves_meaning_rejects_length :
+    kill fold_preserves_meaning (fold := fun e => Expr.lit (List.length [e])) := by
+  intro h
+  exact absurd (h (fun _ => 0) (.lit 0)) (by decide)
 
 theorem fold_native (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
   sorry

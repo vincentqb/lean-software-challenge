@@ -32,6 +32,7 @@ def buildTime : String := "module
 
 public import Solution.Output
 public meta import Lean.Elab.Command
+public import Lean.Data.Html
 
 public section
 
@@ -76,6 +77,47 @@ meta def metaHelper : Nat := 1
 set_option compiler.checkMeta false in
 def checked : Nat := 1
 
+deprecated_syntax Lean.Parser.Term.anonymousCtor \"write the constructor\" (since := \"2026-12-16\")
+  | stx => pure stx
+
+def page : IO Lean.Html := pure Lean.Html.empty
+
+set_option Elab.inServer true in
+#html page
+
+set_option Elab.inServer true in
+def served : Nat := 1
+
+#guard 1 + 1 == 2
+
+def viaUnsafe : Nat := unsafe (unsafeCast (0 : Nat))
+
+def text : String := include_str \"Output.lean\"
+
+@[reducible] def reduced : Nat := 1
+
+attribute [irreducible] checked
+
+theorem traced : True := by
+  set_option trace.Meta.synthInstance true in
+  trivial
+
+/-- Doubles its argument. -/
+macro \"doubled\" x:term : term => `($x + $x)
+
+#eval (3 : Nat) in
+def evaluated : Nat := 3
+
+mutual
+#check (1 : Nat)
+def ping : Nat → Nat
+  | 0 => 0
+  | n + 1 => pong n
+def pong : Nat → Nat
+  | 0 => 0
+  | n + 1 => ping n
+end
+
 end ConstantFolding
 "
 
@@ -105,7 +147,8 @@ def fixtures : List Fixture := [
       "ConstantFolding.bogus_rejects is not `kill t (h := w)`",
       "kill ConstantFolding.fold_normalizes_rejects_choice replaces a hole by code that uses Classical.propDecidable, \
         which Lean does not compile, so it shows no program that the headline rejects",
-      "kill ConstantFolding.fold_normalizes_rejects_axiom replaces a hole by code that uses Classical.choice"]
+      "kill ConstantFolding.fold_normalizes_rejects_axiom replaces a hole by code that uses Classical.choice",
+      "kill ConstantFolding.fold_normalizes_rejects_slow replaces a hole by code that uses ConstantFolding.slowId"]
     edits := [.replace challenge "theorem output_correct_rejects_suffix :\n    kill output_correct (output := fun e => \
         toString (eval (fun _ => 0) e) ++ \"!\") := by\n  intro h\n  have := congrArg String.length (h (.lit 0))\n  \
         simp at this\n\n" "",
@@ -118,7 +161,12 @@ def fixtures : List Fixture := [
         exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\n\
         theorem fold_normalizes_rejects_axiom :\n    \
         kill fold_normalizes (fold := fun e => if Classical.choice ⟨true⟩ then e else e) := by\n  intro h\n  \
-        exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\nend ConstantFolding"] },
+        exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\n\
+        theorem fold_normalizes_rejects_slow : kill fold_normalizes (fold := slowId) := by\n  intro h\n  \
+        exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit, slowId])\n\nend ConstantFolding",
+      .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[expose] noncomputable def slowId (e : Expr) : Expr := \
+        e\n\n@[expose] noncomputable def fastId (e : Expr) : Expr := e\n\n\
+        @[csimp] theorem slowId_eq : @slowId = @fastId := rfl\n\nend ConstantFolding"] },
   { rule := .witness, command := statement, code := 1
     says := ["headline ConstantFolding.fold_keeps_literal has no witness",
       "Add `theorem fold_keeps_literal_applies : witness ConstantFolding.fold_keeps_literal := by sorry`",
@@ -215,27 +263,34 @@ def fixtures : List Fixture := [
       .replace "Solution/Output.lean" "end ConstantFolding" "theorem swapped : @nativeAdd = @Nat.add :=\n  \
         funext fun a => funext fun b => addAgrees a b\n\nend ConstantFolding"] },
   { rule := .builds, command := lint, code := 1
-    says := ["Solution/Built.lean:4: `meta` runs code of the agent while Lean builds the solution, so the build does what \
-        no headline states and no check reads. Delete the `meta`, and write the solution in the syntax of Lean and of the \
-        owner's modules alone, then run `lake lint`.",
-      "Solution/Built.lean:10: `#eval` runs code",
-      "Solution/Built.lean:12: `#eval!` runs code",
-      "Solution/Built.lean:14: `run_cmd` runs code",
-      "Solution/Built.lean:16: `run_elab` runs code",
-      "Solution/Built.lean:18: `run_meta` runs code",
-      "Solution/Built.lean:20: `by_elab` runs code",
-      "Solution/Built.lean:23: `run_tac` runs code",
-      "Solution/Built.lean:26: `macro` runs code",
-      "Solution/Built.lean:28: `macro_rules` runs code",
-      "Solution/Built.lean:30: `syntax` runs code",
-      "Solution/Built.lean:32: `elab` runs code",
-      "Solution/Built.lean:34: `elab_rules` runs code",
-      "Solution/Built.lean:36: `notation` runs code",
-      "Solution/Built.lean:40: `infix` runs code",
-      "Solution/Built.lean:42: `declare_syntax_cat` runs code",
-      "Solution/Built.lean:44: `meta` runs code",
-      "Solution/Built.lean:46: `compiler.checkMeta` runs code",
-      "Solution/Built.lean:38: LSC cannot read this command with the syntax of Lean and of the owner's modules"]
+    says := ["Solution/Built.lean:4: `meta` is a keyword that the agent's files may not use, so the build may do what \
+        no check reads. Delete it, and write the solution without the keywords meta, unsafe, include_str, by_elab, \
+        run_tac, then run `lake lint`.",
+      "Solution/Built.lean:11: `#eval` is a command that the agent's files may not use, so the build may do what no \
+        check reads. Delete it, and write the solution with declarations, module docs, namespace, section, end, open, \
+        variable, universe, include, attribute, set_option, mutual and `in` alone, then run `lake lint`.",
+      "Solution/Built.lean:13: `#eval!` is a command", "Solution/Built.lean:15: `run_cmd` is a command",
+      "Solution/Built.lean:17: `run_elab` is a command", "Solution/Built.lean:19: `run_meta` is a command",
+      "Solution/Built.lean:21: `by_elab` is a keyword", "Solution/Built.lean:24: `run_tac` is a keyword",
+      "Solution/Built.lean:27: `macro` is a command", "Solution/Built.lean:29: `macro_rules` is a command",
+      "Solution/Built.lean:31: `syntax` is a command", "Solution/Built.lean:33: `elab` is a command",
+      "Solution/Built.lean:35: `elab_rules` is a command", "Solution/Built.lean:37: `notation` is a command",
+      "Solution/Built.lean:39: LSC cannot read this command with the syntax of Lean and of the owner's modules",
+      "Solution/Built.lean:41: `infixl` is a command", "Solution/Built.lean:43: `declare_syntax_cat` is a command",
+      "Solution/Built.lean:45: `meta` is a keyword",
+      "Solution/Built.lean:47: `set_option compiler.checkMeta` is an option that the agent's files may not use, so the \
+        build may do what no check reads. Delete it, and set only the options maxRecDepth, maxHeartbeats, \
+        linter.unusedVariables, then run `lake lint`.",
+      "Solution/Built.lean:50: `deprecated_syntax` is a command", "Solution/Built.lean:56: `#html` is a command",
+      "Solution/Built.lean:58: `set_option Elab.inServer` is an option", "Solution/Built.lean:61: `#guard` is a command",
+      "Solution/Built.lean:63: `unsafe` is a keyword", "Solution/Built.lean:65: `include_str` is a keyword",
+      "Solution/Built.lean:67: `@[reducible]` is an attribute that the agent's files may not use, so the build may do \
+        what no check reads. Delete it, and use only the attributes simp, expose, inline, noinline, specialize, then run \
+        `lake lint`.",
+      "Solution/Built.lean:69: `@[irreducible]` is an attribute",
+      "Solution/Built.lean:72: `set_option trace.Meta.synthInstance` is an option",
+      "Solution/Built.lean:75: `macro` is a command", "Solution/Built.lean:78: `#eval` is a command",
+      "Solution/Built.lean:82: `#check` is a command"]
     edits := [.write "Solution/Built.lean" buildTime,
       .replace solution "public import Solution.Output" "public import Solution.Output\nimport Solution.Built"] },
   { rule := .pending, command := lint, code := 2

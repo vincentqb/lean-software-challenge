@@ -4,17 +4,43 @@ namespace SoftwareChallenge
 
 open Lean Elab Meta
 
-def buildTime : Array (Name × String) := #[(``Parser.Command.eval, "#eval"), (``Parser.Command.evalBang, "#eval!"),
-  (``runCmd, "run_cmd"), (``runElab, "run_elab"), (``runMeta, "run_meta"), (``byElab, "by_elab"),
-  (``Parser.Tactic.runTac, "run_tac"), (``Parser.Command.elab, "elab"), (``Parser.Command.elab_rules, "elab_rules"),
-  (``Parser.Command.macro, "macro"), (``Parser.Command.macro_rules, "macro_rules"), (``Parser.Command.syntax, "syntax"),
-  (``Parser.Command.syntaxCat, "declare_syntax_cat"), (``Parser.Command.notation, "notation"),
-  (``Parser.Command.mixfix, "infix")]
+def commands : Array Name := #[``Parser.Module.header, ``Parser.Command.declaration, ``Parser.Command.moduleDoc,
+  ``Parser.Command.namespace, ``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,
+  ``Parser.Command.variable, ``Parser.Command.universe, ``Parser.Command.include, ``Parser.Command.attribute,
+  ``Parser.Command.set_option]
 
-def builtWith (stx : Syntax) : Option String :=
-  if stx.isToken "meta" then some "meta"
-  else if stx.isIdent && stx.getId == `compiler.checkMeta then some "compiler.checkMeta"
-  else (buildTime.find? (·.1 == stx.getKind)).map (·.2)
+def attributes : Array Name := #[`simp, `expose, `inline, `noinline, `specialize]
+
+def options : Array Name := #[`maxRecDepth, `maxHeartbeats, `linter.unusedVariables]
+
+def keywords : Array String := #["meta", "unsafe", "include_str", "by_elab", "run_tac"]
+
+partial def keyword : Syntax → Option String
+  | .atom _ value => some value
+  | .node _ kind args => if [``Parser.Command.docComment, ``Parser.Term.attrKind].contains kind
+    then none else args.findSome? keyword
+  | _ => none
+
+partial def unsupportedCommand (stx : Syntax) : Option Syntax :=
+  if stx.isOfKind ``Parser.Command.in then #[stx[0], stx[2]].findSome? unsupportedCommand
+  else if stx.isOfKind ``Parser.Command.mutual then stx[1].getArgs.findSome? unsupportedCommand
+  else if commands.contains stx.getKind then none else some stx
+
+def attributeOf (stx : Syntax) : Name :=
+  (stx[1].getHead?.map fun head => if head.isIdent then head.getId else Name.mkSimple head.getAtomVal).getD .anonymous
+
+def unbuilt (command : Syntax) : Option (Syntax × String × String) :=
+  let listed := fun (names : Array Name) => ", ".intercalate (names.toList.map toString)
+  if let some found := command.find? fun stx => keywords.any stx.isToken then
+    some (found, s!"`{found.getAtomVal}` is a keyword", s!"write the solution without the keywords {", ".intercalate keywords.toList}")
+  else if let some found := unsupportedCommand command then
+    some (found, s!"`{(keyword found).getD ""}` is a command", "write the solution with declarations, module docs, \
+      namespace, section, end, open, variable, universe, include, attribute, set_option, mutual and `in` alone")
+  else if let some found := command.find? fun stx =>
+      stx.isOfKind ``Parser.Term.attrInstance && !attributes.contains (attributeOf stx) then
+    some (found, s!"`@[{attributeOf found}]` is an attribute", s!"use only the attributes {listed attributes}")
+  else (command.find? fun stx => stx[0].isToken "set_option" && !options.contains stx[1].getId).map fun found =>
+    (found, s!"`set_option {found[1].getId}` is an option", s!"set only the options {listed options}")
 
 def scoping : Array Name := #[``Parser.Command.namespace, ``Parser.Command.end, ``Parser.Command.open]
 
@@ -37,18 +63,14 @@ def builtProblems (plan : Plan) : IO (Array Problem) := do
     let input := Parser.mkInputContext (← IO.FS.readFile source.file) source.file
     let (header, parser, _) ← Parser.parseHeader input
     let read ← readCommands input parser (Command.mkState env) #[(header, false)]
-    return read.filterMap fun (command, broken) =>
-      let found := (command.find? (builtWith · |>.isSome)).getD command
+    return read.filterMap fun (command, broken) => do
+      let (found, what, why, fix) ← if broken then some (command, "LSC cannot read this command with the syntax of Lean \
+        and of the owner's modules", "so it cannot tell whether code of the agent runs while Lean builds",
+        "Write it in the syntax of Lean and of the owner's modules alone")
+        else (unbuilt command).map fun (found, what, fix) => (found, s!"{what} that the agent's files may not use",
+          "so the build may do what no check reads", s!"Delete it, and {fix}")
       let place := s!"{source.file}:{(input.fileMap.toPosition (found.getPos?.getD 0)).line}"
-      let problem := fun (what why fix : String) => some { rule := .builds, place, what, why, fix, next := "lake lint" }
-      match broken, builtWith found with
-      | true, _ => problem "LSC cannot read this command with the syntax of Lean and of the owner's modules"
-        "so it cannot tell whether code of the agent runs while Lean builds"
-        "Write it in the syntax of Lean and of the owner's modules alone"
-      | false, some construct => problem s!"`{construct}` runs code of the agent while Lean builds the solution"
-        "so the build does what no headline states and no check reads"
-        s!"Delete the `{construct}`, and write the solution in the syntax of Lean and of the owner's modules alone"
-      | false, none => none
+      return { rule := .builds, place, what, why, fix, next := "lake lint" }
 
 def erased (e : Expr) : MetaM Expr :=
   transform e (pre := fun e => do
