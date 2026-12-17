@@ -27,6 +27,13 @@ def killLambda (holes : Array Name) (headline : ConstantInfo) (hole : Name) : Me
     let unknown ← others.foldrM (init := body) fun other body => do mkAppM ``Exists #[← mkLambdaFVars #[other] body]
     some <$> mkLambdaFVars #[variables[index]!] unknown
 
+def moduleOf (env : Environment) (name : Name) : Name :=
+  ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
+
+def isWorld (module : Name) : Bool := module.getRoot == `World
+
+def isWorldClass (env : Environment) (name : Name) : Bool := isClass env name && isWorld (moduleOf env name)
+
 def holesHere (env : Environment) (statement : Expr) : Array Name :=
   statement.getUsedConstants.filter fun name => (env.find? name).any isHole
 
@@ -40,18 +47,22 @@ syntax (name := killStatement) "kill " ident ppSpace Lean.Parser.Term.namedArgum
     | throwError "{hole} is not a hole that {headline.name} mentions, so no kill replaces it. Name one of \
       {holesHere (← getEnv) headline.type} instead, then run `lake build`."
   let wrong ← elabTermEnsuringType argument[3] lambda.bindingDomain!
-  return mkNot (mkApp lambda (← instantiateMVars wrong))
+  let statement := mkNot (mkApp lambda (← instantiateMVars wrong))
+  return ((headline.type.getUsedConstants.find? (isWorldClass (← getEnv))).map fun world =>
+    .forallE `world (.const world []) statement .instImplicit).getD statement
 
 def hypothesesOf {α : Type} (headline : Expr) (k : Array Expr → MetaM α) : MetaM α :=
   forallTelescopeReducing headline fun binders conclusion => k (if conclusion.isFalse then binders.pop else binders)
 
 def witnessOf (headline : Expr) : MetaM (Option Expr) :=
   hypothesesOf headline fun binders => do
+    let worlds ← binders.filterM fun binder => return (← inferType binder).constName?.any (isWorldClass (← getEnv))
+    let binders := binders.filter (!worlds.contains ·)
     let some last := binders.back? | return none
     let lastType ← inferType last
     let closing ← if ← isProp lastType then pure lastType else mkAppM ``Nonempty #[lastType]
-    some <$> binders.pop.foldrM (init := closing) fun binder body => do
-      mkAppM ``Exists #[← mkLambdaFVars #[binder] body]
+    some <$> mkForallFVars worlds (← binders.pop.foldrM (init := closing) fun binder body => do
+      mkAppM ``Exists #[← mkLambdaFVars #[binder] body])
 
 syntax (name := witnessStatement) "witness " ident : term
 

@@ -87,8 +87,8 @@ def templateRun (context : Context) : Check String := do
   templateCopy context.lsc dir []
   discard <| step dir #["build"] 0 []
   let linted ← step dir lint 0 ["Done: 2 of 2 holes, 6 of 6 headlines, 1 of 1 witnesses",
-    "Assumed: ConstantFolding.addAgrees, tested by ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, \
-      ConstantFolding.addAgrees_carry"]
+    "Assumed by ConstantFolding.output_correct: ConstantFolding.World.addAgrees, tested by \
+      ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry"]
   let compared ← comparatorIn dir "solver"
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   for (edits, says) in refusedInTemplate do
@@ -334,6 +334,9 @@ def coverage : List Edit := [
 
 @[expose] def keepsLiterals (f : Expr → Expr) : Prop := ∀ {n m}, f (.lit n) = .lit m → m = n
 
+class Small (n : Nat) : Prop where
+  small : n < 10
+
 initialize ownerCount : IO.Ref Nat ← IO.mkRef 0
 
 @[expose] def spec (n : Nat) : Nat := n + 1
@@ -391,24 +394,41 @@ theorem fold_preserves_meaning_rejects_length :
   intro h
   exact absurd (h (fun _ => 0) (.lit 0)) (by decide)
 
-theorem fold_native (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
+theorem fold_native [World] (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
   sorry
 
 theorem fold_native_rejects_one : kill fold_native (fold := fun _ => Expr.lit 1) := by
-  intro h
+  intro _ h
   have := h (.lit 0)
-  rw [addAgrees] at this
+  rw [World.addAgrees] at this
   exact absurd this (by decide)
 
-theorem fold_output (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
+theorem fold_native_keeps [World] (n m : Nat) (h : fold (.lit (nativeAdd n 0)) = .lit m) : m = n := by
+  sorry
+
+theorem fold_native_keeps_rejects_zero : kill fold_native_keeps (fold := fun _ => Expr.lit 0) := by
+  intro _ h
+  exact absurd (h 1 0 rfl) (by decide)
+
+theorem fold_native_keeps_applies : witness fold_native_keeps := by
+  sorry
+
+theorem fold_small (n : Nat) [Small n] : fold (.lit n) = .lit n := by
+  sorry
+
+theorem fold_small_rejects_zero : kill fold_small (fold := fun _ => Expr.lit 0) := by
+  intro h
+  cases @h 1 ⟨by decide⟩
+
+theorem fold_output [World] (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
   sorry
 
 theorem fold_output_rejects_empty : kill fold_output (output := fun _ => \"\") := by
-  intro ⟨_, h⟩
+  intro _ ⟨_, h⟩
   exact Nat.repr_ne_empty (h (.lit 0)).symm
 
 theorem fold_output_rejects_seven : kill fold_output (fold := fun _ => Expr.lit 7) := by
-  intro ⟨_, h⟩
+  intro _ ⟨_, h⟩
   have := congrArg String.length ((h (.lit 0)).symm.trans (h (.lit 10)))
   have := (Nat.length_repr_le_iff (n := 10) Nat.one_pos).1 (this ▸ (Nat.length_repr_le_iff Nat.one_pos).2 (by decide))
   simp at this
@@ -444,13 +464,23 @@ theorem fold_vocabulary (e : Expr) (h : closed e = true) :
 
 theorem fold_keeps_literals : keepsLiterals fold := fun h => fold_keeps_literal _ _ h
 
-theorem fold_native (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
-  rw [addAgrees, Nat.zero_add, fold_preserves_meaning]
+theorem fold_native [World] (e : Expr) : eval (fun _ => 0) (fold e) = nativeAdd 0 (eval (fun _ => 0) e) := by
+  rw [World.addAgrees, Nat.zero_add, fold_preserves_meaning]
+
+theorem fold_native_keeps [World] (n m : Nat) (h : fold (.lit (nativeAdd n 0)) = .lit m) : m = n := by
+  rw [World.addAgrees, Nat.add_zero] at h
+  exact fold_keeps_literal _ _ h
+
+theorem fold_native_keeps_applies [World] : ∃ n m, fold (.lit (nativeAdd n 0)) = .lit m :=
+  ⟨0, nativeAdd 0 0, fold_eq_self_of_normal _ rfl⟩
+
+theorem fold_small (n : Nat) [Small n] : fold (.lit n) = .lit n :=
+  fold_eq_self_of_normal _ rfl
 
 theorem fold_keeps_literals_applies : ∃ n m, fold (.lit n) = .lit m :=
   ⟨0, 0, fold_eq_self_of_normal _ rfl⟩
 
-theorem fold_output (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
+theorem fold_output [World] (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
   rw [output_correct, fold_preserves_meaning]
 
 end ConstantFolding"]
@@ -465,7 +495,7 @@ def coverageRun (context : Context) : Check Unit := do
     s!"require «ffi» from \"{ffi}\"\n\nrequire software_challenge from git"])
   discard <| step dir #["update", "ffi"] 0 []
   discard <| step dir #["build"] 0 []
-  discard <| step dir lint 0 ["Done: 2 of 2 holes, 13 of 13 headlines, 2 of 2 witnesses"]
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 15 of 15 headlines, 3 of 3 witnesses"]
   discard <| comparatorIn dir "solver"
 
 def scaleRun (context : Context) : Check Unit := do

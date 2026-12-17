@@ -50,7 +50,8 @@ def lintStep (plan : Plan) : IO UInt32 := do
     s!"{claim}, tested by {", ".intercalate ((challenge.tests.filter (·.2 == claim)).map (toString ·.1)).toList}"
   IO.println ("\n".intercalate (listing "Errors" errors ++ listing "Pending" pending ++
     #[s!"Done: {proved "hole" "holes"}, {proved "headline" "headlines"}, {proved "witness" "witnesses"}"] ++
-    (if assumed.isEmpty then #[] else #["Assumed: " ++ "; ".intercalate assumed.toList])).toList)
+    (if challenge.assuming.isEmpty then #[] else #[s!"Assumed by \
+      {", ".intercalate (challenge.assuming.map toString).toList}: {"; ".intercalate assumed.toList}"])).toList)
   return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0
 
 end SoftwareChallenge

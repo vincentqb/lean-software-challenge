@@ -27,8 +27,6 @@ def Plan.owns (plan : Plan) (module : Name) : Bool := plan.modules.any (·.modul
 
 def isAgent (module : Name) : Bool := module.getRoot == `Solution
 
-def isWorld (module : Name) : Bool := module.getRoot == `World
-
 def Plan.fileOf (plan : Plan) (module : Name) : String :=
   ((plan.modules.find? (·.module == module)).map (·.file)).getD module.toString
 
@@ -39,9 +37,6 @@ def envOf (modules : Array Name) : IO Environment := do
 def inEnv {α : Type} (env : Environment) (action : MetaM α) : IO α := do
   let (value, _) ← (action.run' {} {}).toIO { fileName := "", fileMap := default } { env }
   return value
-
-def moduleOf (env : Environment) (name : Name) : Name :=
-  ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
 
 def lineOf (name : Name) : CoreM Nat := do
   return ((← findDeclarationRanges? name).map (·.range.pos.line)).getD 0

@@ -29,7 +29,7 @@ theorem fold_idempotent (e : Expr) : fold (fold e) = fold e := by
 theorem fold_keeps_literal (n m : Nat) (h : fold (.lit n) = .lit m) : m = n := by
   sorry
 
-theorem output_correct (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
+theorem output_correct [World] (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
   sorry
 
 theorem fold_preserves_meaning_rejects_constant : kill fold_preserves_meaning (fold := fun _ => Expr.lit 0) := by
@@ -57,7 +57,7 @@ theorem fold_keeps_literal_rejects_zero : kill fold_keeps_literal (fold := fun _
 
 theorem output_correct_rejects_suffix :
     kill output_correct (output := fun e => toString (eval (fun _ => 0) e) ++ "!") := by
-  intro h
+  intro _ h
   have := congrArg String.length (h (.lit 0))
   simp at this
 

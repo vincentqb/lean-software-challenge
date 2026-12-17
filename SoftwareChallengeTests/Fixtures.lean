@@ -145,17 +145,20 @@ def fixtures : List Fixture := [
       "Add `theorem evaluate_folds_rejects : kill ConstantFolding.evaluate_folds (ConstantFolding.evaluate := …) := …`",
       "kill ConstantFolding.evaluate_folds_rejects_constant uses sorryAx",
       "ConstantFolding.bogus_rejects is not `kill t (h := w)`",
+      "ConstantFolding.fold_normalizes_rejects_false is not a hole, a headline, a kill, a witness or a test",
       "kill ConstantFolding.fold_normalizes_rejects_choice replaces a hole by code that uses Classical.propDecidable, \
         which Lean does not compile, so it shows no program that the headline rejects",
       "kill ConstantFolding.fold_normalizes_rejects_axiom replaces a hole by code that uses Classical.choice",
       "kill ConstantFolding.fold_normalizes_rejects_slow replaces a hole by code that uses ConstantFolding.slowId"]
     edits := [.replace challenge "theorem output_correct_rejects_suffix :\n    kill output_correct (output := fun e => \
-        toString (eval (fun _ => 0) e) ++ \"!\") := by\n  intro h\n  have := congrArg String.length (h (.lit 0))\n  \
+        toString (eval (fun _ => 0) e) ++ \"!\") := by\n  intro _ h\n  have := congrArg String.length (h (.lit 0))\n  \
         simp at this\n\n" "",
       .replace challenge "def output (e : Expr) : String := sorry" (simplified ++ "\n\ndef evaluate (e : Expr) : Nat := sorry"),
       .replace challenge "end ConstantFolding" "theorem evaluate_folds (e : Expr) : evaluate (fold e) = evaluate e := by\n  \
         sorry\n\ntheorem evaluate_folds_rejects_constant : kill evaluate_folds (fold := fun _ => Expr.lit 0) := by\n  \
         sorry\n\ntheorem bogus_rejects : ¬ ((fun (f : Nat → Nat) => f 0 = 1) id) := by\n  intro h\n  simp at h\n\n\
+        theorem fold_normalizes_rejects_false : False → kill fold_normalizes (fold := id) := by\n  intro h\n  \
+        exact h.elim\n\n\
         theorem fold_normalizes_rejects_choice :\n    \
         kill fold_normalizes (fold := fun e => @ite _ (e = e) (Classical.propDecidable _) e e) := by\n  intro h\n  \
         exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\n\
@@ -192,21 +195,29 @@ def fixtures : List Fixture := [
         structure Reads (f : Expr → Expr) : Prop where\n  reads : ∀ n m, f (.lit n) = .lit m → m = n\n\n\
         end ConstantFolding"] },
   { rule := .world, command := statement, code := 1
-    says := ["World.lean:11: ConstantFolding.inlined in World is not an `@[extern \"symbol\"] opaque` or a world claim",
-      "ConstantFolding.mirror in World is not", "ConstantFolding.defined in World is not",
-      "world claim ConstantFolding.mirrorAgrees is not", "@[extern] opaque ConstantFolding.checked is described by 0 world claims",
+    says := ["World.lean:9: ConstantFolding.inlined in World is not an `@[extern \"symbol\"] opaque` or the one \
+        `class World : Prop`", "ConstantFolding.mirror in World is not", "ConstantFolding.defined in World is not",
+      "ConstantFolding.Shape in World is not", "ConstantFolding.Costs in World is not",
+      "ConstantFolding.Spare in World is not", "ConstantFolding.inWorld is an axiom",
+      "world claim ConstantFolding.World.mirrorAgrees is not",
+      "@[extern] opaque ConstantFolding.checked is described by 0 world claims",
       "@[extern] opaque ConstantFolding.double is described by 2 world claims",
-      "State exactly one `axiom … : ∀ x…, ConstantFolding.checked x… = twin x…` in World",
-      "world claim ConstantFolding.shiftedLate is not `∀ x…, f x… = twin x…`", "world claim ConstantFolding.tiedAgrees is not",
+      "State exactly one field `… : ∀ x…, ConstantFolding.checked x… = twin x…` in class World",
+      "world claim ConstantFolding.World.shiftedLate is not `∀ x…, f x… = twin x…`",
+      "world claim ConstantFolding.World.tiedAgrees is not",
       "ConstantFolding/Expr.lean:31: ConstantFolding.outside is @[extern] outside World",
-      "ConstantFolding.closedLit is an axiom outside World"]
-    edits := [.replace "World.lean" "end ConstantFolding" "@[extern c inline \"lean_nat_add(#1, #2)\"] opaque inlined : \
-        @& Nat → @& Nat → Nat\n\ndef mirror (n : Nat) : Nat := n\n\naxiom mirrorAgrees : ∀ n, mirror n = n\n\n\
+      "ConstantFolding.closedLit is an axiom, so the challenge assumes what no test checks"]
+    edits := [.replace "World.lean" "class World : Prop where" "@[extern c inline \"lean_nat_add(#1, #2)\"] opaque \
+        inlined : @& Nat → @& Nat → Nat\n\ndef mirror (n : Nat) : Nat := n\n\n\
         @[extern \"lsc_defined\"] def defined (n : Nat) : Nat := n\n\n@[extern \"lsc_checked\"] opaque checked : Nat → Nat\n\n\
-        @[extern \"lsc_double\"] opaque double : Nat → Nat\n\naxiom doubleAgrees : ∀ n, double n = n + n\n\n\
-        axiom doubleTwice : ∀ n, double n = 2 * n\n\n@[extern \"lsc_shifted\"] opaque shifted : Nat → Nat\n\n\
-        axiom shiftedLate : ∀ n, shifted (n + 1) = n + 2\n\n@[extern \"lsc_tied\"] opaque tied : Nat → Nat\n\n\
-        axiom tiedAgrees : ∀ n, tied n = shifted n\n\nend ConstantFolding",
+        @[extern \"lsc_double\"] opaque double : Nat → Nat\n\n@[extern \"lsc_shifted\"] opaque shifted : Nat → Nat\n\n\
+        @[extern \"lsc_tied\"] opaque tied : Nat → Nat\n\nstructure Shape : Prop where\n  shapeAgrees : ∀ n, double n = n + n\n\n\
+        class Costs where\n  cost : Nat\n\nclass World : Prop where",
+      .replace "World.lean" "  addAgrees : ∀ a b, nativeAdd a b = a + b\n" "  addAgrees : ∀ a b, nativeAdd a b = a + b\n  \
+        mirrorAgrees : ∀ n, mirror n = n\n  doubleAgrees : ∀ n, double n = n + n\n  doubleTwice : ∀ n, double n = 2 * n\n  \
+        shiftedLate : ∀ n, shifted (n + 1) = n + 2\n  tiedAgrees : ∀ n, tied n = shifted n\n",
+      .replace "World.lean" "end ConstantFolding" "class Spare : Prop where\n  spareAgrees : ∀ n, checked n = n\n\n\
+        axiom inWorld : ∀ n, checked n = n\n\nend ConstantFolding",
       .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\n" ++ "\n".intercalate (["defined", "checked", "double", "shifted", "tied"].map
         fun name => s!"lean_obj_res lsc_{name}(lean_obj_arg n) \{ return n; }")),
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[extern \"lsc_outside\"] opaque outside : Nat → Nat\n\n\
@@ -215,9 +226,9 @@ def fixtures : List Fixture := [
     says := ["ConstantFolding.addAgrees_one states an @[extern] opaque but is not",
       "ConstantFolding.addAgrees_swapped states an @[extern] opaque but is not",
       "ConstantFolding.addAgrees_empty states an @[extern] opaque but is not",
-      "test ConstantFolding.addAgrees_by_claim uses ConstantFolding.addAgrees", "Prove it `by native_decide` alone",
+      "ConstantFolding.addAgrees_by_world states an @[extern] opaque but is not", "Prove it `by native_decide` alone",
       "test ConstantFolding.addAgrees_reused uses _private.Challenge.0.ConstantFolding.addAgrees_beyond_64_bits._native",
-      "world claim ConstantFolding.mulAgrees has no test",
+      "world claim ConstantFolding.World.mulAgrees has no test",
       "ConstantFolding.twinSub, which test ConstantFolding.subAgrees_one runs, is @[implemented_by ConstantFolding.subImpl]",
       "ConstantFolding.inputs, which test ConstantFolding.addAgrees_inputs runs, is @[implemented_by ConstantFolding.noInputs]",
       "ConstantFolding.addAgrees_vacuous states an @[extern] opaque but is not"]
@@ -225,8 +236,8 @@ def fixtures : List Fixture := [
         theorem addAgrees_swapped : ∀ a ∈ [1], ∀ b ∈ [2], nativeAdd a b = b + a := by\n  native_decide\n\n\
         theorem addAgrees_empty : ∀ a ∈ List.range 0, ∀ b ∈ [2], nativeAdd a b = a + b := by\n  native_decide\n\n\
         theorem addAgrees_inputs : ∀ a ∈ inputs, ∀ b ∈ [1], nativeAdd a b = a + b := by\n  native_decide\n\n\
-        theorem addAgrees_by_claim : ∀ a ∈ [1], ∀ b ∈ [2], nativeAdd a b = a + b := by\n  \
-        intro a _ b _\n  exact addAgrees a b\n\ntheorem addAgrees_reused : ∀ a ∈ [2 ^ 70], ∀ b ∈ [2 ^ 70], \
+        theorem addAgrees_by_world [World] : ∀ a ∈ [1], ∀ b ∈ [2], nativeAdd a b = a + b := by\n  \
+        intro a _ b _\n  exact World.addAgrees a b\n\ntheorem addAgrees_reused : ∀ a ∈ [2 ^ 70], ∀ b ∈ [2 ^ 70], \
         nativeAdd a b = a + b :=\n  addAgrees_beyond_64_bits\n\ntheorem addAgrees_vacuous : ∀ a, \
         ∀ _ : Never 0 0 0 [a] a, ∀ b ∈ [2], nativeAdd a b = a + b := by\n  intro _ h\n  exact h.elim\n\n\
         theorem subAgrees_one : ∀ a ∈ [3], ∀ b ∈ [1], nativeSub a b = twinSub a b := by\n  native_decide\n\n\
@@ -235,9 +246,10 @@ def fixtures : List Fixture := [
         (_ : Nat) : Prop := False\n\ndef subImpl (a b : Nat) : Nat := a + b\n\n\
         @[implemented_by subImpl] def twinSub (a b : Nat) : Nat := a - b\n\ndef noInputs : List Nat := []\n\n\
         @[implemented_by noInputs] def inputs : List Nat := [1]\n\nend ConstantFolding",
-      .replace "World.lean" "end ConstantFolding" "@[extern \"lsc_nat_mul\"] opaque nativeMul : @& Nat → @& Nat → Nat\n\n\
-        axiom mulAgrees : ∀ a b, nativeMul a b = a * b\n\n@[extern \"lsc_nat_sub\"] opaque nativeSub : @& Nat → @& Nat → Nat\n\n\
-        axiom subAgrees : ∀ a b, nativeSub a b = twinSub a b\n\nend ConstantFolding",
+      .replace "World.lean" "class World : Prop where" "@[extern \"lsc_nat_mul\"] opaque nativeMul : @& Nat → @& Nat → \
+        Nat\n\n@[extern \"lsc_nat_sub\"] opaque nativeSub : @& Nat → @& Nat → Nat\n\nclass World : Prop where",
+      .replace "World.lean" "  addAgrees : ∀ a b, nativeAdd a b = a + b\n" "  addAgrees : ∀ a b, nativeAdd a b = a + b\n  \
+        mulAgrees : ∀ a b, nativeMul a b = a * b\n  subAgrees : ∀ a b, nativeSub a b = twinSub a b\n",
       .replace "World.lean" "module\n\npublic section" "module\n\npublic import ConstantFolding.Expr\n\npublic section",
       .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\nlean_obj_res lsc_nat_mul(b_lean_obj_arg a, b_lean_obj_arg b) \
         { return lean_nat_mul(a, b); }\n\nlean_obj_res lsc_nat_sub(b_lean_obj_arg a, b_lean_obj_arg b) { return lean_nat_add(a, b); }")] },
@@ -247,7 +259,7 @@ def fixtures : List Fixture := [
       "ConstantFolding.fastPlain, which main runs, is @[implemented_by ConstantFolding.evil]",
       "ConstantFolding.outside, which main runs, is @[extern] outside World", "ConstantFolding.mirror is @[export lsc_mirror]",
       "ConstantFolding.hidden, which main runs, is @[extern] outside World",
-      "ConstantFolding.swapped states `@f = @g` and uses ConstantFolding.addAgrees",
+      "ConstantFolding.swapped states `@f = @g` and uses sorryAx",
       "ConstantFolding.twice._unsafe_rec is declared by hand", "ConstantFolding.counter is an initializer",
       "initFn._@.Solution.Fold", "headline ConstantFolding.fold_idempotent uses sorry",
       "main of Main does not reach hole ConstantFolding.simplify", "no kill replaces hole ConstantFolding.simplify"]
@@ -268,8 +280,8 @@ def fixtures : List Fixture := [
       .replace "Solution/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := slowAdd (plain n) (twice n + viaOpaque n); .lit n\n",
       .replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
         "fold (fold e) = fold e := by\n  sorry",
-      .replace "Solution/Output.lean" "end ConstantFolding" "theorem swapped : @nativeAdd = @Nat.add :=\n  \
-        funext fun a => funext fun b => addAgrees a b\n\nend ConstantFolding"] },
+      .replace "Solution/Output.lean" "end ConstantFolding" "theorem swapped : @nativeAdd = @Nat.add := by\n  sorry\n\n\
+        end ConstantFolding"] },
   { rule := .builds, command := lint, code := 1
     says := ["Solution/Built.lean:4: `meta` is a keyword that the agent's files may not use, so the build may do what \
         no check reads. Delete it, and write the solution without the keywords meta, unsafe, include_str, by_elab, \

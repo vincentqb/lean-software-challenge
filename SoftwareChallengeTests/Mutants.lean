@@ -43,8 +43,20 @@ def mutants : List Mutant := [
     new := "pure lastType", check := "template" },
   { file := planFile, old := "module.getRoot == `Solution"
     new := "module.getRoot == `Nothing", check := "rule statement" },
-  { file := planFile, old := "module.getRoot == `World"
+  { file := syntaxFile, old := "module.getRoot == `World"
     new := "module.getRoot == `Nothing", check := "template" },
+  { file := syntaxFile, old := ":= isClass env name && isWorld (moduleOf env name)"
+    new := ":= isWorld (moduleOf env name)", check := "rule world" },
+  { file := syntaxFile, old := ":= isClass env name && isWorld (moduleOf env name)"
+    new := ":= isClass env name", check := "coverage" },
+  { file := syntaxFile, old := ".forallE `world (.const world []) statement .instImplicit).getD statement"
+    new := "statement).getD statement", check := "template" },
+  { file := syntaxFile, old := "return (← inferType binder).constName?.any (isWorldClass (← getEnv))"
+    new := "return false", check := "coverage" },
+  { file := syntaxFile, old := "    let binders := binders.filter (!worlds.contains ·)\n"
+    new := "", check := "coverage" },
+  { file := syntaxFile, old := "some <$> mkForallFVars worlds (← binders.pop.foldrM"
+    new := "some <$> (binders.pop.foldrM", check := "coverage" },
   { file := planFile, old := "ranges.range != ranges.selectionRange"
     new := "true", check := "template" },
   { file := planFile, old := "return ((found.zip lines).qsort (·.2 < ·.2)).map (·.1)"
@@ -59,12 +71,22 @@ def mutants : List Mutant := [
     new := "if isExternC env info.name then", check := "rule world" },
   { file := statementFile, old := "if info matches .opaqueInfo _ && isExternC env info.name then"
     new := "if info matches .opaqueInfo _ then", check := "rule world" },
-  { file := statementFile, old := "else if info matches .axiomInfo _ then claims := claims.push info.name"
-    new := "else if false then claims := claims.push info.name", check := "template" },
+  { file := statementFile, old := "claims := world.fieldNames.map (info.name ++ ·)"
+    new := "claims := (#[] : Array Name)", check := "template" },
+  { file := statementFile, old := "isWorldClass env info.name && info.type.isProp && classes == 0"
+    new := "info.type.isProp && classes == 0", check := "rule world" },
+  { file := statementFile, old := " && info.type.isProp && classes == 0"
+    new := " && classes == 0", check := "rule world" },
+  { file := statementFile, old := " && classes == 0 then"
+    new := " then", check := "rule world" },
+  { file := statementFile, old := "return (← getConstInfo claim).type.bindingBody!"
+    new := "return (← getConstInfo claim).type", check := "template" },
   { file := statementFile, old := "      else if extern then"
     new := "      else if false then", check := "rule world" },
-  { file := statementFile, old := "      else if info matches .axiomInfo _ then\n"
-    new := "      else if false then\n", check := "rule world" },
+  { file := statementFile, old := "      if info matches .axiomInfo _ then\n"
+    new := "      if false then\n", check := "rule world" },
+  { file := statementFile, old := "      if info matches .axiomInfo _ then\n"
+    new := "      if info matches .axiomInfo _ && !isWorld module then\n", check := "rule world" },
   { file := statementFile, old := "for module in env.header.moduleNames.filter plan.owns do"
     new := "for module in env.header.moduleNames.filter (fun _ => false) do", check := "template" },
   { file := statementFile, old := "    if extern.isNone then"
@@ -89,8 +111,6 @@ def mutants : List Mutant := [
     new := "return statement.replaceFVars bound inputs == body", check := "coverage" },
   { file := statementFile, old := "=> base == test"
     new := "=> true", check := "rule test" },
-  { file := statementFile, old := "  | _ => false\n\ndef needsWitness"
-    new := "  | _ => true\n\ndef needsWitness", check := "template" },
   { file := statementFile, old := "let refutes := (lambdas.getD lambda #[]).map (·.2)"
     new := "let refutes := (lambdas.fold (fun pairs _ more => pairs ++ more) #[]).map (·.2)", check := "rule kill" },
   { file := statementFile, old := "(lambdas.getD lambda #[]).map (·.2)"
@@ -136,8 +156,12 @@ def mutants : List Mutant := [
     new := "    if false then", check := "rule statement" },
   { file := statementFile, old := "    if isHole info || isAboutHoles info then continue"
     new := "    if false then continue", check := "template" },
-  { file := statementFile, old := "    if info.isTheorem && killShaped info.type then"
-    new := "    if false then", check := "template" },
+  { file := statementFile, old := "if let some (lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then"
+    new := "if let some (lambda, _) := (none : Option (Expr × Expr)) then", check := "template" },
+  { file := statementFile, old := "  | .forallE _ (.const world _) body _ => if isWorldClass env world then killParts? env body else none\n"
+    new := "", check := "template" },
+  { file := statementFile, old := "if isWorldClass env world then killParts? env body else none"
+    new := "killParts? env body", check := "rule kill" },
   { file := statementFile, old := "      if refutes.isEmpty then"
     new := "      if false then", check := "rule kill" },
   { file := statementFile, old := "    else if info.isTheorem && info.type.getUsedConstants.any externs.contains then"
@@ -152,10 +176,8 @@ def mutants : List Mutant := [
     new := "    unless true do", check := "rule kill" },
   { file := statementFile, old := "headlines.findM? fun h => return (← getConstInfo h).type.getUsedConstants.contains hole with"
     new := "headlines.findM? fun _ => return false with", check := "rule kill" },
-  { file := statementFile, old := "if let some extra := (← collectAxioms refuted).find? fun a => !(standardAxioms ++ claims).contains a then"
+  { file := statementFile, old := "if let some extra := (← collectAxioms refuted).find? fun a => !standardAxioms.contains a then"
     new := "if let some extra := (none : Option Name) then", check := "rule kill" },
-  { file := statementFile, old := "!(standardAxioms ++ claims).contains a then"
-    new := "!standardAxioms.contains a then", check := "coverage" },
   { file := statementFile, old := "    if let some what ← nestsHypothesis holeSet type then"
     new := "    if let some what := (none : Option String) then", check := "rule witness" },
   { file := statementFile, old := "!witnesses.any (·.2.contains headline) then"
@@ -172,8 +194,10 @@ def mutants : List Mutant := [
     new := "(\"definition_names\", toJson (#[] : Array Name))", check := "template" },
   { file := statementFile, old := "(\"theorem_names\", toJson challenge.targets)"
     new := "(\"theorem_names\", toJson challenge.headlines)", check := "grade stages" },
-  { file := statementFile, old := "toJson (standardAxioms ++ challenge.claims)"
-    new := "toJson standardAxioms", check := "template" },
+  { file := statementFile, old := "(\"permitted_axioms\", toJson standardAxioms)"
+    new := "(\"permitted_axioms\", toJson (#[] : Array Name))", check := "template" },
+  { file := statementFile, old := "return (← getConstInfo headline).type.getUsedConstants.any (isWorldClass env)"
+    new := "return true", check := "template" },
   { file := statementFile, old := "(\"solution_module\", toJson plan.main)"
     new := "(\"solution_module\", toJson plan.challenge.module)", check := "grade stages" },
   { file := statementFile, old := "c == ``Classical.choice || isNoncomputable env c"

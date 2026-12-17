@@ -24,7 +24,7 @@ theorem fold_keeps_literal (n m : Nat) (h : fold (.lit n) = .lit m) : m = n := b
   injection h with h
   exact h.symm
 
-theorem output_correct (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
+theorem output_correct [World] (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
   simp only [output, evalNative_eq, fold_preserves_meaning]
 
 theorem fold_keeps_literal_applies : ∃ n m, fold (.lit n) = .lit m :=

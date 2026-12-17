@@ -31,7 +31,7 @@ def rejections : List (String × String × String) := [
     "Declare the hole as a `def`"),
   ("Solution constant is not a theorem", "the solution declares a theorem target as something other than a theorem",
     "Declare it as a `theorem`"),
-  ("Illegal axiom detected", "a proof uses an axiom other than the standard ones and the world claims",
+  ("Illegal axiom detected", "a proof uses an axiom other than the standard ones",
     "Prove it without that axiom")]
 
 def rejection? (code : UInt32) (output : String) : Option (String × String) :=

@@ -20,6 +20,7 @@ structure Challenge where
   tests : Array (Name × Name)
   externs : Array Name
   claims : Array Name
+  assuming : Array Name
   stated : Array Stated
   problems : Array Problem
 
@@ -35,28 +36,37 @@ def agreesWith (externs : Array Name) (type : Expr) : MetaM (Option Name) :=
       externs.contains extern && lhs.getAppArgs == bound && !rhs.getUsedConstants.any externs.contains
     | none => none
 
+def claimStatement (claim : Name) : MetaM Expr := do
+  return (← getConstInfo claim).type.bindingBody!
+
 def worldOf (plan : Plan) : MetaM (Array Name × Array Name × Array Problem) := do
   let env ← getEnv
   let mut externs := #[]
   let mut claims := #[]
+  let mut classes := 0
   let mut problems := #[]
   for module in env.header.moduleNames.filter plan.owns do
     for info in ← writtenIn module do
       let extern := isExtern env info.name
-      if isWorld module then
+      if info matches .axiomInfo _ then
+        problems := problems.push (← problemAt plan .world info.name s!"{info.name} is an axiom"
+          "so the challenge assumes what no test checks"
+          "State it as a field `… : ∀ x…, f x… = twin x…` of class World, with f an @[extern] opaque, or prove it")
+      else if isWorld module then
         if info matches .opaqueInfo _ && isExternC env info.name then externs := externs.push info.name
-        else if info matches .axiomInfo _ then claims := claims.push info.name
+        else if let some world := (getStructureInfo? env info.name).filter fun _ =>
+            isWorldClass env info.name && info.type.isProp && classes == 0 then
+          classes := classes + 1
+          claims := world.fieldNames.map (info.name ++ ·)
         else problems := problems.push (← problemAt plan .world info.name s!"{info.name} in World is not an \
-          `@[extern \"symbol\"] opaque` or a world claim" "so World holds code or assumptions that no world claim states"
-          "Write it as `@[extern \"symbol\"] opaque f : …`, with no body and no other attribute, or move it out of World")
+          `@[extern \"symbol\"] opaque` or the one `class World : Prop`"
+          "so World holds code or assumptions that no test checks"
+          "Write it as `@[extern \"symbol\"] opaque f : …`, with no body and no other attribute, or as a field of \
+          the one `class World : Prop`, or move it out of World")
       else if extern then
         problems := problems.push (← problemAt plan .world info.name s!"{info.name} is @[extern] outside World"
           "so native code runs that no world claim describes" "Move it to World as `@[extern \"symbol\"] opaque`")
-      else if info matches .axiomInfo _ then
-        problems := problems.push (← problemAt plan .world info.name s!"{info.name} is an axiom outside World"
-          "so the challenge assumes what no test checks"
-          "State it in World as `∀ x…, f x… = twin x…` of an @[extern] opaque f, or prove it")
-  let described ← claims.mapM fun claim => return (claim, ← agreesWith externs (← getConstInfo claim).type)
+  let described ← claims.mapM fun claim => return (claim, ← agreesWith externs (← claimStatement claim))
   for (claim, extern) in described do
     if extern.isNone then
       problems := problems.push (← problemAt plan .world claim s!"world claim {claim} is not `∀ x…, f x… = twin x…`, with \
@@ -68,7 +78,7 @@ def worldOf (plan : Plan) : MetaM (Array Name × Array Name × Array Problem) :=
     unless count == 1 do
       problems := problems.push (← problemAt plan .world extern s!"@[extern] opaque {extern} is described by {count} \
         world claims `∀ x…, {extern} x… = twin x…`" "so no one Lean twin states what its native code computes"
-        s!"State exactly one `axiom … : ∀ x…, {extern} x… = twin x…` in World")
+        s!"State exactly one field `… : ∀ x…, {extern} x… = twin x…` in class World")
   return (externs, claims, problems)
 
 def ranges (binder : Expr) : MetaM Bool := do
@@ -81,7 +91,7 @@ def testOf (claims : Array Name) (type : Expr) : MetaM (Option Name) :=
     unless ← pairs.allM fun index => ranges binders[2 * index + 1]! do return none
     let inputs := pairs.toArray.map (binders[2 * ·]!)
     claims.findM? fun claim => do
-      forallTelescope (← getConstInfo claim).type fun bound statement => do
+      forallTelescope (← claimStatement claim) fun bound statement => do
         unless bound.size == inputs.size do return false
         isDefEq (statement.replaceFVars bound inputs) body
 
@@ -90,9 +100,10 @@ def isOwnNativeAxiom (test : Name) (axiomName : Name) : Bool :=
   | .str (.str (.str base "_native") "native_decide") _ => base == test
   | _ => false
 
-def killShaped : Expr → Bool
-  | .app (.const ``Not _) (.app (.lam ..) _) => true
-  | _ => false
+def killParts? (env : Environment) : Expr → Option (Expr × Expr)
+  | .app (.const ``Not _) (.app lambda@(.lam ..) wrong) => some (lambda, wrong)
+  | .forallE _ (.const world _) body _ => if isWorldClass env world then killParts? env body else none
+  | _ => none
 
 def needsWitness (holes : NameSet) (headline : Expr) : MetaM Bool :=
   hypothesesOf headline fun binders =>
@@ -171,8 +182,7 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         s!"State {hole} as a function to data, and do the IO in Main")
   for info in written do
     if isHole info || isAboutHoles info then continue
-    if info.isTheorem && killShaped info.type then
-      let .app _ (.app lambda _) := info.type | continue
+    if let some (lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then
       let refutes := (lambdas.getD lambda #[]).map (·.2)
       if refutes.isEmpty then
         problems := problems.push (← problem .kill info.name s!"{info.name} is not `kill t (h := w)` of a headline t \
@@ -209,11 +219,11 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         "so nothing shows that the headlines reject a wrong implementation of it" fix)
   let env ← getEnv
   for (refuted, _) in kills do
-    if let some extra := (← collectAxioms refuted).find? fun a => !(standardAxioms ++ claims).contains a then
+    if let some extra := (← collectAxioms refuted).find? fun a => !standardAxioms.contains a then
       problems := problems.push (← problem .kill refuted s!"kill {refuted} uses {extra}"
         "so nothing proves that its headline rejects the wrong implementation"
-        "Prove it, from the standard axioms and the world claims alone")
-    let .app _ (.app _ wrong) := (← getConstInfo refuted).type | continue
+        "Prove it from the standard axioms alone")
+    let some (_, wrong) := killParts? env (← getConstInfo refuted).type | continue
     if let some used := wrong.getUsedConstants.find? fun c => c == ``Classical.choice || isNoncomputable env c &&
         ((Compiler.CSimp.ext.getState env).map.find? c).all (isNoncomputable env ·.toDeclName) then
       problems := problems.push (← problem .kill refuted s!"kill {refuted} replaces a hole by code that uses {used}, \
@@ -241,12 +251,14 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         s!"Add `theorem … : ∀ x ∈ [a, …], … := by native_decide` to Challenge.lean, over the statement of {claim}")
   let stated ← (holes.map ("hole", ·) ++ headlines.map ("headline", ·) ++ witnesses.map ("witness", ·.1)).mapM
     fun (kind, name) => return { kind, name, place := ← plan.place name, statement := ← shown (← getConstInfo name).type }
-  return { holes, headlines, witnesses, tests, externs, claims, stated, problems }
+  let assuming ← headlines.filterM fun headline =>
+    return (← getConstInfo headline).type.getUsedConstants.any (isWorldClass env)
+  return { holes, headlines, witnesses, tests, externs, claims, assuming, stated, problems }
 
 def solverConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
   return Json.mkObj [("challenge_module", toJson plan.challenge.module), ("solution_module", toJson plan.main),
     ("theorem_names", toJson challenge.targets), ("definition_names", toJson challenge.holes),
-    ("permitted_axioms", toJson (standardAxioms ++ challenge.claims))]
+    ("permitted_axioms", toJson standardAxioms)]
 
 def readChallenge (plan : Plan) (env : Environment) : IO Challenge := do
   inEnv env do
