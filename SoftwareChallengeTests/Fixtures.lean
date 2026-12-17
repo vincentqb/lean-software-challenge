@@ -218,6 +218,7 @@ def fixtures : List Fixture := [
       "test ConstantFolding.addAgrees_by_claim uses ConstantFolding.addAgrees", "Prove it `by native_decide` alone",
       "test ConstantFolding.addAgrees_reused uses _private.Challenge.0.ConstantFolding.addAgrees_beyond_64_bits._native",
       "world claim ConstantFolding.mulAgrees has no test",
+      "ConstantFolding.twinSub, which test ConstantFolding.subAgrees_one runs, is @[implemented_by ConstantFolding.subImpl]",
       "ConstantFolding.addAgrees_vacuous states an @[extern] opaque but is not"]
     edits := [.replace challenge "end ConstantFolding" "theorem addAgrees_one : nativeAdd 1 1 = 2 := by\n  native_decide\n\n\
         theorem addAgrees_swapped : ∀ a ∈ [1], ∀ b ∈ [2], nativeAdd a b = b + a := by\n  native_decide\n\n\
@@ -226,13 +227,17 @@ def fixtures : List Fixture := [
         intro a _ b _\n  exact addAgrees a b\n\ntheorem addAgrees_reused : ∀ a ∈ [2 ^ 70], ∀ b ∈ [2 ^ 70], \
         nativeAdd a b = a + b :=\n  addAgrees_beyond_64_bits\n\ntheorem addAgrees_vacuous : ∀ a, \
         ∀ _ : Never 0 0 0 [a] a, ∀ b ∈ [2], nativeAdd a b = a + b := by\n  intro _ h\n  exact h.elim\n\n\
+        theorem subAgrees_one : ∀ a ∈ [3], ∀ b ∈ [1], nativeSub a b = twinSub a b := by\n  native_decide\n\n\
         end ConstantFolding",
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[expose] def Never (_ _ _ : Nat) (_ : List Nat) \
-        (_ : Nat) : Prop := False\n\nend ConstantFolding",
+        (_ : Nat) : Prop := False\n\ndef subImpl (a b : Nat) : Nat := a + b\n\n\
+        @[implemented_by subImpl] def twinSub (a b : Nat) : Nat := a - b\n\nend ConstantFolding",
       .replace "World.lean" "end ConstantFolding" "@[extern \"lsc_nat_mul\"] opaque nativeMul : @& Nat → @& Nat → Nat\n\n\
-        axiom mulAgrees : ∀ a b, nativeMul a b = a * b\n\nend ConstantFolding",
+        axiom mulAgrees : ∀ a b, nativeMul a b = a * b\n\n@[extern \"lsc_nat_sub\"] opaque nativeSub : @& Nat → @& Nat → Nat\n\n\
+        axiom subAgrees : ∀ a b, nativeSub a b = twinSub a b\n\nend ConstantFolding",
+      .replace "World.lean" "module\n\npublic section" "module\n\npublic import ConstantFolding.Expr\n\npublic section",
       .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\nlean_obj_res lsc_nat_mul(b_lean_obj_arg a, b_lean_obj_arg b) \
-        { return lean_nat_mul(a, b); }")] },
+        { return lean_nat_mul(a, b); }\n\nlean_obj_res lsc_nat_sub(b_lean_obj_arg a, b_lean_obj_arg b) { return lean_nat_add(a, b); }")] },
   { rule := .runs, command := lint, code := 1
     says := ["Main.lean:7: main of Main is noncomputable",
       "ConstantFolding.slowAdd, which main runs, is @[implemented_by ConstantFolding.fastAdd]",

@@ -247,8 +247,8 @@ def solverConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
     ("theorem_names", toJson challenge.targets), ("definition_names", toJson challenge.holes),
     ("permitted_axioms", toJson (standardAxioms ++ challenge.claims))]
 
-def readChallenge (plan : Plan) : IO Challenge := do
-  inEnv (← envOf #[plan.challenge.module]) do
+def readChallenge (plan : Plan) (env : Environment) : IO Challenge := do
+  inEnv env do
     let challenge ← Challenge.read plan
     IO.FS.createDirAll plan.stepDir
     IO.FS.writeFile (System.FilePath.mk plan.stepDir / "solver.json") (← solverConfig plan challenge).pretty

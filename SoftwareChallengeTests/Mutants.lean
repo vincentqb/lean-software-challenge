@@ -98,8 +98,8 @@ def mutants : List Mutant := [
       let mentioned := info.type.getUsedConstants.filter holeSet.contains; mentioned.filterMapM fun hole => \
       return (← killLambda mentioned info hole).map (·, headline, hole)).filter (·.1 == lambda)).map (·.2)",
     check := "scale" },
-  { file := statementFile, old := "inEnv (← envOf #[plan.challenge.module]) do"
-    new := "inEnv (← importModules #[{ module := plan.challenge.module }] {}) do", check := "scale" },
+  { file := lintFile, old := "readChallenge plan tested.env"
+    new := "readChallenge plan (← importModules #[{ module := plan.challenge.module }] {})", check := "scale" },
   { file := statementFile, old := "binders.anyM fun binder => return (← inferType binder).getUsedConstants.any holes.contains"
     new := "binders.anyM fun _ => return false", check := "rule witness" },
   { file := statementFile, old := "binders.anyM fun binder => return (← inferType binder).getUsedConstants.any holes.contains"
@@ -346,6 +346,8 @@ def mutants : List Mutant := [
     new := "if let some target := (none : Option Name) then", check := "rule runs" },
   { file := programFile, old := "if let some base := Compiler.isUnsafeRecName? name then"
     new := "if let some base := (none : Option Name) then", check := "rule runs" },
+  { file := lintFile, old := "tested.walk swaps (← getConstInfo test).type.getUsedConstants"
+    new := "tested.walk swaps #[]", check := "rule test" },
   { file := programFile, old := "if implemented && !reached.contains hole then"
     new := "if false then", check := "rule runs" },
   { file := programFile, old := "if implemented && !reached.contains hole then"

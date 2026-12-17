@@ -7,8 +7,17 @@ open Lean Meta
 def listing (title : String) (problems : Array Problem) : Array String :=
   if problems.isEmpty then #[] else #[s!"{title}: {problems.size}"] ++ problems.map ("  " ++ ·.render)
 
+def readTested (plan : Plan) : IO Challenge := do
+  let tested ← Program.load plan.challenge.module
+  let challenge ← readChallenge plan tested.env
+  let swaps := tested.declared.filterMap swapOf
+  let problems ← inEnv tested.env <| challenge.tests.flatMapM fun (test, _) => do
+    tested.reachedProblems plan challenge .test s!"test {privateToUserName test}"
+      (tested.walk swaps (← getConstInfo test).type.getUsedConstants)
+  return { challenge with problems := challenge.problems ++ problems }
+
 def statementStep (plan : Plan) : IO UInt32 := do
-  let challenge ← readChallenge plan
+  let challenge ← readTested plan
   IO.println ("\n".intercalate (listing "Errors" challenge.problems).toList)
   return if challenge.problems.isEmpty then 0 else 1
 
@@ -28,7 +37,7 @@ def standing (env : Environment) (stated : Stated) : MetaM (Option Problem) := d
   return none
 
 def lintStep (plan : Plan) : IO UInt32 := do
-  let challenge ← readChallenge plan
+  let challenge ← readTested plan
   let program ← Program.load plan.main
   let (runs, standings) ← inEnv program.env do
     return (← program.problems plan challenge, ← challenge.stated.mapM (standing program.env))
