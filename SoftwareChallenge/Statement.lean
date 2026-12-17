@@ -71,14 +71,14 @@ def worldOf (plan : Plan) : MetaM (Array Name × Array Name × Array Problem) :=
         s!"State exactly one `axiom … : ∀ x…, {extern} x… = twin x…` in World")
   return (externs, claims, problems)
 
-def ranges : Expr → Bool
-  | .app (.app (.app (.app (.app (.const ``Membership.mem _) _) _) _) (.app (.app (.app (.const ``List.cons _) _) _) _)) _ => true
-  | _ => false
+def ranges (binder : Expr) : MetaM Bool := do
+  let .app (.app (.app (.app (.app (.const ``Membership.mem _) _) _) _) list) _ ← inferType binder | return false
+  return (Kernel.whnf (← getEnv) (← getLCtx) list).toOption.any (·.isAppOf ``List.cons)
 
 def testOf (claims : Array Name) (type : Expr) : MetaM (Option Name) :=
   forallTelescope type fun binders body => do
     let pairs := List.range (binders.size / 2)
-    unless ← pairs.allM fun index => return ranges (← inferType binders[2 * index + 1]!) do return none
+    unless ← pairs.allM fun index => ranges binders[2 * index + 1]! do return none
     let inputs := pairs.toArray.map (binders[2 * ·]!)
     claims.findM? fun claim => do
       forallTelescope (← getConstInfo claim).type fun bound statement => do
@@ -183,9 +183,10 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
       match ← testOf claims info.type with
       | some claim => tests := tests.push (info.name, claim)
       | none => problems := problems.push (← problem .test info.name s!"{info.name} states an @[extern] opaque but is \
-          not `∀ x ∈ [a, …], ∀ y ∈ [b, …], f x y = twin x y`, a world claim's statement over non-empty lists"
+          not `∀ x ∈ l, ∀ y ∈ m, f x y = twin x y`, a world claim's statement over lists that Lean reduces to `a :: …`"
           "so it may not test what the world claim states"
-          "State it as the claim's body under one `∀ x ∈ [a, …]` per bound variable, proved `by native_decide`")
+          "State it as the claim's body under one `∀ x ∈ l` per bound variable, each l a list such as `[a, …]` or \
+          `List.range 4096`, proved `by native_decide`")
     else if !info.isTheorem && info.value?.any (·.hasSorry) then
       problems := problems.push (← problem .statement info.name s!"{info.name} is only partly `sorry`"
         "so the statement fixes part of the code it asks for" "Make its whole body `sorry`, or move it to an owned module")

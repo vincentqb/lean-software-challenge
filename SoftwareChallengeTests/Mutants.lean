@@ -73,11 +73,13 @@ def mutants : List Mutant := [
     new := "    unless count > 0 do", check := "rule world" },
   { file := statementFile, old := "    unless count == 1 do"
     new := "    unless count < 2 do", check := "rule world" },
-  { file := statementFile, old := "(.app (.app (.app (.const ``List.cons _) _) _) _)) _ => true"
-    new := "_) _ => true", check := "rule test" },
+  { file := statementFile, old := ".toOption.any (·.isAppOf ``List.cons)"
+    new := ".toOption.any (·.isApp)", check := "rule test" },
+  { file := statementFile, old := "Kernel.whnf (← getEnv) (← getLCtx) list"
+    new := "(Except.ok list : Except Kernel.Exception Expr)", check := "coverage" },
   { file := statementFile, old := "(.const ``Membership.mem _)"
     new := "(.const _ _)", check := "rule test" },
-  { file := statementFile, old := "    unless ← pairs.allM fun index => return ranges (← inferType binders[2 * index + 1]!) do return none\n"
+  { file := statementFile, old := "    unless ← pairs.allM fun index => ranges binders[2 * index + 1]! do return none\n"
     new := "", check := "rule test" },
   { file := statementFile, old := "isDefEq (statement.replaceFVars bound inputs) body"
     new := "return true", check := "rule test" },

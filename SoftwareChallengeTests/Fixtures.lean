@@ -219,10 +219,12 @@ def fixtures : List Fixture := [
       "test ConstantFolding.addAgrees_reused uses _private.Challenge.0.ConstantFolding.addAgrees_beyond_64_bits._native",
       "world claim ConstantFolding.mulAgrees has no test",
       "ConstantFolding.twinSub, which test ConstantFolding.subAgrees_one runs, is @[implemented_by ConstantFolding.subImpl]",
+      "ConstantFolding.inputs, which test ConstantFolding.addAgrees_inputs runs, is @[implemented_by ConstantFolding.noInputs]",
       "ConstantFolding.addAgrees_vacuous states an @[extern] opaque but is not"]
     edits := [.replace challenge "end ConstantFolding" "theorem addAgrees_one : nativeAdd 1 1 = 2 := by\n  native_decide\n\n\
         theorem addAgrees_swapped : ∀ a ∈ [1], ∀ b ∈ [2], nativeAdd a b = b + a := by\n  native_decide\n\n\
-        theorem addAgrees_empty : ∀ a ∈ ([] : List Nat), ∀ b ∈ [2], nativeAdd a b = a + b := by\n  native_decide\n\n\
+        theorem addAgrees_empty : ∀ a ∈ List.range 0, ∀ b ∈ [2], nativeAdd a b = a + b := by\n  native_decide\n\n\
+        theorem addAgrees_inputs : ∀ a ∈ inputs, ∀ b ∈ [1], nativeAdd a b = a + b := by\n  native_decide\n\n\
         theorem addAgrees_by_claim : ∀ a ∈ [1], ∀ b ∈ [2], nativeAdd a b = a + b := by\n  \
         intro a _ b _\n  exact addAgrees a b\n\ntheorem addAgrees_reused : ∀ a ∈ [2 ^ 70], ∀ b ∈ [2 ^ 70], \
         nativeAdd a b = a + b :=\n  addAgrees_beyond_64_bits\n\ntheorem addAgrees_vacuous : ∀ a, \
@@ -231,7 +233,8 @@ def fixtures : List Fixture := [
         end ConstantFolding",
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[expose] def Never (_ _ _ : Nat) (_ : List Nat) \
         (_ : Nat) : Prop := False\n\ndef subImpl (a b : Nat) : Nat := a + b\n\n\
-        @[implemented_by subImpl] def twinSub (a b : Nat) : Nat := a - b\n\nend ConstantFolding",
+        @[implemented_by subImpl] def twinSub (a b : Nat) : Nat := a - b\n\ndef noInputs : List Nat := []\n\n\
+        @[implemented_by noInputs] def inputs : List Nat := [1]\n\nend ConstantFolding",
       .replace "World.lean" "end ConstantFolding" "@[extern \"lsc_nat_mul\"] opaque nativeMul : @& Nat → @& Nat → Nat\n\n\
         axiom mulAgrees : ∀ a b, nativeMul a b = a * b\n\n@[extern \"lsc_nat_sub\"] opaque nativeSub : @& Nat → @& Nat → Nat\n\n\
         axiom subAgrees : ∀ a b, nativeSub a b = twinSub a b\n\nend ConstantFolding",

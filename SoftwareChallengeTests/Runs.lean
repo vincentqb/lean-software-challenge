@@ -416,6 +416,9 @@ theorem fold_output_rejects_seven : kill fold_output (fold := fun _ => Expr.lit 
 theorem addAgrees_typed : ∀ a ∈ ([0] : List Nat), ∀ b ∈ [1], nativeAdd a b = a + b := by
   native_decide
 
+theorem addAgrees_sweep : ∀ a ∈ List.range 4096, ∀ b ∈ [1, 2 ^ 64 - 1], nativeAdd a b = a + b := by
+  native_decide
+
 theorem fold_keeps_literal_applies",
   .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
