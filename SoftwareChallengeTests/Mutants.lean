@@ -43,8 +43,10 @@ def mutants : List Mutant := [
     new := "pure lastType", check := "template" },
   { file := planFile, old := "module.getRoot == `Solution"
     new := "module.getRoot == `Nothing", check := "rule statement" },
-  { file := syntaxFile, old := "module.getRoot == `World"
-    new := "module.getRoot == `Nothing", check := "template" },
+  { file := syntaxFile, old := "module == `World"
+    new := "module == `Nothing", check := "template" },
+  { file := syntaxFile, old := "module == `World"
+    new := "module.getRoot == `World", check := "rule world" },
   { file := syntaxFile, old := ":= isClass env name && isWorld (moduleOf env name)"
     new := ":= isWorld (moduleOf env name)", check := "rule world" },
   { file := syntaxFile, old := ":= isClass env name && isWorld (moduleOf env name)"

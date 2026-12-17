@@ -195,7 +195,7 @@ def fixtures : List Fixture := [
         structure Reads (f : Expr → Expr) : Prop where\n  reads : ∀ n m, f (.lit n) = .lit m → m = n\n\n\
         end ConstantFolding"] },
   { rule := .world, command := statement, code := 1
-    says := ["World.lean:9: ConstantFolding.inlined in World is not an `@[extern \"symbol\"] opaque` or the one \
+    says := ["World.lean:11: ConstantFolding.inlined in World is not an `@[extern \"symbol\"] opaque` or the one \
         `class World : Prop`", "ConstantFolding.mirror in World is not", "ConstantFolding.defined in World is not",
       "ConstantFolding.Shape in World is not", "ConstantFolding.Costs in World is not",
       "ConstantFolding.Spare in World is not", "ConstantFolding.inWorld is an axiom",
@@ -206,6 +206,7 @@ def fixtures : List Fixture := [
       "world claim ConstantFolding.World.shiftedLate is not `∀ x…, f x… = twin x…`",
       "world claim ConstantFolding.World.tiedAgrees is not",
       "ConstantFolding/Expr.lean:31: ConstantFolding.outside is @[extern] outside World",
+      "World/Ext.lean:7: ConstantFolding.nativeSucc is @[extern] outside World",
       "ConstantFolding.closedLit is an axiom, so the challenge assumes what no test checks"]
     edits := [.replace "World.lean" "class World : Prop where" "@[extern c inline \"lean_nat_add(#1, #2)\"] opaque \
         inlined : @& Nat → @& Nat → Nat\n\ndef mirror (n : Nat) : Nat := n\n\n\
@@ -216,9 +217,12 @@ def fixtures : List Fixture := [
       .replace "World.lean" "  addAgrees : ∀ a b, nativeAdd a b = a + b\n" "  addAgrees : ∀ a b, nativeAdd a b = a + b\n  \
         mirrorAgrees : ∀ n, mirror n = n\n  doubleAgrees : ∀ n, double n = n + n\n  doubleTwice : ∀ n, double n = 2 * n\n  \
         shiftedLate : ∀ n, shifted (n + 1) = n + 2\n  tiedAgrees : ∀ n, tied n = shifted n\n",
+      .write "World/Ext.lean" "module\n\npublic section\n\nnamespace ConstantFolding\n\n\
+        @[extern \"lsc_succ\"] opaque nativeSucc : Nat → Nat\n\nend ConstantFolding\n",
+      .replace "World.lean" "module\n\npublic section" "module\n\npublic import World.Ext\n\npublic section",
       .replace "World.lean" "end ConstantFolding" "class Spare : Prop where\n  spareAgrees : ∀ n, checked n = n\n\n\
         axiom inWorld : ∀ n, checked n = n\n\nend ConstantFolding",
-      .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\n" ++ "\n".intercalate (["defined", "checked", "double", "shifted", "tied"].map
+      .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\n" ++ "\n".intercalate (["defined", "checked", "double", "shifted", "tied", "succ"].map
         fun name => s!"lean_obj_res lsc_{name}(lean_obj_arg n) \{ return n; }")),
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[extern \"lsc_outside\"] opaque outside : Nat → Nat\n\n\
         axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding"] },

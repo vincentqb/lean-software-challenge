@@ -30,7 +30,7 @@ def killLambda (holes : Array Name) (headline : ConstantInfo) (hole : Name) : Me
 def moduleOf (env : Environment) (name : Name) : Name :=
   ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
 
-def isWorld (module : Name) : Bool := module.getRoot == `World
+def isWorld (module : Name) : Bool := module == `World
 
 def isWorldClass (env : Environment) (name : Name) : Bool := isClass env name && isWorld (moduleOf env name)
 
