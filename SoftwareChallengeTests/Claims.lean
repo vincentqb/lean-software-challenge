@@ -33,7 +33,7 @@ def dependenciesGradedProbe (context : Context) : Check Unit := do
   let built := context.dir "dependencyBuilt"
   if ← built.pathExists then IO.FS.removeFile built
   succCopy context.lsc dir
-    [.write "Succ/Solution.lean" (succSolution ++ s!"\n#eval IO.FS.writeFile \"{built}\" \"built\"\n")]
+    [.write "Succ/Solution.lean" (succSolution ++ s!"\n#eval IO.FS.writeFile \"{built}\" \"{← IO.monoNanosNow}\"\n")]
   discard <| step dir lint 1 ["Succ/Solution.lean:16: `#eval` is a command that the agent's files may not use"]
   if ← built.pathExists then throw s!"`lake lint` built Succ/Solution.lean, whose `#eval` wrote {built}"
   (Edit.write "Succ/Solution.lean" "module\n").apply dir

@@ -40,12 +40,13 @@ def ctorName (kind : InductiveVal) (index : Nat) : String := (kind.ctors[index]?
 def checks (rule claim : InductiveVal) : Array (String × (Context → Check String)) :=
   let quiet := fun (check : Context → Check Unit) (context : Context) => do check context; return ""
   #[("grade", gradeRun), ("template", templateRun), ("coverage", quiet coverageRun),
-    ("grade stages", quiet stagesRun), ("scale", quiet scaleRun)] ++
+    ("grade candidates", quiet candidatesRun), ("grade base", quiet baseRun), ("grade sandbox", quiet sandboxRun),
+    ("scale", quiet scaleRun)] ++
   fixtures.toArray.map (fun fixture => (s!"rule {ctorName rule fixture.rule.ctorIdx}",
     quiet (fixtureRun · fixture (ctorName rule fixture.rule.ctorIdx)))) ++
   probes.toArray.map fun (probed, probe) => (s!"claim {ctorName claim probed.ctorIdx}", quiet probe)
 
-def slowFirst : List String := ["grade stages", "coverage", "scale", "template", "grade"]
+def slowFirst : List String := ["grade candidates", "coverage", "scale", "template", "grade"]
 
 def report (start : Nat) (outcomes : Array Outcome) : IO UInt32 := do
   for outcome in outcomes do

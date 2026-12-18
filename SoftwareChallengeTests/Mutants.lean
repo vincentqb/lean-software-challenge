@@ -214,7 +214,7 @@ def mutants : List Mutant := [
   { file := statementFile, old := "(\"definition_names\", toJson challenge.holes)"
     new := "(\"definition_names\", toJson (#[] : Array Name))", check := "template" },
   { file := statementFile, old := "(\"theorem_names\", toJson challenge.targets)"
-    new := "(\"theorem_names\", toJson challenge.headlines)", check := "grade stages" },
+    new := "(\"theorem_names\", toJson challenge.headlines)", check := "grade candidates" },
   { file := statementFile, old := "(\"permitted_axioms\", toJson standardAxioms)"
     new := "(\"permitted_axioms\", toJson (#[] : Array Name))", check := "template" },
   { file := statementFile, old := "let assuming := (classes.filter (!·.2.isEmpty)).map (·.1)"
@@ -377,7 +377,7 @@ def mutants : List Mutant := [
   { file := lakeFile, old := "let read ← if step == \"lint\" then run \"builds\" else pure 0"
     new := "let read ← pure 0", check := "rule builds" },
   { file := lakeFile, old := "  unless read == 0 do return read\n"
-    new := "", check := "grade stages" },
+    new := "", check := "grade candidates" },
   { file := lakeFile, old := "  runBuild do return Job.mixArray (← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ())\n"
     new := "", check := "grade" },
   { file := lakeFile, old := "(\"precompileImports\", config.precompileImports), "
@@ -517,11 +517,11 @@ def mutants : List Mutant := [
   { file := lakeFile, old := "if mod.pkg.keyName == pkg.keyName && !found.any"
     new := "if !found.any", check := "coverage" },
   { file := gradeFile, old := "  unless status.exitCode == 0 && status.stdout.isEmpty do"
-    new := "  unless true do", check := "grade stages" },
+    new := "  unless true do", check := "grade base" },
   { file := gradeFile, old := "    if ← (steps / file).pathExists then IO.FS.removeFile (steps / file)\n"
-    new := "    pure ()\n", check := "grade stages" },
+    new := "    pure ()\n", check := "grade base" },
   { file := gradeFile, old := "  unless (← run context.lake #[\"lint\", \"--\", \"statement\"] base) == 0 do"
-    new := "  unless true do", check := "grade stages" },
+    new := "  unless true do", check := "grade base" },
   { file := gradeFile, old := "    | [\"Solution.lean\"] => true"
     new := "    | [\"Solution.lean\"] => false", check := "grade" },
   { file := gradeFile, old := "    | \"Solution\" :: rest => rest.getLast?.any (·.endsWith \".lean\")"
@@ -535,13 +535,13 @@ def mutants : List Mutant := [
   { file := gradeFile, old := "let agent := components packagePrefix ++ (components facts.challenge).dropLast"
     new := "let agent := components packagePrefix", check := "claim dependenciesGraded" },
   { file := gradeFile, old := "  if files.isEmpty then"
-    new := "  if false then", check := "grade stages" },
+    new := "  if false then", check := "grade base" },
   { file := gradeFile, old := "  let hidden := facts.dependencies.filter fun dependency => coveredRoots.any (within dependency.real ·)"
-    new := "  let hidden : Array Dependency := #[]", check := "grade stages" },
+    new := "  let hidden : Array Dependency := #[]", check := "grade sandbox" },
   { file := gradeFile, old := "match rejection? out.exitCode (out.stdout ++ \"\\n\" ++ out.stderr) with"
-    new := "match (none : Option (String × String)) with", check := "grade stages" },
+    new := "match (none : Option (String × String)) with", check := "grade candidates" },
   { file := gradeFile, old := "  guarded context \"lake lint\" (lintStage context checkout)\n"
-    new := "", check := "grade stages" }]
+    new := "", check := "grade candidates" }]
 
 def Mutant.dir (mutant : Mutant) : String := s!"mutant-{hash (mutant.file, mutant.old, mutant.new, mutant.check)}"
 

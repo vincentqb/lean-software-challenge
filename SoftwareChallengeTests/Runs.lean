@@ -60,15 +60,17 @@ def routed : List Edit := [.replace "lakefile.lean" "  moreLinkObjs := #[nativeO
     moreLinkArgs := #[\"-lm\"]\n"]
 
 def refusedInTemplate : List (List Edit × List String) := [
-  ([.replace challenge "kill fold_normalizes (fold := id)" "kill fold_normalizes (normal := id)"],
-    ["ConstantFolding.normal is not a hole that ConstantFolding.fold_normalizes mentions"]),
-  ([.replace challenge "witness fold_keeps_literal :=" "witness Nat.zero :="], ["Nat.zero has no hypothesis"]),
+  ([.replace challenge "kill fold_normalizes (fold := id)" "kill fold_normalizes (normal := id)",
+      .replace challenge "witness fold_keeps_literal :=" "witness Nat.zero :="],
+    ["ConstantFolding.normal is not a hole that ConstantFolding.fold_normalizes mentions", "Nat.zero has no hypothesis"]),
   ([.replace "Solution/Fold.lean" "end ConstantFolding" "instance (priority := high) : ToString String := \
       ⟨fun _ => \"6\"⟩\n\nend ConstantFolding"],
     ["Main.lean:5: main elaborates otherwise against Solution than against Challenge alone, so the agent's modules change \
       what the owner's main runs. Delete the instances and attributes of Solution that it picks up, then run `lake lint`."]),
-  ([.replace "Main.lean" "ConstantFolding.output (.add (.lit 2) (.lit 3))" "ConstantFolding.evalNative (fun _ => 0) (.lit 5)"],
-    ["Main.lean:5: Main does not elaborate against Challenge alone: Unknown identifier `ConstantFolding.evalNative`"]),
+  ([.replace "Main.lean" "ConstantFolding.output (.add (.lit 2) (.lit 3))" "ConstantFolding.evalNative (fun _ => 0) (.lit 5)",
+      .replace "Main.lean" "public def main" "def main"],
+    ["Main.lean:5: Main does not elaborate against Challenge alone: Unknown identifier `ConstantFolding.evalNative`",
+      "Main.lean:1: Main declares no `public def main`"]),
   (routed, ["lakefile.lean: lean_lib World sets moreLinkArgs, lean_lib ConstantFolding sets moreLinkObjs, lean_lib \
       ConstantFolding sets moreLinkLibs, lean_lib ConstantFolding sets moreLinkArgs, lean_lib ConstantFolding sets \
       weakLinkArgs, lean_lib ConstantFolding sets dynlibs, lean_lib ConstantFolding sets plugins, lean_lib ConstantFolding \
@@ -84,7 +86,6 @@ def refusedInTemplate : List (List Edit × List String) := [
     ["lakefile.lean: Lake writes its artifact cache for constant_folding, software_challenge, so the comparator's \
       sandbox cannot build them and grade cannot judge the solution. Delete `enableArtifactCache := true` from \
       lakefile.lean, unset LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."]),
-  ([.replace "Main.lean" "public def main" "def main"], ["Main.lean:1: Main declares no `public def main`"]),
   ([.replace "lakefile.lean" "root := `Main" "root := `Solution"],
     ["lean_exe constant_folding has root Solution", "Set `root := `Main`"]),
   ([.replace "lakefile.lean" "root := `Main" "root := `Main\n\nlean_exe «extra» where\n  root := `Solution"],
@@ -137,8 +138,8 @@ def gradeRun (context : Context) : Check String := do
   let graded ← step dir #["exe", "grade", fixRef] 0 [s!"accepted: {fixRef}"]
   return ((graded.splitOn "\n").find? (·.startsWith "accepted:")).getD ""
 
-def stagesRun (context : Context) : Check Unit := do
-  let dir := context.dir "stages"
+def candidatesRun (context : Context) : Check Unit := do
+  let dir := context.dir "candidates"
   let built := context.dir "built"
   templateCopy context.lsc dir []
   if ← built.pathExists then IO.FS.removeFile built
@@ -149,14 +150,18 @@ def stagesRun (context : Context) : Check Unit := do
         \"/proc/self/cmdline\").splitOn \"SoftwareChallengeRun\").length > 1 then IO.Process.exit 0\n\n\
         #eval IO.FS.writeFile \"{built}\" \"built\"\n\nend ConstantFolding"],
         "refused: `lake lint` fails on candidate"),
-      ([.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold (fold e)) = true :=\n  normal_fold _"],
-        "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise"),
       ([.replace solution "fold_keeps_literal_applies : ∃ n m, fold (.lit n) = .lit m :=\n  ⟨0, 0, fold_eq_self_of_normal _ rfl⟩"
           "fold_keeps_literal_applies : True :=\n  trivial"],
+        "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise"),
+      ([.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold (fold e)) = true :=\n  normal_fold _"],
         "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise")] do
     committed dir candidate
     discard <| step dir grade 1 [says]
-  if ← built.pathExists then throw s!"grade ran the candidate's `#eval`, which wrote {built}, before it judged the candidate"
+    if ← built.pathExists then throw s!"grade ran the candidate's `#eval`, which wrote {built}, before it judged the candidate"
+
+def baseRun (context : Context) : Check Unit := do
+  let dir := context.dir "base"
+  templateCopy context.lsc dir []
   committed dir []
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding" "theorem eval_zero (env : Nat → Nat) : \
     eval env (.lit 0) = 0 := rfl\n\nend ConstantFolding").apply dir
@@ -172,7 +177,10 @@ def stagesRun (context : Context) : Check Unit := do
   (Edit.replace "lakefile.lean" "@[default_target]\nlean_exe" "script quiet do\n  return 0\n\n@[default_target]\nlean_exe").apply dir
   committed dir []
   discard <| step dir grade 3 ["solver.json is missing", "Set `lintDriver := \"software_challenge/lint\"`"]
-  (Edit.replace "lakefile.lean" "lintDriver := \"constant_folding/quiet\"" "lintDriver := \"software_challenge/lint\"").apply dir
+
+def sandboxRun (context : Context) : Check Unit := do
+  let dir := context.dir "sandbox"
+  templateCopy context.lsc dir []
   IO.FS.withTempDir fun hidden => do
     IO.FS.writeFile (hidden / "lakefile.lean") "import Lake\nopen Lake DSL\n\npackage «hidden»\n"
     (Edit.replace "lakefile.lean" "require software_challenge from git"
