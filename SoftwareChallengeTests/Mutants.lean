@@ -317,7 +317,7 @@ def mutants : List Mutant := [
     new := "false", check := "rule builds" },
   { file := sourceFile, old := "stx[0].isToken \"set_option\" && !options.contains stx[1].getId"
     new := "false", check := "rule builds" },
-  { file := sourceFile, old := "(Command.mkState env) #[(header, false)]"
+  { file := sourceFile, old := "(Command.mkState env) #[(header, messages.hasErrors)]"
     new := "(Command.mkState env) #[]", check := "rule builds" },
   { file := sourceFile, old := "#[``Parser.Command.namespace, ``Parser.Command.end"
     new := "#[``Parser.Command.end", check := "coverage" },
@@ -327,8 +327,21 @@ def mutants : List Mutant := [
     new := "``Parser.Command.end]", check := "coverage" },
   { file := sourceFile, old := "(read.push (command, log.hasErrors))"
     new := "(read.push (command, false))", check := "rule builds" },
-  { file := sourceFile, old := "let agents := plan.modules.filter (plan.isAgent ·.module)"
-    new := "let agents := plan.modules", check := "template" },
+  { file := sourceFile, old := "for source in plan.modules.filter (plan.isAgent ·.module) do"
+    new := "for source in plan.modules do", check := "template" },
+  { file := sourceFile, old := "#[(header, messages.hasErrors)]"
+    new := "#[(header, false)]", check := "rule builds" },
+  { file := sourceFile, old := "(owners.getD i.module #[i])"
+    new := "#[i]", check := "grade" },
+  { file := sourceFile, old := "owners.getD i.module #[i]"
+    new := "owners.getD i.module #[]", check := "template" },
+  { file := sourceFile, old := "    owners := owners.insert source.module imports\n"
+    new := "", check := "grade" },
+  { file := sourceFile, old := "    unsafe enableInitializersExecution\n    let (env, messages) ← processHeaderCore"
+    new := "    let (env, messages) ← processHeaderCore", check := "template" },
+  { file := sourceFile, old := "processHeaderCore header.startPos imports header.isModule {} messages input\n    let read"
+    new := "processHeaderCore header.startPos header.imports header.isModule {} messages input\n    let read",
+    check := "grade" },
   { file := planFile, old := "  unsafe enableInitializersExecution\n  importModules"
     new := "  importModules", check := "template" },
   { file := sourceFile, old := "  unsafe enableInitializersExecution\n  let (env, messages) ← processHeaderCore"
@@ -349,8 +362,12 @@ def mutants : List Mutant := [
     new := "← pure none", check := "template" },
   { file := lintFile, old := " ++ (← mainProblems plan program)"
     new := "", check := "template" },
-  { file := lintFile, old := " ++ (← builtProblems plan)"
-    new := "", check := "rule builds" },
+  { file := lakeFile, old := "let read ← if step == \"lint\" then run \"builds\" else pure 0"
+    new := "let read ← pure 0", check := "rule builds" },
+  { file := lakeFile, old := "  unless read == 0 do return read\n"
+    new := "", check := "grade stages" },
+  { file := lakeFile, old := "  runBuild do return Job.mixArray (← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ())\n"
+    new := "", check := "grade" },
   { file := lakeFile, old := "(\"precompileImports\", config.precompileImports), "
     new := "", check := "template" },
   { file := lakeFile, old := "if lib.config.roots == #[world] && [\"moreLinkObjs\", \"precompileModules\"].contains field then none"
@@ -409,12 +426,6 @@ def mutants : List Mutant := [
     new := "if let some symbol := (none : Option Name) then", check := "rule runs" },
   { file := programFile, old := "if let some extra := (← collectAxioms info.name).find? (!standardAxioms.contains ·) then"
     new := "if let some extra := (none : Option Name) then", check := "rule runs" },
-  { file := programFile, old := "if plan.isAgent (moduleOf env info.name) && (isIOUnitInitFn"
-    new := "if (isIOUnitInitFn", check := "coverage" },
-  { file := programFile, old := "(isIOUnitInitFn env info.name || hasInitAttr env info.name)"
-    new := "hasInitAttr env info.name", check := "rule runs" },
-  { file := programFile, old := "(isIOUnitInitFn env info.name || hasInitAttr env info.name)"
-    new := "isIOUnitInitFn env info.name", check := "rule runs" },
   { file := programFile, old := "if isExtern env name && !(challenge.externs.contains name ||"
     new := "if isExtern env name && !(false ||", check := "template" },
   { file := programFile, old := "if isExtern env name && !(challenge.externs.contains name ||"
@@ -433,7 +444,7 @@ def mutants : List Mutant := [
     new := "if false then", check := "rule runs" },
   { file := programFile, old := "if implemented && !reached.contains hole then"
     new := "if !reached.contains hole then", check := "rule pending" },
-  { file := lintFile, old := "return if challenge.problems.isEmpty then 0 else 1"
+  { file := lintFile, old := "return if problems.isEmpty then 0 else 1"
     new := "return 0", check := "rule statement" },
   { file := lintFile, old := "  if isHole info then\n"
     new := "  if false then\n", check := "rule pending" },
@@ -471,6 +482,14 @@ def mutants : List Mutant := [
     new := "if true then", check := "coverage" },
   { file := lakeFile, old := "    gradedOnly pkg roots\n"
     new := "", check := "coverage" },
+  { file := lakeFile, old := "(challenge.name.getPrefix ++ `Solution).isPrefixOf mod.name"
+    new := "(`Solution).isPrefixOf mod.name", check := "claim dependenciesGraded" },
+  { file := lakeFile, old := "(← closureOf #[mod]).all (!isAgent ·)"
+    new := "!isAgent mod", check := "grade stages" },
+  { file := lakeFile, old := "(← closureOf #[mod]).all (!isAgent ·)"
+    new := "true", check := "grade stages" },
+  { file := lakeFile, old := "let readable ← (← closureOf roots)"
+    new := "let readable ← (← closureOf #[challenge])", check := "grade" },
   { file := lakeFile, old := "mod.pkg.keyName == dep.keyName && "
     new := "", check := "coverage" },
   { file := lakeFile, old := "!graded.any (·.name == mod.name)"
@@ -509,10 +528,8 @@ def mutants : List Mutant := [
     new := "  let hidden : Array Dependency := #[]", check := "grade stages" },
   { file := gradeFile, old := "match rejection? out.exitCode (out.stdout ++ \"\\n\" ++ out.stderr) with"
     new := "match (none : Option (String × String)) with", check := "grade stages" },
-  { file := gradeFile, old := "  for step in [\"build\", \"lint\"] do"
-    new := "  for step in [\"lint\"] do", check := "grade stages" },
-  { file := gradeFile, old := "  for step in [\"build\", \"lint\"] do"
-    new := "  for step in [\"build\"] do", check := "grade stages" }]
+  { file := gradeFile, old := "  guarded context \"lake lint\" (lintStage context checkout)\n"
+    new := "", check := "grade stages" }]
 
 def lineOfText (text old : String) : Nat := (((text.splitOn old).headD "").splitOn "\n").length
 

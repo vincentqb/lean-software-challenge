@@ -88,11 +88,11 @@ def refusedInTemplate : List (List Edit × List String) := [
 def templateRun (context : Context) : Check String := do
   let dir := context.dir "template"
   templateCopy context.lsc dir []
-  discard <| step dir #["build"] 0 []
   let linted ← step dir lint 0 ["Done: 2 of 2 holes, 6 of 6 headlines, 1 of 1 witnesses",
     "Assumed by ConstantFolding.output_correct: ConstantFolding.World.addAgrees, tested by \
       ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry"]
   let compared ← comparatorIn dir "solver"
+  discard <| step dir #["build"] 0 []
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   for (edits, says) in refusedInTemplate do
     for edit in edits do edit.apply dir
@@ -120,8 +120,10 @@ def Edit.under (dir : String) : Edit → Edit
 def gradeRun (context : Context) : Check String := do
   let repo := context.dir "nested"
   let dir := repo / "package"
-  templateCopy context.lsc dir stub
-  let candidate := (← solved context) ++ [.replace "ConstantFolding/Expr.lean" "end ConstantFolding"
+  templateCopy context.lsc dir (stub ++ [.write "ConstantFolding/Lemmas.lean" "module\n\npublic import ConstantFolding.Expr\n",
+    .replace "lakefile.lean" "roots := #[`ConstantFolding.Expr]" "roots := #[`ConstantFolding.Expr, `ConstantFolding.Lemmas]"])
+  let candidate := (← solved context) ++ [.replace "Solution/Fold.lean" "public import ConstantFolding.Expr"
+    "public import ConstantFolding.Lemmas", .replace "ConstantFolding/Expr.lean" "end ConstantFolding"
     "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding"]
   committed repo (candidate.map (Edit.under "package") ++ [.write "other/Solution.lean" "theorem outside : True := trivial\n"])
   let sha := (← gitIn repo #["rev-parse", "candidate"]).output.trimAscii.toString
@@ -138,12 +140,16 @@ def gradeRun (context : Context) : Check String := do
 
 def stagesRun (context : Context) : Check Unit := do
   let dir := context.dir "stages"
+  let built := context.dir "built"
   templateCopy context.lsc dir []
+  if ← built.pathExists then IO.FS.removeFile built
   for (candidate, says) in [
       ([Edit.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold e) = true :=\n  normal_fold"],
-        "refused: `lake build` fails on candidate"),
-      ([.replace "Solution/Fold.lean" "end ConstantFolding" "@[export lsc_mirror] def mirror (n : Nat) : Nat := n\n\n\
-        end ConstantFolding"], "refused: `lake lint` fails on candidate"),
+        "refused: `lake lint` fails on candidate"),
+      ([.replace "Solution/Output.lean" "end ConstantFolding" s!"initialize do\n  if ((← IO.FS.readFile \
+        \"/proc/self/cmdline\").splitOn \"SoftwareChallengeRun\").length > 1 then IO.Process.exit 0\n\n\
+        #eval IO.FS.writeFile \"{built}\" \"built\"\n\nend ConstantFolding"],
+        "refused: `lake lint` fails on candidate"),
       ([.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold (fold e)) = true :=\n  normal_fold _"],
         "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise"),
       ([.replace solution "fold_keeps_literal_applies : ∃ n m, fold (.lit n) = .lit m :=\n  ⟨0, 0, fold_eq_self_of_normal _ rfl⟩"
@@ -151,6 +157,7 @@ def stagesRun (context : Context) : Check Unit := do
         "refused: `lake comparator` rejects candidate, as printed above, because the solution states a theorem otherwise")] do
     committed dir candidate
     discard <| step dir grade 1 [says]
+  if ← built.pathExists then throw s!"grade ran the candidate's `#eval`, which wrote {built}, before it judged the candidate"
   committed dir []
   (Edit.replace "ConstantFolding/Expr.lean" "end ConstantFolding" "theorem eval_zero (env : Nat → Nat) : \
     eval env (.lit 0) = 0 := rfl\n\nend ConstantFolding").apply dir
@@ -672,7 +679,6 @@ def coverageRun (context : Context) : Check Unit := do
   templateCopy context.lsc dir (coverage ++ [.replace "lakefile.lean" "require software_challenge from git"
     s!"require «ffi» from \"{ffi}\"\n\nrequire «succ» from \"{succ}\"\n\nrequire software_challenge from git"])
   discard <| step dir #["update", "ffi", "succ"] 0 []
-  discard <| step dir #["build"] 0 []
   discard <| step dir lint 0 ["Done: 2 of 2 holes, 18 of 18 headlines, 4 of 4 witnesses",
     ": ConstantFolding.World.addAgrees, tested by ConstantFolding.addAgrees_typed, ConstantFolding.addAgrees_sweep, \
       ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry; \
@@ -716,7 +722,6 @@ def scaleRun (context : Context) : Check Unit := do
   let block := "def fold : Expr" ++ ((((text.splitOn "def fold : Expr").getD 1 "").splitOn tests).headD "")
   templateCopy context.lsc dir [.replace challenge tests (String.join ((List.range 299).map fun index =>
     s!"namespace Copy{index}\n\n{block}end Copy{index}\n\n") ++ tests)]
-  discard <| step dir #["build"] 0 []
   discard <| step dir lint 2 ["Done: 2 of 600 holes, 6 of 1800 headlines, 1 of 300 witnesses"]
 
 end SoftwareChallengeTests

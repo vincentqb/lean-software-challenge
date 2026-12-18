@@ -16,10 +16,9 @@ def readTested (plan : Plan) : IO Challenge := do
       (tested.walk swaps (← getConstInfo test).type.getUsedConstants)
   return { challenge with problems := challenge.problems ++ problems }
 
-def statementStep (plan : Plan) : IO UInt32 := do
-  let challenge ← readTested plan
-  IO.println ("\n".intercalate (listing "Errors" challenge.problems).toList)
-  return if challenge.problems.isEmpty then 0 else 1
+def errorsStep (problems : Array Problem) : IO UInt32 := do
+  (listing "Errors" problems).forM IO.println
+  return if problems.isEmpty then 0 else 1
 
 def standing (plan : Plan) (env : Environment) (stated : Stated) : MetaM (Option Problem) := do
   let problem := fun (what why fix : String) =>
@@ -41,7 +40,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
   let program ← Program.load plan.main
   let (runs, standings) ← inEnv program.env do
     return (← program.problems plan challenge, ← challenge.stated.mapM (standing plan program.env))
-  let errors := challenge.problems ++ runs ++ (← mainProblems plan program) ++ (← builtProblems plan)
+  let errors := challenge.problems ++ runs ++ (← mainProblems plan program)
   let pending := standings.filterMap id
   let proved := fun (kind plural : String) =>
     let counted := (challenge.stated.zip standings).filter (·.1.kind == kind)

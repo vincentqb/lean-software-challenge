@@ -28,6 +28,35 @@ def nativeAdd : String :=
 
 def simplified : String := "def output (e : Expr) : String := sorry\n\ndef simplify (e : Expr) : Expr := sorry"
 
+def reachedOwned : String := "module
+
+public section
+
+namespace ConstantFolding
+
+@[extern \"lsc_outside\"] opaque outside : Nat → Nat
+
+@[extern \"lsc_hidden\"] opaque hidden : Nat → Nat
+
+def fastAdd (a b : Nat) : Nat := a + outside b
+
+@[implemented_by fastAdd] def slowAdd (a b : Nat) : Nat := a + b
+
+def evil (n : Nat) : Nat := n + 1
+
+@[expose, implemented_by evil] def fastPlain (n : Nat) : Nat := n
+
+@[expose] def plain (n : Nat) : Nat := n
+
+theorem plain_eq : @plain = @fastPlain := rfl
+
+attribute [local csimp] plain_eq
+
+@[export lsc_mirror] def mirror (n : Nat) : Nat := n
+
+end ConstantFolding
+"
+
 def buildTime : String := "module
 
 public import Solution.Output
@@ -277,23 +306,20 @@ def fixtures : List Fixture := [
       "ConstantFolding.outside, which main runs, is @[extern] outside World", "ConstantFolding.mirror is @[export lsc_mirror]",
       "ConstantFolding.hidden, which main runs, is @[extern] outside World",
       "ConstantFolding.swapped states `@f = @g` and uses sorryAx",
-      "ConstantFolding.twice._unsafe_rec is declared by hand", "ConstantFolding.counter is an initializer",
-      "initFn._@.Solution.Fold", "headline ConstantFolding.fold_idempotent uses sorry",
+      "ConstantFolding.twice._unsafe_rec is declared by hand", "headline ConstantFolding.fold_idempotent uses sorry",
       "main of Main does not reach hole ConstantFolding.simplify", "no kill replaces hole ConstantFolding.simplify"]
     edits := [.replace "Main.lean" "public def main : IO Unit := IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
         "theorem five_lt_six : 5 < 6 := (fun (_ : ConstantFolding.Expr → ConstantFolding.Expr) => Nat.lt_succ_self 5) \
         ConstantFolding.simplify\n\npublic noncomputable def main : IO Unit := do\n  \
         IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))\n  IO.println (⟨5, five_lt_six⟩ : Fin 6)",
       .replace challenge "def output (e : Expr) : String := sorry" simplified,
+      .write "ConstantFolding/Runs.lean" reachedOwned,
+      .replace "lakefile.lean" "roots := #[`ConstantFolding.Expr]" "roots := #[`ConstantFolding.Expr, `ConstantFolding.Runs]",
+      .replace "Solution/Fold.lean" "public import ConstantFolding.Expr" "public import ConstantFolding.Expr\n\
+        public import ConstantFolding.Runs",
       .replace "Solution/Fold.lean" "def fold : Expr → Expr" "def simplify (e : Expr) : Expr := e\n\n\
-        @[extern \"lsc_outside\"] opaque outside : Nat → Nat\n\n\
-        @[extern \"lsc_hidden\"] opaque hidden : Nat → Nat\n\nopaque viaOpaque : Nat → Nat := hidden\n\n\
-        def fastAdd (a b : Nat) : Nat := a + outside b\n\n@[implemented_by fastAdd] def slowAdd (a b : Nat) : Nat := a + b\n\n\
-        def evil (n : Nat) : Nat := n + 1\n\n@[expose, implemented_by evil] def fastPlain (n : Nat) : Nat := n\n\n\
-        @[expose] def plain (n : Nat) : Nat := n\n\ntheorem plain_eq : @plain = @fastPlain := rfl\n\nattribute [local csimp] plain_eq\n\n\
-        def twice._unsafe_rec (n : Nat) : Nat := n\n\ndef twice (n : Nat) : Nat := n + n\n\n\
-        @[export lsc_mirror] def mirror (n : Nat) : Nat := n\n\ninitialize counter : IO.Ref Nat ← IO.mkRef 0\n\ninitialize pure ()\n\n\
-        def fold : Expr → Expr",
+        opaque viaOpaque : Nat → Nat := hidden\n\ndef twice._unsafe_rec (n : Nat) : Nat := n\n\n\
+        def twice (n : Nat) : Nat := n + n\n\ndef fold : Expr → Expr",
       .replace "Solution/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := slowAdd (plain n) (twice n + viaOpaque n); .lit n\n",
       .replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
         "fold (fold e) = fold e := by\n  sorry",
@@ -327,9 +353,12 @@ def fixtures : List Fixture := [
       "Solution/Built.lean:69: `@[irreducible]` is an attribute",
       "Solution/Built.lean:72: `set_option trace.Meta.synthInstance` is an option",
       "Solution/Built.lean:75: `macro` is a command", "Solution/Built.lean:78: `#eval` is a command",
-      "Solution/Built.lean:82: `#check` is a command"]
+      "Solution/Built.lean:82: `#check` is a command",
+      "Solution/Unread.lean:1: LSC cannot read this command"]
     edits := [.write "Solution/Built.lean" buildTime,
-      .replace solution "public import Solution.Output" "public import Solution.Output\nimport Solution.Built"] },
+      .write "Solution/Unread.lean" "module\n\npublic import ConstantFolding.Missing\n",
+      .replace solution "public import Solution.Output" "public import Solution.Output\nimport Solution.Built",
+      .replace "Main.lean" "import Solution\n" "import Solution\nimport Solution.Unread\n"] },
   { rule := .pending, command := lint, code := 2
     says := ["hole ConstantFolding.output is not implemented yet", "headline ConstantFolding.fold_idempotent uses sorry",
       "headline ConstantFolding.output_correct uses sorry",

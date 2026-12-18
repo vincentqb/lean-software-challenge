@@ -213,13 +213,13 @@ def worktreeStage (context : Context) (packagePrefix : String) (facts : BaseFact
   IO.FS.writeFile (checkout / ".lake" / "package-overrides.json") overrides.pretty
   return checkout
 
-def stepStage (context : Context) (checkout : FilePath) (step : String) : Judge Unit := do
-  match ← run context.lake #[step] checkout with
+def lintStage (context : Context) (checkout : FilePath) : Judge Unit := do
+  match ← run context.lake #["lint"] checkout with
   | 0 => return
-  | 3 => stop .cannotJudge s!"cannot judge: `lake {step}` stopped in {checkout} before judging, as printed \
-      above, so grade cannot tell whether {context.candidate} is right. Run `lake {step}` in a checkout of \
+  | 3 => stop .cannotJudge s!"cannot judge: `lake lint` stopped in {checkout} before judging, as printed \
+      above, so grade cannot tell whether {context.candidate} is right. Run `lake lint` in a checkout of \
       {context.candidate} to see the cause, fix it there, {context.amended}."
-  | _ => stop .refuse s!"refused: `lake {step}` fails on {context.candidate}, as printed above. Fix each \
+  | _ => stop .refuse s!"refused: `lake lint` fails on {context.candidate}, as printed above. Fix each \
       problem it reports in {context.candidate} as it says, {context.amended}."
 
 def comparatorRun (context : Context) (config : String) (dir : FilePath) : IO IO.Process.Output := do
@@ -256,8 +256,7 @@ def judge (context : Context) : Judge Unit := do
   let packagePrefix ← guarded context "git diff" (ownedStage context facts)
   guarded context "lake lint -- statement" (dependenciesStage context facts)
   let checkout ← guarded context "git worktree add" (worktreeStage context packagePrefix facts)
-  for step in ["build", "lint"] do
-    guarded context s!"lake {step}" (stepStage context checkout step)
+  guarded context "lake lint" (lintStage context checkout)
   guarded context "lake comparator" (solverStage context checkout facts)
 
 def clean (context : Context) : IO Unit := do
@@ -284,8 +283,8 @@ def grade (candidate : String) : IO UInt32 := do
     stamp := s!"{← IO.monoNanosNow}-{← IO.Process.getPID}" }
   match ← try (judge context).run finally clean context with
   | .ok () =>
-    IO.println s!"accepted: {candidate} proves every target that {base} states, and passes `lake build`, \
-      `lake lint` and `lake comparator`."
+    IO.println s!"accepted: {candidate} proves every target that {base} states, and passes `lake lint` and \
+      `lake comparator`."
     return 0
   | .error stopped =>
     IO.eprintln stopped.detail

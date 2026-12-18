@@ -140,15 +140,22 @@ def programOf (pkg : Package) (challenge : Lake.Module) : FetchM Lake.Module := 
 script lint args do
   let pkg ← getRootPackage
   let step := if args == ["statement"] then "statement" else "lint"
-  let plan ← runBuild do
+  let (plan, roots) ← runBuild do
     let challenge ← rootNamed pkg "Challenge" "lake lint"
     let main ← programOf pkg challenge
     let roots := if step == "statement" then #[challenge] else #[challenge, main]
     gradedOnly pkg roots
+    let isAgent := fun (mod : Lake.Module) => (challenge.name.getPrefix ++ `Solution).isPrefixOf mod.name
+    let readable ← (← closureOf roots).filterM fun mod => return (← closureOf #[mod]).all (!isAgent ·)
     let plan ← planOf pkg challenge main (← packageClosure pkg roots)
-    let built ← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ()
-    return ((← stepsJob).mix (Job.mixArray built)).map fun _ => plan
-  (← IO.Process.spawn (← stepProcess pkg step plan (← getLean) (← getAugmentedEnv))).wait
+    let built ← readable.mapM fun mod => return (← mod.olean.fetch).map fun _ => ()
+    return ((← stepsJob).mix (Job.mixArray built)).map fun _ => (plan, roots)
+  let run := fun (step : String) => do
+    (← IO.Process.spawn (← stepProcess pkg step plan (← getLean) (← getAugmentedEnv))).wait
+  let read ← if step == "lint" then run "builds" else pure 0
+  unless read == 0 do return read
+  runBuild do return Job.mixArray (← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ())
+  run step
 
 script test args do
   let pkg ← getRootPackage

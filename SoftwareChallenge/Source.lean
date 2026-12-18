@@ -57,13 +57,17 @@ partial def readCommands (input : Parser.InputContext) (parser : Parser.ModulePa
   readCommands input parser ((elaborated.toOption.map (·.2)).getD state) (read.push (command, log.hasErrors))
 
 def builtProblems (plan : Plan) : IO (Array Problem) := do
-  let agents := plan.modules.filter (plan.isAgent ·.module)
-  let env ← envOf (agents.map (·.module))
-  agents.flatMapM fun source => do
+  let mut owners : NameMap (Array Import) := {}
+  let mut problems := #[]
+  for source in plan.modules.filter (plan.isAgent ·.module) do
     let input := Parser.mkInputContext (← IO.FS.readFile source.file) source.file
-    let (header, parser, _) ← Parser.parseHeader input
-    let read ← readCommands input parser (Command.mkState env) #[(header, false)]
-    return read.filterMap fun (command, broken) => do
+    let ((header : HeaderSyntax), parser, messages) ← Parser.parseHeader input
+    let imports := (header.imports.toList.flatMap fun i => (owners.getD i.module #[i]).toList).eraseDups.toArray
+    owners := owners.insert source.module imports
+    unsafe enableInitializersExecution
+    let (env, messages) ← processHeaderCore header.startPos imports header.isModule {} messages input
+    let read ← readCommands input parser (Command.mkState env) #[(header, messages.hasErrors)]
+    problems := problems ++ read.filterMap fun (command, broken) => do
       let (found, what, why, fix) ← if broken then some (command, "LSC cannot read this command with the syntax of Lean \
         and of the owner's modules", "so it cannot tell whether code of the agent runs while Lean builds",
         "Write it in the syntax of Lean and of the owner's modules alone")
@@ -71,6 +75,7 @@ def builtProblems (plan : Plan) : IO (Array Problem) := do
           "so the build may do what no check reads", s!"Delete it, and {fix}")
       let place := s!"{source.file}:{(input.fileMap.toPosition (found.getPos?.getD 0)).line}"
       return { rule := .builds, place, what, why, fix, next := "lake lint" }
+  return problems
 
 def erased (e : Expr) : MetaM Expr :=
   transform e (pre := fun e => do

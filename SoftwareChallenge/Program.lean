@@ -99,10 +99,6 @@ def Program.problems (program : Program) (plan : Plan) (challenge : Challenge) :
         problems := problems.push (← problem info.name s!"{privateToUserName info.name} states `@f = @g` and uses {extra}"
           "so @[csimp] may swap code that runs for code that no standard proof equates"
           s!"Prove it from the standard axioms alone, or state it of applications, as `∀ x, f x = g x`")
-  for info in declared do
-    if plan.isAgent (moduleOf env info.name) && (isIOUnitInitFn env info.name || hasInitAttr env info.name) then
-      problems := problems.push (← problem info.name s!"{privateToUserName info.name} is an initializer"
-        "so it runs before main and may do what no headline states" "Delete it, and compute in the holes alone")
   let reached := program.walk swaps #[`main]
   problems := problems ++ (← program.reachedProblems plan challenge .runs "main" reached)
   let implemented := challenge.holes.all fun hole => (env.find? hole).any (!isHole ·)

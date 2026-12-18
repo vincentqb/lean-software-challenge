@@ -32,11 +32,13 @@ def dependenciesGradedProbe (context : Context) : Check Unit := do
   let dir := context.dir "dependenciesGraded"
   succCopy context.lsc dir [.write "Succ/Solution.lean" "module\n"]
   committed dir [.write "Succ/Solution.lean" succSolution]
-  discard <| step dir grade 0 ["accepted: candidate"]
-  (Edit.write "Succ/Solution.lean" (succSolution ++ "\n#eval 1\n")).apply dir
-  discard <| step dir lint 1 ["Succ/Solution.lean:16: `#eval` is a command that the agent's files may not use",
-    "Done: 1 of 1 holes, 1 of 1 headlines, 0 of 0 witnesses",
+  discard <| step dir grade 0 ["accepted: candidate", "Done: 1 of 1 holes, 1 of 1 headlines, 0 of 0 witnesses",
     "Assumed by Succ.succ_correct: Succ.World.succAgrees, tested by Succ.succAgrees_range"]
+  let built := context.dir "dependencyBuilt"
+  if ← built.pathExists then IO.FS.removeFile built
+  (Edit.write "Succ/Solution.lean" (succSolution ++ s!"\n#eval IO.FS.writeFile \"{built}\" \"built\"\n")).apply dir
+  discard <| step dir lint 1 ["Succ/Solution.lean:16: `#eval` is a command that the agent's files may not use"]
+  if ← built.pathExists then throw s!"`lake lint` built Succ/Solution.lean, whose `#eval` wrote {built}"
 
 def probes : List (Claim × (Context → Check Unit)) :=
   [(.externRuns, externRunsProbe), (.namesAreUnique, namesAreUniqueProbe), (.comparatorReplays, comparatorReplaysProbe),
