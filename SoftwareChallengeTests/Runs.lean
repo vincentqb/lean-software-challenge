@@ -147,7 +147,7 @@ def candidatesRun (context : Context) : Check Unit := do
       ([Edit.replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold e) = true :=\n  normal_fold"],
         "refused: `lake lint` fails on candidate"),
       ([.replace "Solution/Output.lean" "end ConstantFolding" s!"initialize do\n  if ((← IO.FS.readFile \
-        \"/proc/self/cmdline\").splitOn \"SoftwareChallengeRun\").length > 1 then IO.Process.exit 0\n\n\
+        \"/proc/self/cmdline\").splitOn \"software_challenge_step\").length > 1 then IO.Process.exit 0\n\n\
         #eval IO.FS.writeFile \"{built}\" \"built\"\n\nend ConstantFolding"],
         "refused: `lake lint` fails on candidate"),
       ([.replace solution "fold_keeps_literal_applies : ∃ n m, fold (.lit n) = .lit m :=\n  ⟨0, 0, fold_eq_self_of_normal _ rfl⟩"

@@ -13,11 +13,17 @@ lean_lib «SoftwareChallenge» where
   globs := #[.andSubmodules `SoftwareChallenge, .one `SoftwareChallengeRun]
 
 @[default_target]
-lean_exe «grade» where root := `SoftwareChallenge.Grade
+lean_exe «grade» where
+  root := `SoftwareChallenge.Grade
+  moreLinkArgs := #["-lleanshared", "-lInit_shared"]
+
+@[default_target]
+lean_exe «software_challenge_step» where
+  root := `SoftwareChallengeRun
+  supportInterpreter := true
+  moreLinkArgs := #["-lleanshared", "-lInit_shared"]
 
 lean_lib «SoftwareChallengeTests» where globs := #[.andSubmodules `SoftwareChallengeTests]
-
-def runner : System.FilePath := __dir__ / "SoftwareChallengeRun.lean"
 
 def stepDir (pkg : Package) : System.FilePath := pkg.buildDir / "softwareChallenge"
 
@@ -69,17 +75,11 @@ def planOf (pkg : Package) (challenge main : Lake.Module) (modules : Array Lake.
     ("challenge", source challenge), ("main", toJson main.name), ("modules", toJson (modules.map source)),
     ("packages", toJson packages), ("worlds", toJson worlds)]
 
-def stepsJob : FetchM (Job Unit) := do
-  let some steps ← findModule? `SoftwareChallenge.Steps | error "SoftwareChallenge.Steps is not in the workspace, \
-    so no step can run. Require software_challenge in lakefile.lean, then run `lake build`."
-  return (← steps.irArts.fetch).map fun _ => ()
-
-def stepProcess (pkg : Package) (step : String) (plan : Json) (lean : System.FilePath)
+def stepProcess (pkg : Package) (step : String) (plan : Json) (exe : System.FilePath)
     (env : Array (String × Option String)) : IO IO.Process.SpawnArgs := do
   IO.FS.createDirAll (stepDir pkg)
   IO.FS.writeFile (stepDir pkg / s!"{step}.json") plan.pretty
-  return { cmd := lean.toString, args := #["--run", runner.toString, step, (stepDir pkg / s!"{step}.json").toString]
-           cwd := pkg.dir, env }
+  return { cmd := exe.toString, args := #[step, (stepDir pkg / s!"{step}.json").toString], cwd := pkg.dir, env }
 
 def routesOf (config : LeanConfig) (precompiled : Bool) : Array String :=
   ((#[("moreLinkObjs", !config.moreLinkObjs.isEmpty), ("moreLinkLibs", !config.moreLinkLibs.isEmpty),
@@ -140,7 +140,7 @@ def programOf (pkg : Package) (challenge : Lake.Module) : FetchM Lake.Module := 
 script lint args do
   let pkg ← getRootPackage
   let step := if args == ["statement"] then "statement" else "lint"
-  let (plan, roots) ← runBuild do
+  let (plan, roots, exe) ← runBuild do
     let challenge ← rootNamed pkg "Challenge" "lake lint"
     let main ← programOf pkg challenge
     let roots := if step == "statement" then #[challenge] else #[challenge, main]
@@ -149,9 +149,9 @@ script lint args do
     let readable ← (← closureOf roots).filterM fun mod => return (← closureOf #[mod]).all (!isAgent ·)
     let plan ← planOf pkg challenge main (← packageClosure pkg roots)
     let built ← readable.mapM fun mod => return (← mod.olean.fetch).map fun _ => ()
-    return ((← stepsJob).mix (Job.mixArray built)).map fun _ => (plan, roots)
+    return ((← software_challenge_step.fetch).add (Job.mixArray built)).map fun exe => (plan, roots, exe)
   let run := fun (step : String) => do
-    (← IO.Process.spawn (← stepProcess pkg step plan (← getLean) (← getAugmentedEnv))).wait
+    (← IO.Process.spawn (← stepProcess pkg step plan exe (← getAugmentedEnv))).wait
   let read ← if step == "lint" then run "builds" else pure 0
   unless read == 0 do return read
   runBuild do return Job.mixArray (← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ())
@@ -161,7 +161,6 @@ script test args do
   let pkg ← getRootPackage
   runBuild do
     let some suite ← findModule? `SoftwareChallengeTests.Suite | error "SoftwareChallengeTests.Suite is missing"
-    let some run ← findModule? `SoftwareChallengeRun | error "SoftwareChallengeRun is missing"
-    return (((← suite.irArts.fetch).mix (← run.irArts.fetch)).mix (← stepsJob)).mix ((← grade.fetch).map fun _ => ())
+    return (((← suite.irArts.fetch).mix (← software_challenge_step.fetch))).mix (← grade.fetch)
   (← IO.Process.spawn { cmd := (← getLean).toString, cwd := pkg.dir, env := ← getAugmentedEnv
                         args := #["--run", (pkg.dir / "SoftwareChallengeTests.lean").toString] ++ args.toArray }).wait

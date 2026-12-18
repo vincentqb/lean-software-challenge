@@ -10,7 +10,7 @@ structure Program where
 
 def Program.load (module : Name) : IO Program := do
   let env ← envOf #[module]
-  let lib ← IO.FS.realPath (← getLibDir (← getBuildDir))
+  let lib ← IO.FS.realPath ((← findSysroot) / "lib" / "lean")
   let trusted ← env.header.moduleNames.foldlM (init := {}) fun trusted module => do
     let file ← IO.FS.realPath (← findOLean module)
     return if lib.components.isPrefixOf file.components then trusted.insert module else trusted

@@ -14,7 +14,7 @@ def runStep (args : List String) : IO UInt32 := do
     return 3
 where
   usage : IO UInt32 := do
-    IO.eprintln "usage: `lean --run SoftwareChallengeRun.lean (statement | builds | lint) <plan.json>`, as the \
+    IO.eprintln "usage: `software_challenge_step (statement | builds | lint) <plan.json>`, as the \
       lakefile of software_challenge runs it from `lake lint`"
     return 3
 
