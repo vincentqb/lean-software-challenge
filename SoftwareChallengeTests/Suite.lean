@@ -45,6 +45,8 @@ def checks (rule claim : InductiveVal) : Array (String × (Context → Check Str
     quiet (fixtureRun · fixture (ctorName rule fixture.rule.ctorIdx)))) ++
   probes.toArray.map fun (probed, probe) => (s!"claim {ctorName claim probed.ctorIdx}", quiet probe)
 
+def slowFirst : List String := ["grade stages", "coverage", "scale", "template", "grade"]
+
 def report (start : Nat) (outcomes : Array Outcome) : IO UInt32 := do
   for outcome in outcomes do
     IO.println s!"{if outcome.failure?.isSome then "FAILED" else "held  "} {outcome.name}  {seconds outcome.elapsed}"
@@ -75,8 +77,11 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
     IO.println s!"Assumed, trusted with no probe: {", ".intercalate (trusted.map (ctorName claim))}"
     report start ((← IO.ofExcept runs.get) ++ guards.toArray)
   | ["mutants"] =>
-    report start (← pool 32 (mutants.toArray.mapIdx fun index mutant =>
-      timed s!"mutant {index} of {mutant.file} breaks {mutant.check}" (mutantRun context checks index mutant)))
+    let rank := fun (mutant : Mutant) => (slowFirst.findIdx? (· == mutant.check)).getD slowFirst.length
+    let order := (mutants.toArray.mapIdx (·, ·)).qsort fun a b => rank a.2 < rank b.2
+    let outcomes ← pool 32 (order.map fun (index, mutant) =>
+      timed s!"mutant {index} of {mutant.file} breaks {mutant.check}" (mutantRun context checks index mutant))
+    report start (((order.map (·.1)).zip outcomes).qsort (·.1 < ·.1) |>.map (·.2))
   | _ =>
     IO.eprintln "usage: `lake test` runs every check, and `lake test -- mutants` runs each mutant of the library \
       against the check that must fail on it"

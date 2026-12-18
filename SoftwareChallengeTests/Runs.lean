@@ -83,7 +83,12 @@ def refusedInTemplate : List (List Edit × List String) := [
       enableArtifactCache := true\n"],
     ["lakefile.lean: Lake writes its artifact cache for constant_folding, software_challenge, so the comparator's \
       sandbox cannot build them and grade cannot judge the solution. Delete `enableArtifactCache := true` from \
-      lakefile.lean, unset LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."])]
+      lakefile.lean, unset LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."]),
+  ([.replace "Main.lean" "public def main" "def main"], ["Main.lean:1: Main declares no `public def main`"]),
+  ([.replace "lakefile.lean" "root := `Main" "root := `Solution"],
+    ["lean_exe constant_folding has root Solution", "Set `root := `Main`"]),
+  ([.replace "lakefile.lean" "root := `Main" "root := `Main\n\nlean_exe «extra» where\n  root := `Solution"],
+    ["package constant_folding has 2 lean_exe targets"])]
 
 def templateRun (context : Context) : Check String := do
   let dir := context.dir "template"
@@ -91,19 +96,13 @@ def templateRun (context : Context) : Check String := do
   let linted ← step dir lint 0 ["Done: 2 of 2 holes, 6 of 6 headlines, 1 of 1 witnesses",
     "Assumed by ConstantFolding.output_correct: ConstantFolding.World.addAgrees, tested by \
       ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry"]
-  let compared ← comparatorIn dir "solver"
-  discard <| step dir #["build"] 0 []
-  let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   for (edits, says) in refusedInTemplate do
     for edit in edits do edit.apply dir
     discard <| step dir lint 1 says
     for edit in edits.reverse do edit.undo.apply dir
-  (Edit.replace "Main.lean" "public def main" "def main").apply dir
-  discard <| step dir lint 1 ["Main.lean:1: Main declares no `public def main`"]
-  (Edit.replace "lakefile.lean" "root := `Main" "root := `Solution").apply dir
-  discard <| step dir lint 1 ["lean_exe constant_folding has root Solution", "Set `root := `Main`"]
-  (Edit.replace "lakefile.lean" "root := `Solution" "root := `Main\n\nlean_exe «extra» where\n  root := `Solution").apply dir
-  discard <| step dir lint 1 ["package constant_folding has 2 lean_exe targets"]
+  let compared ← comparatorIn dir "solver"
+  discard <| step dir #["build"] 0 []
+  let program ← step dir #["exe", "constant_folding"] 0 ["5"]
   return "\n".intercalate [lastLines linted 2, lastLines compared 1, lastLines program 1]
 
 def stub : List Edit := [.write solution "module\n", .remove "Solution/Fold.lean", .remove "Solution/Output.lean"]
@@ -684,15 +683,9 @@ def coverageRun (context : Context) : Check Unit := do
       ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry; \
       ConstantFolding.World.succAddAgrees, tested by ConstantFolding.succAddAgrees_carry; Succ.World.succAgrees, by \
       succ's grade"]
-  discard <| comparatorIn dir "solver"
-  discard <| step dir #["exe", "constant_folding"] 0 ["\n42\n"]
   (Edit.write "Succ/Solution/Plant.lean" "module\n\npublic def planted : Nat := 1\n").apply succ
   for (place, edits, says) in [
-      (dir, extraWorld ++ [.replace "Solution/Fold.lean" "public import Solution.Helpers"
-        "public import Solution.Helpers\npublic import Ffi", .replace "Solution/Fold.lean" "Helpers.everything n;"
-        "Helpers.everything n + ffiTwin n;"], ["headline ConstantFolding.fold_extra assumes ConstantFolding.Extra, a \
-        class of Extra.World", "ffiTwin, which main runs, is @[extern] outside World and the World of each required"]),
-      (succ, [.replace "lakefile.lean" "lintDriver := \"software_challenge/lint\"" "lintDriver := \"succ/quiet\""],
+      (succ, [Edit.replace "lakefile.lean" "lintDriver := \"software_challenge/lint\"" "lintDriver := \"succ/quiet\""],
         unlisted),
       (succ, [.replace "Succ/Challenge.lean" "public import Succ.World\nmeta import Succ.World\n" "public import Init\n"],
         unlisted),
@@ -709,6 +702,15 @@ def coverageRun (context : Context) : Check Unit := do
       ("lean_lib «SuccWorld» where\n  roots := #[`FfiWorld]\n", "packages succ and ffi both have a lean_lib named SuccWorld")] do
     (Edit.write "lakefile.lean" (ffiLakefile ++ "\n" ++ target)).apply ffi
     discard <| step dir lint 1 [s!"lakefile.lean: {says}"]
+  (Edit.write "lakefile.lean" ffiLakefile).apply ffi
+  discard <| comparatorIn dir "solver"
+  discard <| step dir #["exe", "constant_folding"] 0 ["\n42\n"]
+  for edit in extraWorld ++ [.replace "Solution/Fold.lean" "public import Solution.Helpers"
+      "public import Solution.Helpers\npublic import Ffi", .replace "Solution/Fold.lean" "Helpers.everything n;"
+      "Helpers.everything n + ffiTwin n;"] do
+    edit.apply dir
+  discard <| step dir lint 1 ["headline ConstantFolding.fold_extra assumes ConstantFolding.Extra, a class of \
+    Extra.World", "ffiTwin, which main runs, is @[extern] outside World and the World of each required"]
   (Edit.write "lakefile.lean" (ffiLakefile ++ "\nlean_exe «clash» where\n  root := `Succ.Main\n")).apply ffi
   (Edit.replace "lakefile.lean" "require software_challenge from git"
     s!"require «ffi» from \"{ffi}\"\n\nrequire software_challenge from git").apply succ

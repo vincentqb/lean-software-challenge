@@ -234,7 +234,7 @@ def mutants : List Mutant := [
   { file := statementFile, old := "(plan.worlds.find? (·.1 == moduleOf env world)).map (·.2))"
     new := "(none : Option Name))", check := "coverage" },
   { file := statementFile, old := "(\"solution_module\", toJson plan.main)"
-    new := "(\"solution_module\", toJson plan.challenge.module)", check := "grade stages" },
+    new := "(\"solution_module\", toJson plan.challenge.module)", check := "claim comparatorReplays" },
   { file := statementFile, old := "c == ``Classical.choice || isNoncomputable env c"
     new := "isNoncomputable env c", check := "rule kill" },
   { file := statementFile, old := "c == ``Classical.choice || isNoncomputable env c"
@@ -485,9 +485,9 @@ def mutants : List Mutant := [
   { file := lakeFile, old := "(challenge.name.getPrefix ++ `Solution).isPrefixOf mod.name"
     new := "(`Solution).isPrefixOf mod.name", check := "claim dependenciesGraded" },
   { file := lakeFile, old := "(← closureOf #[mod]).all (!isAgent ·)"
-    new := "!isAgent mod", check := "grade stages" },
+    new := "!isAgent mod", check := "rule builds" },
   { file := lakeFile, old := "(← closureOf #[mod]).all (!isAgent ·)"
-    new := "true", check := "grade stages" },
+    new := "true", check := "rule builds" },
   { file := lakeFile, old := "let readable ← (← closureOf roots)"
     new := "let readable ← (← closureOf #[challenge])", check := "grade" },
   { file := lakeFile, old := "mod.pkg.keyName == dep.keyName && "
