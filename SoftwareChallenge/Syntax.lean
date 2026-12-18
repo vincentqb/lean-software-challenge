@@ -30,9 +30,12 @@ def killLambda (holes : Array Name) (headline : ConstantInfo) (hole : Name) : Me
 def moduleOf (env : Environment) (name : Name) : Name :=
   ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
 
-def isWorld (module : Name) : Bool := module == `World
+def isWorld : Name → Bool
+  | .str _ "World" => true
+  | _ => false
 
-def isWorldClass (env : Environment) (name : Name) : Bool := isClass env name && isWorld (moduleOf env name)
+def isWorldClass (env : Environment) (name : Name) : Bool :=
+  isClass env name && isWorld (moduleOf env name) && (env.find? name).any (·.type.isProp)
 
 def holesHere (env : Environment) (statement : Expr) : Array Name :=
   statement.getUsedConstants.filter fun name => (env.find? name).any isHole
@@ -48,8 +51,8 @@ syntax (name := killStatement) "kill " ident ppSpace Lean.Parser.Term.namedArgum
       {holesHere (← getEnv) headline.type} instead, then run `lake build`."
   let wrong ← elabTermEnsuringType argument[3] lambda.bindingDomain!
   let statement := mkNot (mkApp lambda (← instantiateMVars wrong))
-  return ((headline.type.getUsedConstants.find? (isWorldClass (← getEnv))).map fun world =>
-    .forallE `world (.const world []) statement .instImplicit).getD statement
+  return (headline.type.getUsedConstants.filter (isWorldClass (← getEnv))).foldr (init := statement) fun world body =>
+    .forallE `world (.const world []) body .instImplicit
 
 def hypothesesOf {α : Type} (headline : Expr) (k : Array Expr → MetaM α) : MetaM α :=
   forallTelescopeReducing headline fun binders conclusion => k (if conclusion.isFalse then binders.pop else binders)

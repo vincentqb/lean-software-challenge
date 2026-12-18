@@ -21,6 +21,7 @@ structure Challenge where
   externs : Array Name
   claims : Array Name
   assuming : Array Name
+  assumed : Array (Name × Option Name)
   stated : Array Stated
   problems : Array Problem
 
@@ -52,20 +53,21 @@ def worldOf (plan : Plan) : MetaM (Array Name × Array Name × Array Problem) :=
         problems := problems.push (← problemAt plan .world info.name s!"{info.name} is an axiom"
           "so the challenge assumes what no test checks"
           "State it as a field `… : ∀ x…, f x… = twin x…` of class World, with f an @[extern] opaque, or prove it")
-      else if isWorld module then
+      else if module == plan.world then
         if info matches .opaqueInfo _ && isExternC env info.name then externs := externs.push info.name
         else if let some world := (getStructureInfo? env info.name).filter fun _ =>
-            isWorldClass env info.name && info.type.isProp && classes == 0 then
+            isWorldClass env info.name && classes == 0 then
           classes := classes + 1
           claims := world.fieldNames.map (info.name ++ ·)
-        else problems := problems.push (← problemAt plan .world info.name s!"{info.name} in World is not an \
+        else problems := problems.push (← problemAt plan .world info.name s!"{info.name} in {module} is not an \
           `@[extern \"symbol\"] opaque` or the one `class World : Prop`"
           "so World holds code or assumptions that no test checks"
-          "Write it as `@[extern \"symbol\"] opaque f : …`, with no body and no other attribute, or as a field of \
-          the one `class World : Prop`, or move it out of World")
+          s!"Write it as `@[extern \"symbol\"] opaque f : …`, with no body and no other attribute, or as a field of \
+          the one `class World : Prop`, or move it out of {module}")
       else if extern then
-        problems := problems.push (← problemAt plan .world info.name s!"{info.name} is @[extern] outside World"
-          "so native code runs that no world claim describes" "Move it to World as `@[extern \"symbol\"] opaque`")
+        problems := problems.push (← problemAt plan .world info.name s!"{info.name} is @[extern] outside {plan.world}"
+          "so native code runs that no world claim describes"
+          s!"Move it to {plan.world} as `@[extern \"symbol\"] opaque`")
   let described ← claims.mapM fun claim => return (claim, ← agreesWith externs (← claimStatement claim))
   for (claim, extern) in described do
     if extern.isNone then
@@ -169,11 +171,11 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
   let mut kills : Array (Name × Array (Name × Name)) := #[]
   let mut tests := #[]
   let mut problems := worldProblems
-  for module in (← getEnv).header.moduleNames.filter isAgent do
+  for module in (← getEnv).header.moduleNames.filter plan.isAgent do
     problems := problems.push {
       rule := .statement, place := s!"{plan.challenge.file}:1", next := "lake lint"
       what := s!"{plan.challenge.module} imports {module}", why := "so the agent may change the statement it solves"
-      fix := s!"Delete the import of {module}, or move {module} out of Solution" }
+      fix := s!"Delete the import of {module}, or move {module} out of {plan.solution}" }
   for hole in holes do
     let type := (← getConstInfo hole).type
     if doesIO (← getEnv) type then
@@ -251,9 +253,20 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         s!"Add `theorem … : ∀ x ∈ [a, …], … := by native_decide` to Challenge.lean, over the statement of {claim}")
   let stated ← (holes.map ("hole", ·) ++ headlines.map ("headline", ·) ++ witnesses.map ("witness", ·.1)).mapM
     fun (kind, name) => return { kind, name, place := ← plan.place name, statement := ← shown (← getConstInfo name).type }
-  let assuming ← headlines.filterM fun headline =>
-    return (← getConstInfo headline).type.getUsedConstants.any (isWorldClass env)
-  return { holes, headlines, witnesses, tests, externs, claims, assuming, stated, problems }
+  let classes ← headlines.mapM fun headline =>
+    return (headline, (← getConstInfo headline).type.getUsedConstants.filter (isWorldClass env))
+  for (headline, used) in classes do
+    for world in used.filter fun world =>
+        moduleOf env world != plan.world && !plan.worlds.any (·.1 == moduleOf env world) do
+      problems := problems.push (← problem .world headline s!"headline {headline} assumes {world}, a class of \
+        {moduleOf env world}" "so its kills and witnesses take it as given, while no test of World and no grade of a \
+        required package checks it" s!"Assume only the class of {plan.world} or of the World of a required LSC package, \
+        or move {world} to a module whose last component is not World")
+  let assuming := (classes.filter (!·.2.isEmpty)).map (·.1)
+  let assumed := (classes.flatMap (·.2)).toList.eraseDups.toArray.flatMap fun world =>
+    (((getStructureInfo? env world).map (·.fieldNames)).getD #[]).map fun field =>
+      (world ++ field, (plan.worlds.find? (·.1 == moduleOf env world)).map (·.2))
+  return { holes, headlines, witnesses, tests, externs, claims, assuming, assumed, stated, problems }
 
 def solverConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
   return Json.mkObj [("challenge_module", toJson plan.challenge.module), ("solution_module", toJson plan.main),

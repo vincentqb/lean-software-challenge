@@ -104,6 +104,9 @@ structure BaseFacts where
   challenge : String
   dependencies : Array Dependency
 
+def BaseFacts.agent (facts : BaseFacts) (file : String) : String :=
+  "/".intercalate ((components facts.challenge).dropLast ++ [file])
+
 def commitStage (context : Context) : Judge Unit := do
   unless (← output "git" #["rev-parse", "--show-toplevel"] context.base).exitCode == 0 do
     stop .cannotJudge s!"cannot judge: {context.base} is not in a git repository, so grade cannot compare \
@@ -145,37 +148,38 @@ def statementStage (context : Context) : Judge BaseFacts := do
       {context.candidate} with. Set `lintDriver := \"software_challenge/lint\"` in lakefile.lean and run \
       `lake lint -- statement` in {base}, {context.again}."
 
-def isSolution (packagePrefix path : String) : Bool :=
-  let root := components packagePrefix
-  root.isPrefixOf (components path) && match (components path).drop root.length with
+def isSolution (agent : List String) (path : String) : Bool :=
+  agent.isPrefixOf (components path) && match (components path).drop agent.length with
     | ["Solution.lean"] => true
     | "Solution" :: rest => rest.getLast?.any (·.endsWith ".lean")
     | _ => false
 
-def unowned (context : Context) (packagePrefix : String) (revisions : Array String) : Judge (Array String) := do
+def unowned (context : Context) (agent : List String) (revisions : Array String) : Judge (Array String) := do
   let out ← output "git" (#["diff", "--name-only", "-z", "--no-renames"] ++ revisions) context.base
   unless out.exitCode == 0 do
     stop .cannotJudge s!"cannot judge: `git diff {" ".intercalate revisions.toList}` fails in {context.base}, as \
       printed above, so grade cannot tell which files {context.candidate} changes. Fix what git reports, {context.again}."
-  return ((out.stdout.splitOn "\x00").filter fun path => !path.isEmpty && !isSolution packagePrefix path).toArray
+  return ((out.stdout.splitOn "\x00").filter fun path => !path.isEmpty && !isSolution agent path).toArray
 
 def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
   let base := context.base
   let candidate := context.candidate
   let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] base).stdout
-  if (← unowned context packagePrefix #["HEAD", candidate]).isEmpty then return packagePrefix
+  let agent := components packagePrefix ++ (components facts.challenge).dropLast
+  if (← unowned context agent #["HEAD", candidate]).isEmpty then return packagePrefix
   let mergeBase := firstLine (← output "git" #["merge-base", "HEAD", candidate] base).stdout
-  let files ← unowned context packagePrefix #[mergeBase, candidate]
+  let files ← unowned context agent #[mergeBase, candidate]
   if files.isEmpty then
-    stop .refuse s!"refused: {context.baseRef} changed files other than Solution.lean and Solution/ after \
+    stop .refuse s!"refused: {context.baseRef} changed files other than {facts.agent "Solution.lean"} and \
+      {facts.agent "Solution"}/ after \
       {candidate} branched from it, so {candidate} solves an older statement. To grade it against this one, \
       {context.merge}."
   let restore := " ".intercalate (files.toList.map fun file => quoted s!":(top,literal){file}")
   let changed : Problem := {
     rule := .owned, place := s!"{files[0]?.getD facts.challenge}:1", next := s!"lake exe grade {context.fixRef}"
     what := s!"{candidate} changes {", ".intercalate files.toList}"
-    why := s!"which only the owner may change, since the agent writes only Solution.lean and the .lean files under \
-      Solution/, so {candidate} solves another challenge or runs other code"
+    why := s!"which only the owner may change, since the agent writes only {facts.agent "Solution.lean"} and the .lean \
+      files under {facts.agent "Solution"}/, so {candidate} solves another challenge or runs other code"
     fix := s!"Restore them on {context.fixRef} (`{context.checkoutFix} && git restore --source={context.baseRef} \
       --staged --worktree -- {restore} && git commit -m 'Restore the owned files' && git checkout {context.baseRef}`)" }
   stop .refuse ("refused: " ++ changed.render)
@@ -238,7 +242,8 @@ def solverStage (context : Context) (checkout : FilePath) (facts : BaseFacts) : 
   match rejection? out.exitCode (out.stdout ++ "\n" ++ out.stderr) with
   | some (reason, remedy) =>
     stop .refuse s!"refused: `lake comparator` rejects {context.candidate}, as printed above, because \
-      {reason}. {remedy} in Solution.lean or a module under Solution/, {context.amended}."
+      {reason}. {remedy} in {facts.agent "Solution.lean"} or a module under {facts.agent "Solution"}/, \
+      {context.amended}."
   | none =>
     stop .cannotJudge s!"cannot judge: `lake comparator` exited {out.exitCode} without a verdict, as \
       printed above, so grade cannot tell whether {context.candidate} is right. Run `lake comparator --config \

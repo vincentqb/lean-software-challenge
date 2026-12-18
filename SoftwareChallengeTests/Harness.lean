@@ -45,11 +45,14 @@ def overrides (lsc : System.FilePath) : String :=
     \"manifestFile\": \"lake-manifest.json\", \"inherited\": false, \"dir\": \"{lsc}\", \"copy\": false, \
     \"configFile\": \"lakefile.lean\"}]}"
 
-def freshCopy (source dir : System.FilePath) : IO Unit := do
+def cleared (dir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dir
   for entry in ← dir.readDir do
     unless [".lake", ".git"].contains entry.fileName do
       if ← entry.path.isDir then IO.FS.removeDirAll entry.path else IO.FS.removeFile entry.path
+
+def freshCopy (source dir : System.FilePath) : IO Unit := do
+  cleared dir
   copyTree source dir
 
 def templateCopy (lsc dir : System.FilePath) (edits : List Edit) : IO Unit := do

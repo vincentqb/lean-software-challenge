@@ -5,7 +5,7 @@ namespace SoftwareChallengeTests
 
 open Lean
 
-def lineBudget : Nat := 1158
+def lineBudget : Nat := 1208
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do

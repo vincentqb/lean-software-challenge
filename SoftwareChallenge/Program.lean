@@ -60,10 +60,10 @@ def Program.reachedProblems (program : Program) (plan : Plan) (challenge : Chall
   let problem := problemAt plan rule
   let mut problems := #[]
   for name in reached.toArray do
-    if isExtern env name && !challenge.externs.contains name then
+    if isExtern env name && !(challenge.externs.contains name || plan.worlds.any (·.1 == moduleOf env name)) then
       problems := problems.push (← problem name s!"{privateToUserName name}, which {runner} runs, is @[extern] outside \
-        World" "so native code runs that no world claim describes and no test checks"
-        "Call an @[extern] opaque of World in its place, or compute it in Lean")
+        {plan.world} and the World of each required LSC package" "so native code runs that no world claim describes and \
+        no test checks" "Call an @[extern] opaque of one of those Worlds in its place, or compute it in Lean")
     if let some target := Compiler.getImplementedBy? env name then
       unless leanMade env name target do
         problems := problems.push (← problem name s!"{privateToUserName name}, which {runner} runs, is \
@@ -100,7 +100,7 @@ def Program.problems (program : Program) (plan : Plan) (challenge : Challenge) :
           "so @[csimp] may swap code that runs for code that no standard proof equates"
           s!"Prove it from the standard axioms alone, or state it of applications, as `∀ x, f x = g x`")
   for info in declared do
-    if isAgent (moduleOf env info.name) && (isIOUnitInitFn env info.name || hasInitAttr env info.name) then
+    if plan.isAgent (moduleOf env info.name) && (isIOUnitInitFn env info.name || hasInitAttr env info.name) then
       problems := problems.push (← problem info.name s!"{privateToUserName info.name} is an initializer"
         "so it runs before main and may do what no headline states" "Delete it, and compute in the holes alone")
   let reached := program.walk swaps #[`main]

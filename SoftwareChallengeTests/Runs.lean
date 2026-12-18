@@ -317,8 +317,119 @@ theorem eval_brackets_open : ⟦.lit 2⟧ = 2 := rfl
 end Elsewhere
 "
 
+def succSolution : String := "module
+
+public import Succ.World
+
+public section
+
+namespace Succ
+
+def succ (n : Nat) : Nat := nativeSucc n
+
+theorem succ_correct [World] (n : Nat) : succ n = n + 1 :=
+  World.succAgrees n
+
+end Succ
+"
+
+def succPackage : List Edit := [
+  .write "lakefile.lean" "import Lake
+open Lean Lake DSL
+
+package «succ» where
+  lintDriver := \"software_challenge/lint\"
+  leanOptions := #[⟨`autoImplicit, false⟩]
+
+require software_challenge from git \"https://github.com/vincentqb/lean-software-challenge\" @ \"main\"
+
+input_file nativeC where
+  path := \"Succ/World/native.c\"
+  text := true
+
+target nativeO pkg : System.FilePath := do
+  buildLeanO (pkg.buildDir / \"native\" / \"native.o\") (← nativeC.fetch)
+
+lean_lib «SuccWorld» where
+  roots := #[`Succ.World]
+  precompileModules := true
+  moreLinkObjs := #[nativeO]
+
+@[default_target]
+lean_lib «Challenge» where
+  roots := #[`Succ.Challenge]
+  leanOptions := #[⟨`warn.sorry, false⟩]
+
+lean_lib «Solution» where
+  roots := #[`Succ.Solution]
+  globs := #[.andSubmodules `Succ.Solution]
+
+@[default_target]
+lean_exe «succ» where
+  root := `Succ.Main
+",
+  .write ".gitignore" "/.lake\n",
+  .write "Succ/World.lean" "module
+
+public section
+
+namespace Succ
+
+@[extern \"lsc_succ\"] opaque nativeSucc : @& Nat → Nat
+
+class World : Prop where
+  succAgrees : ∀ n, nativeSucc n = n + 1
+
+end Succ
+",
+  .write "Succ/World/native.c" "#include <lean/lean.h>\n\n\
+    lean_obj_res lsc_succ(b_lean_obj_arg n) { return lean_nat_add(n, lean_box(1)); }\n",
+  .write "Succ/Challenge.lean" "module
+
+public import Succ.World
+meta import Succ.World
+meta import SoftwareChallenge
+
+public section
+
+namespace Succ
+
+def succ : Nat → Nat := sorry
+
+theorem succ_correct [World] (n : Nat) : succ n = n + 1 := by
+  sorry
+
+theorem succ_correct_rejects_identity : kill succ_correct (succ := id) := by
+  intro _ h
+  exact absurd (h 0) (by decide)
+
+theorem succAgrees_range : ∀ n ∈ List.range 64, nativeSucc n = n + 1 := by
+  native_decide
+
+end Succ
+",
+  .write "Succ/Solution.lean" succSolution,
+  .write "Succ/Main.lean" "module\n\nimport Succ.Solution\n\npublic def main : IO Unit := IO.println (Succ.succ 41)\n"]
+
+def succCopy (lsc dir : System.FilePath) (edits : List Edit) : IO Unit := do
+  cleared dir
+  for file in ["lean-toolchain", "lake-manifest.json"] do
+    let text ← IO.FS.readFile (lsc / "Examples" / "ConstantFolding" / file)
+    IO.FS.writeFile (dir / file) (text.replace "\"constant_folding\"" "\"succ\"")
+  IO.FS.createDirAll (dir / ".lake")
+  IO.FS.writeFile (dir / ".lake" / "package-overrides.json") (overrides lsc)
+  for edit in succPackage ++ edits do edit.apply dir
+
 def coverage : List Edit := [
-  .replace challenge "meta import SoftwareChallenge" "meta import SoftwareChallenge\npublic import Ffi",
+  .replace challenge "meta import SoftwareChallenge" "meta import SoftwareChallenge\npublic import Ffi\n\
+    public import Succ.Solution\nmeta import Succ.World",
+  .replace "World.lean" "module\n\npublic section" "module\n\npublic import Succ.World\n\npublic section",
+  .replace "World.lean" "class World : Prop where\n  addAgrees : ∀ a b, nativeAdd a b = a + b\n"
+    "@[extern \"lsc_succ_add\"] opaque nativeSuccAdd : @& Nat → @& Nat → Nat\n\nclass World : Prop where\n  \
+    addAgrees : ∀ a b, nativeAdd a b = a + b\n  succAddAgrees : ∀ a b, nativeSuccAdd a b = Succ.nativeSucc (a + b)\n",
+  .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\nlean_obj_res lsc_succ_add(b_lean_obj_arg a, b_lean_obj_arg b) { \
+    lean_object * sum = lean_nat_add(a, b); lean_object * next = lean_nat_add(sum, lean_box(1)); lean_dec(sum); \
+    return next; }"),
   .write "Solution/Helpers.lean" helpers,
   .replace "Solution/Fold.lean" "public import ConstantFolding.Expr" "public import ConstantFolding.Expr\npublic import Solution.Helpers",
   .replace "Solution/Fold.lean" "  | .lit n => .lit n\n" "  | .lit n => let _ := Helpers.everything n; .lit n\n",
@@ -326,9 +437,10 @@ def coverage : List Edit := [
     "def index : Fin 6 := ⟨5, by decide⟩\n\npublic def main : IO Unit := do\n  \
     IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))\n  IO.println index\n  \
     IO.println ((List.range 5)[3]'(by simp))\n  IO.println (Fin.mk 2 (by omega : 2 < 5))\n  \
-    IO.println ((List.range 5)[ConstantFolding.spec 2]'(by simp [ConstantFolding.spec]))",
+    IO.println ((List.range 5)[ConstantFolding.spec 2]'(by simp [ConstantFolding.spec]))\n  IO.println (Succ.succ 41)",
   .write "Solution/Scoped.lean" scopedUse,
-  .replace solution "public import Solution.Output" "public import Solution.Output\npublic import Solution.Scoped",
+  .replace solution "public import Solution.Output" "public import Solution.Output\npublic import Solution.Scoped\n\
+    public import Succ.Solution",
   .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "inductive Literal : Expr → Prop where
   | lit (n : Nat) : Literal (.lit n)
 
@@ -336,6 +448,11 @@ def coverage : List Edit := [
 
 class Small (n : Nat) : Prop where
   small : n < 10
+
+class Fine : Prop where
+  fine : True
+
+instance : Fine := ⟨trivial⟩
 
 initialize ownerCount : IO.Ref Nat ← IO.mkRef 0
 
@@ -439,6 +556,24 @@ theorem addAgrees_typed : ∀ a ∈ ([0] : List Nat), ∀ b ∈ [1], nativeAdd a
 theorem addAgrees_sweep : ∀ a ∈ List.range 4096, ∀ b ∈ [1, 2 ^ 64 - 1], nativeAdd a b = a + b := by
   native_decide
 
+theorem fold_succ [World] [Succ.World] (n : Nat) : fold (.lit (Succ.succ (nativeAdd n 0))) = .lit (n + 1) := by
+  sorry
+
+theorem fold_succ_rejects_zero : kill fold_succ (fold := fun _ => Expr.lit 0) := by
+  intro _ _ h
+  exact absurd (Expr.lit.inj (h 0)) (by decide)
+
+theorem fold_fine [Fine] (e : Expr) : normal (fold e) = true := by
+  sorry
+
+theorem fold_fine_rejects_identity : kill fold_fine (fold := id) := by
+  intro h
+  exact absurd (h (.add (.lit 1) (.lit 2))) (by decide)
+
+theorem succAddAgrees_carry : ∀ a ∈ [0, 2 ^ 64 - 1], ∀ b ∈ [0, 1, 2 ^ 63],
+    nativeSuccAdd a b = Succ.nativeSucc (a + b) := by
+  native_decide
+
 theorem fold_keeps_literal_applies",
   .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
@@ -483,20 +618,41 @@ theorem fold_keeps_literals_applies : ∃ n m, fold (.lit n) = .lit m :=
 theorem fold_output [World] (e : Expr) : output (fold e) = toString (eval (fun _ => 0) e) := by
   rw [output_correct, fold_preserves_meaning]
 
+theorem fold_succ [World] [Succ.World] (n : Nat) : fold (.lit (Succ.succ (nativeAdd n 0))) = .lit (n + 1) := by
+  rw [World.addAgrees, Nat.add_zero, Succ.succ_correct]
+  exact fold_eq_self_of_normal _ rfl
+
+theorem fold_fine [Fine] (e : Expr) : normal (fold e) = true :=
+  normal_fold e
+
 end ConstantFolding"]
+
+def ffiLakefile : String := "import Lake\nopen Lake DSL\n\npackage «ffi»\n\nlean_lib «Ffi»\n"
 
 def coverageRun (context : Context) : Check Unit := do
   let dir := context.dir "coverage"
   let ffi := context.dir "ffi"
-  (Edit.write "lakefile.lean" "import Lake\nopen Lake DSL\n\npackage «ffi»\n\nlean_lib «Ffi»\n").apply ffi
+  (Edit.write "lakefile.lean" ffiLakefile).apply ffi
   (Edit.write "Ffi.lean" "module\n\npublic section\n\n@[extern \"ffi_twin\"] opaque ffiTwin : Nat → Nat\n\n\
     axiom ffiAssumed : True\n").apply ffi
+  succCopy context.lsc (context.dir "succ") []
   templateCopy context.lsc dir (coverage ++ [.replace "lakefile.lean" "require software_challenge from git"
-    s!"require «ffi» from \"{ffi}\"\n\nrequire software_challenge from git"])
-  discard <| step dir #["update", "ffi"] 0 []
+    s!"require «ffi» from \"{ffi}\"\n\nrequire «succ» from \"{context.dir "succ"}\"\n\n\
+      require software_challenge from git"])
+  discard <| step dir #["update", "ffi", "succ"] 0 []
   discard <| step dir #["build"] 0 []
-  discard <| step dir lint 0 ["Done: 2 of 2 holes, 15 of 15 headlines, 3 of 3 witnesses"]
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 17 of 17 headlines, 3 of 3 witnesses",
+    ": ConstantFolding.World.addAgrees, tested by ConstantFolding.addAgrees_typed, ConstantFolding.addAgrees_sweep, \
+      ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry; \
+      ConstantFolding.World.succAddAgrees, tested by ConstantFolding.succAddAgrees_carry; Succ.World.succAgrees, by \
+      succ's grade"]
   discard <| comparatorIn dir "solver"
+  discard <| step dir #["exe", "constant_folding"] 0 ["\n42\n"]
+  for (target, says) in [("lean_exe «clash» where\n  root := `Main\n", "also provides module Main, so `lake lint` and"),
+      ("lean_lib «Challenge»\n", "also provides module Challenge"),
+      ("lean_lib «World» where\n  roots := #[`FfiWorld]\n", "also has a lean_lib named World, so Lake links the native")] do
+    (Edit.write "lakefile.lean" (ffiLakefile ++ "\n" ++ target)).apply ffi
+    discard <| step dir lint 1 [s!"lakefile.lean: package ffi {says}"]
 
 def scaleRun (context : Context) : Check Unit := do
   let dir := context.dir "scale"

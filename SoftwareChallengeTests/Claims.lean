@@ -5,6 +5,7 @@ namespace SoftwareChallengeTests
 inductive Claim where
   | kernelChecks | compiledAsDefined | toolsWork
   | externRuns | namesAreUnique | comparatorReplays
+  | dependenciesGraded
 
 def externRunsProbe (context : Context) : Check Unit := do
   let dir := context.dir "externRuns"
@@ -27,7 +28,18 @@ def comparatorReplaysProbe (context : Context) : Check Unit := do
   discard <| step dir lint 0 []
   discard <| comparatorIn dir "solver" 1 ["Const does not match between challenge and target"]
 
+def dependenciesGradedProbe (context : Context) : Check Unit := do
+  let dir := context.dir "dependenciesGraded"
+  succCopy context.lsc dir [.write "Succ/Solution.lean" "module\n"]
+  committed dir [.write "Succ/Solution.lean" succSolution]
+  discard <| step dir grade 0 ["accepted: candidate"]
+  (Edit.write "Succ/Solution.lean" (succSolution ++ "\n#eval 1\n")).apply dir
+  discard <| step dir lint 1 ["Succ/Solution.lean:16: `#eval` is a command that the agent's files may not use",
+    "Done: 1 of 1 holes, 1 of 1 headlines, 0 of 0 witnesses",
+    "Assumed by Succ.succ_correct: Succ.World.succAgrees, tested by Succ.succAgrees_range"]
+
 def probes : List (Claim × (Context → Check Unit)) :=
-  [(.externRuns, externRunsProbe), (.namesAreUnique, namesAreUniqueProbe), (.comparatorReplays, comparatorReplaysProbe)]
+  [(.externRuns, externRunsProbe), (.namesAreUnique, namesAreUniqueProbe), (.comparatorReplays, comparatorReplaysProbe),
+    (.dependenciesGraded, dependenciesGradedProbe)]
 
 end SoftwareChallengeTests

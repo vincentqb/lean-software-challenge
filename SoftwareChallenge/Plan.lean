@@ -16,6 +16,7 @@ structure Plan where
   challenge : Source
   main : Name
   modules : Array Source
+  worlds : Array (Name × Name)
   deriving FromJson
 
 def Plan.load (file : System.FilePath) : IO Plan := do
@@ -25,7 +26,15 @@ def Plan.load (file : System.FilePath) : IO Plan := do
 
 def Plan.owns (plan : Plan) (module : Name) : Bool := plan.modules.any (·.module == module)
 
-def isAgent (module : Name) : Bool := module.getRoot == `Solution
+def Plan.world (plan : Plan) : Name := plan.challenge.module.getPrefix ++ `World
+
+def Plan.solution (plan : Plan) : Name := plan.challenge.module.getPrefix ++ `Solution
+
+def Plan.isAgent (plan : Plan) (module : Name) : Bool := plan.solution.isPrefixOf module
+
+def Plan.agentFiles (plan : Plan) : String :=
+  let file := fun (name : String) => ((System.FilePath.mk plan.challenge.file).withFileName name).toString
+  s!"{file "Solution.lean"} or a module under {file "Solution"}/"
 
 def Plan.fileOf (plan : Plan) (module : Name) : String :=
   ((plan.modules.find? (·.module == module)).map (·.file)).getD module.toString

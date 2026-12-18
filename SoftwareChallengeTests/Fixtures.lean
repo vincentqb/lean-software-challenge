@@ -207,7 +207,9 @@ def fixtures : List Fixture := [
       "world claim ConstantFolding.World.tiedAgrees is not",
       "ConstantFolding/Expr.lean:31: ConstantFolding.outside is @[extern] outside World",
       "World/Ext.lean:7: ConstantFolding.nativeSucc is @[extern] outside World",
-      "ConstantFolding.closedLit is an axiom, so the challenge assumes what no test checks"]
+      "ConstantFolding.closedLit is an axiom, so the challenge assumes what no test checks",
+      "Extra/World.lean:7: ConstantFolding.extraNative is @[extern] outside World",
+      "headline ConstantFolding.fold_extra assumes ConstantFolding.Extra, a class of Extra.World"]
     edits := [.replace "World.lean" "class World : Prop where" "@[extern c inline \"lean_nat_add(#1, #2)\"] opaque \
         inlined : @& Nat → @& Nat → Nat\n\ndef mirror (n : Nat) : Nat := n\n\n\
         @[extern \"lsc_defined\"] def defined (n : Nat) : Nat := n\n\n@[extern \"lsc_checked\"] opaque checked : Nat → Nat\n\n\
@@ -225,7 +227,15 @@ def fixtures : List Fixture := [
       .replace "World/native.c" nativeAdd (nativeAdd ++ "\n\n" ++ "\n".intercalate (["defined", "checked", "double", "shifted", "tied", "succ"].map
         fun name => s!"lean_obj_res lsc_{name}(lean_obj_arg n) \{ return n; }")),
       .replace "ConstantFolding/Expr.lean" "end ConstantFolding" "@[extern \"lsc_outside\"] opaque outside : Nat → Nat\n\n\
-        axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding"] },
+        axiom closedLit : closed (.lit 0) = true\n\nend ConstantFolding",
+      .replace "lakefile.lean" "  roots := #[`ConstantFolding.Expr]" "  roots := #[`ConstantFolding.Expr, `Extra.World]",
+      .write "Extra/World.lean" "module\n\npublic section\n\nnamespace ConstantFolding\n\n\
+        @[extern \"lsc_extra\"] opaque extraNative : Nat → Nat\n\nclass Extra : Prop where\n  \
+        extraAgrees : ∀ n, extraNative n = n\n\nend ConstantFolding\n",
+      .replace challenge "meta import SoftwareChallenge" "meta import SoftwareChallenge\npublic import Extra.World",
+      .replace challenge "end ConstantFolding" "theorem fold_extra [Extra] (e : Expr) : normal (fold e) = true := by\n  \
+        sorry\n\ntheorem fold_extra_rejects_identity : kill fold_extra (fold := id) := by\n  intro _ h\n  \
+        exact absurd (h (.add (.lit 1) (.lit 2))) (by decide)\n\nend ConstantFolding"] },
   { rule := .test, command := statement, code := 1
     says := ["ConstantFolding.addAgrees_one states an @[extern] opaque but is not",
       "ConstantFolding.addAgrees_swapped states an @[extern] opaque but is not",

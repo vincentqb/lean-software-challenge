@@ -57,7 +57,7 @@ partial def readCommands (input : Parser.InputContext) (parser : Parser.ModulePa
   readCommands input parser ((elaborated.toOption.map (·.2)).getD state) (read.push (command, log.hasErrors))
 
 def builtProblems (plan : Plan) : IO (Array Problem) := do
-  let agents := plan.modules.filter (isAgent ·.module)
+  let agents := plan.modules.filter (plan.isAgent ·.module)
   let env ← envOf (agents.map (·.module))
   agents.flatMapM fun source => do
     let input := Parser.mkInputContext (← IO.FS.readFile source.file) source.file
@@ -83,7 +83,8 @@ def mainProblems (plan : Plan) (program : Program) : IO (Array Problem) := do
   let file := plan.fileOf plan.main
   let input := Parser.mkInputContext (← IO.FS.readFile file) file
   let ((header : HeaderSyntax), parser, messages) ← Parser.parseHeader input
-  let imports := header.imports.map fun i => if isAgent i.module then { i with module := plan.challenge.module } else i
+  let imports := header.imports.map fun i =>
+    if plan.isAgent i.module then { i with module := plan.challenge.module } else i
   unsafe enableInitializersExecution
   let (env, messages) ← processHeaderCore header.startPos imports header.isModule {} messages input
     (mainModule := plan.main)
@@ -100,7 +101,7 @@ def mainProblems (plan : Plan) (program : Program) : IO (Array Problem) := do
     let expected ← (reference.find? info.name).mapM fun info => inEnv reference (shapeOf info)
     if expected == some (← inEnv program.env (shapeOf info)) then return #[]
     return problem (← inEnv program.env (lineOf info.name)) s!"{privateToUserName info.name} elaborates otherwise \
-      against Solution than against {plan.challenge.module} alone"
-      "Delete the instances and attributes of Solution that it picks up"
+      against {plan.solution} than against {plan.challenge.module} alone"
+      s!"Delete the instances and attributes of {plan.solution} that it picks up"
 
 end SoftwareChallenge

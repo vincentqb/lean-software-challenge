@@ -12,6 +12,9 @@ Start from `Examples/ConstantFolding`.
 - `lake lint -- statement` checks the challenge.
 - `lake build`, `lake lint` and `lake comparator --config .lake/build/softwareChallenge/solver.json` check a solution.
 - `lake exe grade <candidate>`, run from a checkout of the challenge, runs them on a candidate commit.
+- A package that other challenges require puts its modules under a prefix P, as `P/Challenge.lean`, `P/World.lean`,
+  `P/Solution.lean`, `P/Solution/` and `P/Main.lean`, and gives its World library a name of its own, as
+  ``lean_lib «PWorld» where roots := #[`P.World]``.
 
 ## Development
 
