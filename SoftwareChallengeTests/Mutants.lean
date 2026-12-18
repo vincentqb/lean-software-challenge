@@ -289,10 +289,22 @@ def mutants : List Mutant := [
     new := "\"meta\", \"include_str\"", check := "rule builds" },
   { file := sourceFile, old := "\"unsafe\", \"include_str\", \"by_elab\""
     new := "\"unsafe\", \"by_elab\"", check := "rule builds" },
-  { file := sourceFile, old := "\"include_str\", \"by_elab\", \"run_tac\"]"
-    new := "\"include_str\", \"run_tac\"]", check := "rule builds" },
-  { file := sourceFile, old := ", \"run_tac\"]"
+  { file := sourceFile, old := "\"include_str\", \"by_elab\", \"run_tac\""
+    new := "\"include_str\", \"run_tac\"", check := "rule builds" },
+  { file := sourceFile, old := "\"by_elab\", \"run_tac\", \"native_decide\"]"
+    new := "\"by_elab\", \"native_decide\"]", check := "rule builds" },
+  { file := sourceFile, old := ", \"native_decide\"]"
     new := "]", check := "rule builds" },
+  { file := sourceFile, old := "#[`native, `config]"
+    new := "#[`config]", check := "rule builds" },
+  { file := sourceFile, old := "#[`native, `config]"
+    new := "#[`native]", check := "rule builds" },
+  { file := sourceFile, old := "[``Parser.Tactic.posConfigItem, ``Parser.Tactic.valConfigItem]"
+    new := "[``Parser.Tactic.valConfigItem]", check := "rule builds" },
+  { file := sourceFile, old := "[``Parser.Tactic.posConfigItem, ``Parser.Tactic.valConfigItem]"
+    new := "[``Parser.Tactic.posConfigItem]", check := "rule builds" },
+  { file := sourceFile, old := "tacticOptions.contains stx[1].getId"
+    new := "tacticOptions.contains stx[0].getId", check := "rule builds" },
   { file := sourceFile, old := "[``Parser.Command.docComment, ``Parser.Term.attrKind]"
     new := "[``Parser.Term.attrKind]", check := "rule builds" },
   { file := sourceFile, old := "[``Parser.Command.docComment, ``Parser.Term.attrKind]"
@@ -531,16 +543,18 @@ def mutants : List Mutant := [
   { file := gradeFile, old := "  guarded context \"lake lint\" (lintStage context checkout)\n"
     new := "", check := "grade stages" }]
 
+def Mutant.dir (mutant : Mutant) : String := s!"mutant-{hash (mutant.file, mutant.old, mutant.new, mutant.check)}"
+
 def lineOfText (text old : String) : Nat := (((text.splitOn old).headD "").splitOn "\n").length
 
-def mutantRun (context : Context) (checks : Array (String × (Context → Check String))) (index : Nat)
-    (mutant : Mutant) : Check String := do
+def mutantRun (context : Context) (checks : Array (String × (Context → Check String))) (mutant : Mutant) :
+    Check String := do
   let some (_, check) := checks.find? (·.1 == mutant.check) | throw s!"no check is named {mutant.check}"
   let text ← IO.FS.readFile (context.lsc / mutant.file)
   unless (text.splitOn mutant.old).length == 2 do
     throw s!"{mutant.file} contains `{mutant.old}` {(text.splitOn mutant.old).length - 1} times, so the mutant names \
       no single place. Quote one place exactly, then run `lake test -- mutants`"
-  let root := context.dir s!"mutant{index}"
+  let root := context.dir mutant.dir
   let lsc := root / "lsc"
   freshCopy context.lsc lsc
   (Edit.replace mutant.file mutant.old mutant.new).apply lsc

@@ -13,7 +13,9 @@ def attributes : Array Name := #[`simp, `expose, `inline, `noinline, `specialize
 
 def options : Array Name := #[`maxRecDepth, `maxHeartbeats, `linter.unusedVariables]
 
-def keywords : Array String := #["meta", "unsafe", "include_str", "by_elab", "run_tac"]
+def keywords : Array String := #["meta", "unsafe", "include_str", "by_elab", "run_tac", "native_decide"]
+
+def tacticOptions : Array Name := #[`native, `config]
 
 partial def keyword : Syntax → Option String
   | .atom _ value => some value
@@ -33,6 +35,11 @@ def unbuilt (command : Syntax) : Option (Syntax × String × String) :=
   let listed := fun (names : Array Name) => ", ".intercalate (names.toList.map toString)
   if let some found := command.find? fun stx => keywords.any stx.isToken then
     some (found, s!"`{found.getAtomVal}` is a keyword", s!"write the solution without the keywords {", ".intercalate keywords.toList}")
+  else if let some found := command.find? fun stx =>
+      [``Parser.Tactic.posConfigItem, ``Parser.Tactic.valConfigItem].contains stx.getKind &&
+        tacticOptions.contains stx[1].getId then
+    some (found, s!"`{found[1].getId}` is a tactic option",
+      s!"set only the tactic options other than {listed tacticOptions}")
   else if let some found := unsupportedCommand command then
     some (found, s!"`{(keyword found).getD ""}` is a command", "write the solution with declarations, module docs, \
       namespace, section, end, open, variable, universe, include, attribute, set_option, mutual and `in` alone")

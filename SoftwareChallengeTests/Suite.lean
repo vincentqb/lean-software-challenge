@@ -77,10 +77,16 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
     IO.println s!"Assumed, trusted with no probe: {", ".intercalate (trusted.map (ctorName claim))}"
     report start ((← IO.ofExcept runs.get) ++ guards.toArray)
   | ["mutants"] =>
+    let dirs := mutants.map (·.dir)
+    if let some mutant := mutants.find? fun mutant => dirs.count mutant.dir > 1 then
+      throw (.userError s!"{mutant.file}: two mutants replace `{mutant.old}` by `{mutant.new}`, so they share one \
+        directory. Delete one, then run `lake test -- mutants`")
+    for entry in ← context.root.readDir do
+      if entry.fileName.startsWith "mutant" && !dirs.contains entry.fileName then IO.FS.removeDirAll entry.path
     let rank := fun (mutant : Mutant) => (slowFirst.findIdx? (· == mutant.check)).getD slowFirst.length
     let order := (mutants.toArray.mapIdx (·, ·)).qsort fun a b => rank a.2 < rank b.2
     let outcomes ← pool 32 (order.map fun (index, mutant) =>
-      timed s!"mutant {index} of {mutant.file} breaks {mutant.check}" (mutantRun context checks index mutant))
+      timed s!"mutant {index} of {mutant.file} breaks {mutant.check}" (mutantRun context checks mutant))
     report start (((order.map (·.1)).zip outcomes).qsort (·.1 < ·.1) |>.map (·.2))
   | _ =>
     IO.eprintln "usage: `lake test` runs every check, and `lake test -- mutants` runs each mutant of the library \

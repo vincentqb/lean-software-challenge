@@ -147,6 +147,14 @@ def pong : Nat → Nat
   | n + 1 => ping n
 end
 
+theorem viaNativeDecide : 1 + 1 = 2 := by native_decide
+
+theorem viaNativeOption : 1 + 1 = 2 := by decide +native
+
+theorem viaNativeValue : 1 + 1 = 2 := by decide (native := true)
+
+theorem viaConfig : 1 + 1 = 2 := by decide (config := {})
+
 end ConstantFolding
 "
 
@@ -328,7 +336,7 @@ def fixtures : List Fixture := [
   { rule := .builds, command := lint, code := 1
     says := ["Solution/Built.lean:4: `meta` is a keyword that the agent's files may not use, so the build may do what \
         no check reads. Delete it, and write the solution without the keywords meta, unsafe, include_str, by_elab, \
-        run_tac, then run `lake lint`.",
+        run_tac, native_decide, then run `lake lint`.",
       "Solution/Built.lean:11: `#eval` is a command that the agent's files may not use, so the build may do what no \
         check reads. Delete it, and write the solution with declarations, module docs, namespace, section, end, open, \
         variable, universe, include, attribute, set_option, mutual and `in` alone, then run `lake lint`.",
@@ -353,7 +361,10 @@ def fixtures : List Fixture := [
       "Solution/Built.lean:69: `@[irreducible]` is an attribute",
       "Solution/Built.lean:72: `set_option trace.Meta.synthInstance` is an option",
       "Solution/Built.lean:75: `macro` is a command", "Solution/Built.lean:78: `#eval` is a command",
-      "Solution/Built.lean:82: `#check` is a command",
+      "Solution/Built.lean:82: `#check` is a command", "Solution/Built.lean:91: `native_decide` is a keyword",
+      "Solution/Built.lean:93: `native` is a tactic option that the agent's files may not use, so the build may do what \
+        no check reads. Delete it, and set only the tactic options other than native, config, then run `lake lint`.",
+      "Solution/Built.lean:95: `native` is a tactic option", "Solution/Built.lean:97: `config` is a tactic option",
       "Solution/Unread.lean:1: LSC cannot read this command"]
     edits := [.write "Solution/Built.lean" buildTime,
       .write "Solution/Unread.lean" "module\n\npublic import ConstantFolding.Missing\n",
