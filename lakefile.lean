@@ -30,19 +30,37 @@ def rootNamed (pkg : Package) (last next : String) : FetchM Lake.Module := do
     lean_lib, as Examples/ConstantFolding does, then run `{next}`."
   return mod
 
+def closureOf (roots : Array Lake.Module) : FetchM (Array Lake.Module) :=
+  roots.flatMapM fun root => return (← (← root.transImports.fetch).await).push root
+
 def packageClosure (pkg : Package) (roots : Array Lake.Module) : FetchM (Array Lake.Module) := do
   let mut found := #[]
-  for root in roots do
-    for mod in (← (← root.transImports.fetch).await).push root do
-      if mod.pkg.keyName == pkg.keyName && !found.any (·.name == mod.name) then found := found.push mod
+  for mod in ← closureOf roots do
+    if mod.pkg.keyName == pkg.keyName && !found.any (·.name == mod.name) then found := found.push mod
   return found
+
+def challengeOf? (dep : Package) : Option Lake.Module :=
+  if dep.config.lintDriver == "software_challenge/lint" then (rootsNamed dep "Challenge")[0]?.bind dep.findModule?
+  else none
+
+def gradedOnly (pkg : Package) (roots : Array Lake.Module) : FetchM Unit := do
+  let used ← closureOf roots
+  for dep in (← getWorkspace).packages do
+    let some root := challengeOf? dep | continue
+    let mains := dep.leanExes.map (·.root)
+    let graded ← closureOf (#[root] ++ mains)
+    if let some mod := used.find? fun mod => mod.pkg.keyName == dep.keyName && !graded.any (·.name == mod.name) then
+      error s!"{pkg.relConfigFile}: {pkg.baseName} imports {mod.name} of package {dep.baseName}, which neither \
+        {root.name} nor {", ".intercalate (mains.map (toString ·.name)).toList} imports, so no grade of {dep.baseName} \
+        judges it. Import only modules of {dep.baseName} that they import, then run `lake lint`."
 
 def planOf (pkg : Package) (challenge main : Lake.Module) (modules : Array Lake.Module) : FetchM Json := do
   let source := fun (mod : Lake.Module) => Json.mkObj [("module", toJson mod.name), ("file", mod.relLeanFile.toString)]
   let overridden ← Manifest.tryLoadEntries (← getWorkspace).packageOverridesFile
   let required := (← getWorkspace).packages.filter (!·.isRoot)
-  let worlds := required.filterMap fun dep => (rootsNamed dep "Challenge")[0]?.bind fun root =>
-    (dep.findModule? (root.getPrefix ++ `World)).map (·.name, dep.baseName)
+  let worlds ← required.filterMapM fun dep => do
+    let some root := challengeOf? dep | return none
+    return ((← closureOf #[root]).find? (·.name == root.name.getPrefix ++ `World)).map (·.name, dep.baseName)
   let packages ← required.mapM fun dep => do
     return Json.mkObj [("name", toJson dep.baseName), ("real", (← IO.FS.realPath dep.dir).toString),
       ("overridden", overridden.any (·.name == dep.baseName)), ("scope", dep.scope),
@@ -97,15 +115,26 @@ def programOf (pkg : Package) (challenge : Lake.Module) : FetchM Lake.Module := 
     as Examples/ConstantFolding does, then run `lake lint`."
   unless exe.root.name == main do error s!"{pkg.relConfigFile}: lean_exe {exe.name} has root {exe.root.name}, so \
     its main is not the owner's {main}. Set `root := `{main}`, as Examples/ConstantFolding does, then run `lake lint`."
+  let moved := (pkg.leanLibs.filter (·.config.srcDir.toString != ".")).map (s!"lean_lib {·.name} sets srcDir") ++
+    (pkg.leanExes.filter (·.config.srcDir.toString != ".")).map (s!"lean_exe {·.name} sets srcDir")
+  unless moved.isEmpty do error s!"{pkg.relConfigFile}: {", ".intercalate moved.toList}, so the files of their \
+    modules are not where `lake exe grade` tells the agent's files from the owner's. Delete srcDir from them, and set \
+    it on the package alone if need be, then run `lake lint`."
   for dep in (← getWorkspace).packages.filter (!·.isRoot) do
-    if let some name := #[challenge.name, main].find? dep.isBuildableModule then
+    if let some name := #[challenge.name, world, main].find? dep.isBuildableModule then
       error s!"{pkg.relConfigFile}: package {dep.baseName} also provides module {name}, so `lake lint` and `lake \
-        comparator` may judge its {name} in place of {pkg.baseName}'s. Put the modules of {pkg.baseName} under a prefix \
-        P, as P/Challenge.lean, P/World.lean, P/Solution.lean, P/Solution/ and P/Main.lean, then run `lake lint`."
-    if let some lib := pkg.leanLibs.find? fun lib => lib.config.roots == #[world] && dep.leanLibs.any (·.name == lib.name) then
-      error s!"{pkg.relConfigFile}: package {dep.baseName} also has a lean_lib named {lib.name}, so Lake links the \
-        native code of only one of them. Give the lean_lib with `roots := #[`{world}]` a name that no required package \
-        uses, then run `lake lint`."
+        comparator` may judge its {name} in place of {pkg.baseName}'s. Put the modules of {pkg.baseName} under a \
+        prefix P that no required package uses, as P/Challenge.lean, P/World.lean, P/Solution.lean, P/Solution/ and \
+        P/Main.lean, then run `lake lint`."
+  let packages := (← getWorkspace).packages
+  for owner in packages do
+    for lib in owner.leanLibs do
+      if (routesOf lib.config.toLeanConfig lib.config.precompileModules).isEmpty then continue
+      if let some other := packages.find? fun other =>
+          other.keyName != owner.keyName && other.leanLibs.any (·.name == lib.name) then
+        error s!"{pkg.relConfigFile}: packages {owner.baseName} and {other.baseName} both have a lean_lib named \
+          {lib.name}, and that of {owner.baseName} links native code, so Lake links the native code of only one of \
+          them. Give it a name that no other package uses, then run `lake lint`."
   return exe.root
 
 script lint args do
@@ -115,6 +144,7 @@ script lint args do
     let challenge ← rootNamed pkg "Challenge" "lake lint"
     let main ← programOf pkg challenge
     let roots := if step == "statement" then #[challenge] else #[challenge, main]
+    gradedOnly pkg roots
     let plan ← planOf pkg challenge main (← packageClosure pkg roots)
     let built ← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ()
     return ((← stepsJob).mix (Job.mixArray built)).map fun _ => plan

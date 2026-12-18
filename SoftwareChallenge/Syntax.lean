@@ -37,6 +37,9 @@ def isWorld : Name → Bool
 def isWorldClass (env : Environment) (name : Name) : Bool :=
   isClass env name && isWorld (moduleOf env name) && (env.find? name).any (·.type.isProp)
 
+def worldsOf (env : Environment) (type : Expr) : Array Name :=
+  type.getUsedConstants.filter (isWorldClass env)
+
 def holesHere (env : Environment) (statement : Expr) : Array Name :=
   statement.getUsedConstants.filter fun name => (env.find? name).any isHole
 
@@ -51,7 +54,7 @@ syntax (name := killStatement) "kill " ident ppSpace Lean.Parser.Term.namedArgum
       {holesHere (← getEnv) headline.type} instead, then run `lake build`."
   let wrong ← elabTermEnsuringType argument[3] lambda.bindingDomain!
   let statement := mkNot (mkApp lambda (← instantiateMVars wrong))
-  return (headline.type.getUsedConstants.filter (isWorldClass (← getEnv))).foldr (init := statement) fun world body =>
+  return (worldsOf (← getEnv) headline.type).foldr (init := statement) fun world body =>
     .forallE `world (.const world []) body .instImplicit
 
 def hypothesesOf {α : Type} (headline : Expr) (k : Array Expr → MetaM α) : MetaM α :=

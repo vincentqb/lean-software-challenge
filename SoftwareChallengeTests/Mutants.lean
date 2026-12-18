@@ -61,8 +61,10 @@ def mutants : List Mutant := [
     new := "", check := "rule world" },
   { file := syntaxFile, old := "    .forallE `world (.const world []) body .instImplicit"
     new := "    body", check := "template" },
-  { file := syntaxFile, old := "(headline.type.getUsedConstants.filter (isWorldClass (← getEnv))).foldr"
-    new := "((headline.type.getUsedConstants.filter (isWorldClass (← getEnv))).extract 0 1).foldr", check := "coverage" },
+  { file := syntaxFile, old := "(worldsOf (← getEnv) headline.type).foldr"
+    new := "((worldsOf (← getEnv) headline.type).extract 0 1).foldr", check := "coverage" },
+  { file := syntaxFile, old := "  type.getUsedConstants.filter (isWorldClass env)"
+    new := "  #[]", check := "template" },
   { file := syntaxFile, old := "return (← inferType binder).constName?.any (isWorldClass (← getEnv))"
     new := "return false", check := "coverage" },
   { file := syntaxFile, old := "    let binders := binders.filter (!worlds.contains ·)\n"
@@ -125,14 +127,14 @@ def mutants : List Mutant := [
     new := "return statement.replaceFVars bound inputs == body", check := "coverage" },
   { file := statementFile, old := "=> base == test"
     new := "=> true", check := "rule test" },
-  { file := statementFile, old := "let refutes := (lambdas.getD lambda #[]).map (·.2)"
-    new := "let refutes := (lambdas.fold (fun pairs _ more => pairs ++ more) #[]).map (·.2)", check := "rule kill" },
+  { file := statementFile, old := "let refutes ← ((lambdas.getD lambda #[]).map (·.2)).filterM"
+    new := "let refutes ← ((lambdas.fold (fun pairs _ more => pairs ++ more) #[]).map (·.2)).filterM", check := "rule kill" },
   { file := statementFile, old := "(lambdas.getD lambda #[]).map (·.2)"
     new := "((lambdas.getD lambda #[]).take 1).map (·.2)", check := "rule pending" },
-  { file := statementFile, old := "      let refutes := (lambdas.getD lambda #[]).map (·.2)"
-    new := "      let refutes := ((← headlines.flatMapM fun headline => do let info ← getConstInfo headline; \
+  { file := statementFile, old := "      let refutes ← ((lambdas.getD lambda #[]).map (·.2)).filterM"
+    new := "      let refutes ← (((← headlines.flatMapM fun headline => do let info ← getConstInfo headline; \
       let mentioned := info.type.getUsedConstants.filter holeSet.contains; mentioned.filterMapM fun hole => \
-      return (← killLambda mentioned info hole).map (·, headline, hole)).filter (·.1 == lambda)).map (·.2)",
+      return (← killLambda mentioned info hole).map (·, headline, hole)).filter (·.1 == lambda)).map (·.2)).filterM",
     check := "scale" },
   { file := lintFile, old := "readChallenge plan tested.env"
     new := "readChallenge plan (← importModules #[{ module := plan.challenge.module }] {})", check := "scale" },
@@ -170,12 +172,17 @@ def mutants : List Mutant := [
     new := "    if false then", check := "rule statement" },
   { file := statementFile, old := "    if isHole info || isAboutHoles info then continue"
     new := "    if false then continue", check := "template" },
-  { file := statementFile, old := "if let some (lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then"
-    new := "if let some (lambda, _) := (none : Option (Expr × Expr)) then", check := "template" },
-  { file := statementFile, old := "  | .forallE _ (.const world _) body _ => if isWorldClass env world then killParts? env body else none\n"
+  { file := statementFile, old := "if let some (worlds, lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then"
+    new := "if let some (worlds, lambda, _) := (none : Option (Array Name × Expr × Expr)) then", check := "template" },
+  { file := statementFile, old := "  | .forallE _ (.const world _) body _ => if isWorldClass env world then\n      \
+      (killParts? env body).map fun (worlds, parts) => (#[world] ++ worlds, parts) else none\n"
     new := "", check := "template" },
-  { file := statementFile, old := "if isWorldClass env world then killParts? env body else none"
-    new := "killParts? env body", check := "rule kill" },
+  { file := statementFile, old := "=> if isWorldClass env world then\n"
+    new := "=> if true then\n", check := "rule kill" },
+  { file := statementFile, old := "(#[world] ++ worlds, parts)"
+    new := "(worlds, parts)", check := "template" },
+  { file := statementFile, old := "return worldsOf (← getEnv) (← getConstInfo headline).type == worlds"
+    new := "return true", check := "rule kill" },
   { file := statementFile, old := "      if refutes.isEmpty then"
     new := "      if false then", check := "rule kill" },
   { file := statementFile, old := "    else if info.isTheorem && info.type.getUsedConstants.any externs.contains then"
@@ -216,6 +223,8 @@ def mutants : List Mutant := [
     new := "        false && !plan.worlds.any", check := "rule world" },
   { file := statementFile, old := " && !plan.worlds.any (·.1 == moduleOf env world) do"
     new := " do", check := "coverage" },
+  { file := statementFile, old := "!plan.worlds.any (·.1 == moduleOf env world) do"
+    new := "plan.worlds.isEmpty do", check := "coverage" },
   { file := statementFile, old := "        moduleOf env world != plan.world && !"
     new := "        !", check := "template" },
   { file := statementFile, old := ".toList.eraseDups.toArray"
@@ -350,10 +359,18 @@ def mutants : List Mutant := [
     new := "if lib.name == `World && [\"moreLinkObjs\"", check := "claim dependenciesGraded" },
   { file := lakeFile, old := "let world := challenge.name.getPrefix ++ `World"
     new := "let world := `World", check := "claim dependenciesGraded" },
-  { file := lakeFile, old := "lib.config.roots == #[world] && dep.leanLibs.any (·.name == lib.name)"
-    new := "lib.config.roots == #[world] && false", check := "coverage" },
-  { file := lakeFile, old := "lib.config.roots == #[world] && dep.leanLibs.any (·.name == lib.name)"
-    new := "dep.leanLibs.any (·.name == lib.name)", check := "coverage" },
+  { file := lakeFile, old := "other.keyName != owner.keyName && "
+    new := "", check := "coverage" },
+  { file := lakeFile, old := "      if (routesOf lib.config.toLeanConfig lib.config.precompileModules).isEmpty then continue\n"
+    new := "", check := "coverage" },
+  { file := lakeFile, old := "  for owner in packages do"
+    new := "  for owner in #[pkg] do", check := "coverage" },
+  { file := lakeFile, old := "other.leanLibs.any (·.name == lib.name)"
+    new := "false", check := "coverage" },
+  { file := lakeFile, old := "  unless moved.isEmpty do error"
+    new := "  unless true do error", check := "template" },
+  { file := lakeFile, old := " ++\n    (pkg.leanExes.filter (·.config.srcDir.toString != \".\")).map (s!\"lean_exe {·.name} sets srcDir\")"
+    new := "", check := "template" },
   { file := lakeFile, old := "[\"moreLinkObjs\", \"precompileModules\"]"
     new := "[\"moreLinkObjs\", \"precompileModules\", \"moreLinkArgs\"]", check := "template" },
   { file := lakeFile, old := "  (pkg.leanExes.flatMap fun exe => (routesOf exe.config.toLeanConfig false).map (s!\"lean_exe {exe.name} sets {·}\")) ++\n"
@@ -404,6 +421,8 @@ def mutants : List Mutant := [
     new := "if !(challenge.externs.contains name ||", check := "template" },
   { file := programFile, old := " || plan.worlds.any (·.1 == moduleOf env name)) then"
     new := ") then", check := "coverage" },
+  { file := programFile, old := "plan.worlds.any (·.1 == moduleOf env name)"
+    new := "plan.worlds.any fun _ => true", check := "coverage" },
   { file := programFile, old := "if let some target := Compiler.getImplementedBy? env name then"
     new := "if let some target := (none : Option Name) then", check := "rule runs" },
   { file := programFile, old := "if let some base := Compiler.isUnsafeRecName? name then"
@@ -430,18 +449,34 @@ def mutants : List Mutant := [
     new := "  unless true do error", check := "template" },
   { file := lakeFile, old := "let main := challenge.name.getPrefix ++ `Main"
     new := "let main := `Main", check := "claim dependenciesGraded" },
-  { file := lakeFile, old := "#[challenge.name, main].find? dep.isBuildableModule then"
-    new := "#[challenge.name, main].find? (fun _ => false) then", check := "coverage" },
+  { file := lakeFile, old := "#[challenge.name, world, main].find? dep.isBuildableModule then"
+    new := "#[challenge.name, world, main].find? (fun _ => false) then", check := "coverage" },
   { file := lakeFile, old := "for dep in (← getWorkspace).packages.filter (!·.isRoot) do"
     new := "for dep in (← getWorkspace).packages do", check := "template" },
-  { file := lakeFile, old := "#[challenge.name, main].find?"
-    new := "#[main].find?", check := "coverage" },
-  { file := lakeFile, old := "#[challenge.name, main].find?"
-    new := "#[challenge.name].find?", check := "coverage" },
+  { file := lakeFile, old := "#[challenge.name, world, main].find?"
+    new := "#[world, main].find?", check := "coverage" },
+  { file := lakeFile, old := "#[challenge.name, world, main].find?"
+    new := "#[challenge.name, main].find?", check := "coverage" },
+  { file := lakeFile, old := "#[challenge.name, world, main].find?"
+    new := "#[challenge.name, world].find?", check := "coverage" },
+  { file := lakeFile, old := "#[challenge.name, world, main].find?"
+    new := "#[`Challenge, `World, `Main].find?", check := "coverage" },
   { file := lakeFile, old := "(rootsNamed dep \"Challenge\")[0]?.bind"
     new := "(none : Option Name).bind", check := "coverage" },
-  { file := lakeFile, old := "(dep.findModule? (root.getPrefix ++ `World))"
-    new := "(dep.findModule? `World)", check := "coverage" },
+  { file := lakeFile, old := "(← closureOf #[root]).find? (·.name == root.name.getPrefix ++ `World)"
+    new := "dep.findModule? (root.name.getPrefix ++ `World)", check := "coverage" },
+  { file := lakeFile, old := "(·.name == root.name.getPrefix ++ `World)"
+    new := "(·.name == `World)", check := "coverage" },
+  { file := lakeFile, old := "if dep.config.lintDriver == \"software_challenge/lint\" then"
+    new := "if true then", check := "coverage" },
+  { file := lakeFile, old := "    gradedOnly pkg roots\n"
+    new := "", check := "coverage" },
+  { file := lakeFile, old := "mod.pkg.keyName == dep.keyName && "
+    new := "", check := "coverage" },
+  { file := lakeFile, old := "!graded.any (·.name == mod.name)"
+    new := "false", check := "coverage" },
+  { file := lakeFile, old := "closureOf (#[root] ++ mains)"
+    new := "closureOf #[root]", check := "coverage" },
   { file := lakeFile, old := ".map (·.name, dep.baseName)"
     new := ".map (·.name, Name.anonymous)", check := "coverage" },
   { file := lakeFile, old := "let step := if args == [\"statement\"] then \"statement\" else \"lint\""

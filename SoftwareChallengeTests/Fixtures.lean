@@ -145,6 +145,7 @@ def fixtures : List Fixture := [
       "Add `theorem evaluate_folds_rejects : kill ConstantFolding.evaluate_folds (ConstantFolding.evaluate := …) := …`",
       "kill ConstantFolding.evaluate_folds_rejects_constant uses sorryAx",
       "ConstantFolding.bogus_rejects is not `kill t (h := w)`",
+      "ConstantFolding.fold_normalizes_rejects_assumed is not `kill t (h := w)`",
       "ConstantFolding.fold_normalizes_rejects_false is not a hole, a headline, a kill, a witness or a test",
       "kill ConstantFolding.fold_normalizes_rejects_choice replaces a hole by code that uses Classical.propDecidable, \
         which Lean does not compile, so it shows no program that the headline rejects",
@@ -159,6 +160,8 @@ def fixtures : List Fixture := [
         sorry\n\ntheorem bogus_rejects : ¬ ((fun (f : Nat → Nat) => f 0 = 1) id) := by\n  intro h\n  simp at h\n\n\
         theorem fold_normalizes_rejects_false : False → kill fold_normalizes (fold := id) := by\n  intro h\n  \
         exact h.elim\n\n\
+        theorem fold_normalizes_rejects_assumed : ∀ [World], kill fold_normalizes (fold := id) := by\n  intro _ h\n  \
+        exact absurd (h (.add (.lit 1) (.lit 2))) (by decide)\n\n\
         theorem fold_normalizes_rejects_choice :\n    \
         kill fold_normalizes (fold := fun e => @ite _ (e = e) (Classical.propDecidable _) e e) := by\n  intro h\n  \
         exact absurd (h (.add (.lit 1) (.lit 2))) (by simp [normal, Expr.isLit])\n\n\

@@ -76,6 +76,9 @@ def refusedInTemplate : List (List Edit × List String) := [
       ConstantFolding sets weakLeancArgs, lean_lib ConstantFolding sets precompileImports, lean_lib ConstantFolding sets \
       precompileModules, lean_exe constant_folding sets moreLinkArgs, package constant_folding sets moreLinkArgs, \
       extern_lib extra links a library, so native code enters the build or the program outside World"]),
+  ([.replace "lakefile.lean" "lean_lib «Challenge» where\n" "lean_lib «Challenge» where\n  srcDir := \"spec\"\n",
+      .replace "lakefile.lean" "  root := `Main" "  root := `Main\n  srcDir := \"spec\""],
+    ["lakefile.lean: lean_lib Challenge sets srcDir, lean_exe constant_folding sets srcDir, so the files of their modules"]),
   ([.replace "lakefile.lean" "  leanOptions := #[⟨`autoImplicit, false⟩]\n" "  leanOptions := #[⟨`autoImplicit, false⟩]\n  \
       enableArtifactCache := true\n"],
     ["lakefile.lean: Lake writes its artifact cache for constant_folding, software_challenge, so the comparator's \
@@ -570,6 +573,16 @@ theorem fold_fine_rejects_identity : kill fold_fine (fold := id) := by
   intro h
   exact absurd (h (.add (.lit 1) (.lit 2))) (by decide)
 
+theorem fold_succ_keeps [Succ.World] (n m : Nat) (h : fold (.lit (Succ.succ n)) = .lit m) : m = n + 1 := by
+  sorry
+
+theorem fold_succ_keeps_rejects_zero : kill fold_succ_keeps (fold := fun _ => Expr.lit 0) := by
+  intro _ h
+  exact absurd (h 1 0 rfl) (by decide)
+
+theorem fold_succ_keeps_applies : witness fold_succ_keeps := by
+  sorry
+
 theorem succAddAgrees_carry : ∀ a ∈ [0, 2 ^ 64 - 1], ∀ b ∈ [0, 1, 2 ^ 63],
     nativeSuccAdd a b = Succ.nativeSucc (a + b) := by
   native_decide
@@ -625,34 +638,76 @@ theorem fold_succ [World] [Succ.World] (n : Nat) : fold (.lit (Succ.succ (native
 theorem fold_fine [Fine] (e : Expr) : normal (fold e) = true :=
   normal_fold e
 
+theorem fold_succ_keeps [Succ.World] (n m : Nat) (h : fold (.lit (Succ.succ n)) = .lit m) : m = n + 1 := by
+  rw [Succ.succ_correct] at h
+  exact fold_keeps_literal _ _ h
+
+theorem fold_succ_keeps_applies [Succ.World] : ∃ n m, fold (.lit (Succ.succ n)) = .lit m :=
+  ⟨0, Succ.succ 0, fold_eq_self_of_normal _ rfl⟩
+
 end ConstantFolding"]
 
 def ffiLakefile : String := "import Lake\nopen Lake DSL\n\npackage «ffi»\n\nlean_lib «Ffi»\n"
 
+def extraWorld : List Edit := [
+  .replace "lakefile.lean" "  roots := #[`ConstantFolding.Expr]" "  roots := #[`ConstantFolding.Expr, `Extra.World]",
+  .write "Extra/World.lean" "module\n\npublic section\n\nnamespace ConstantFolding\n\nclass Extra : Prop where\n  \
+    extra : True\n\nend ConstantFolding\n",
+  .replace challenge "public import Succ.Solution" "public import Succ.Solution\npublic import Extra.World",
+  .replace challenge "theorem fold_keeps_literal_applies" "theorem fold_extra [Extra] (e : Expr) : normal (fold e) = true \
+    := by\n  sorry\n\ntheorem fold_extra_rejects_identity : kill fold_extra (fold := id) := by\n  intro _ h\n  \
+    exact absurd (h (.add (.lit 1) (.lit 2))) (by decide)\n\ntheorem fold_keeps_literal_applies"]
+
+def unlisted : List String := ["headline ConstantFolding.fold_succ assumes Succ.World, a class of Succ.World",
+  "Succ.nativeSucc, which main runs, is @[extern] outside World and the World of each required LSC package"]
+
 def coverageRun (context : Context) : Check Unit := do
   let dir := context.dir "coverage"
   let ffi := context.dir "ffi"
+  let succ := context.dir "succ"
   (Edit.write "lakefile.lean" ffiLakefile).apply ffi
   (Edit.write "Ffi.lean" "module\n\npublic section\n\n@[extern \"ffi_twin\"] opaque ffiTwin : Nat → Nat\n\n\
     axiom ffiAssumed : True\n").apply ffi
-  succCopy context.lsc (context.dir "succ") []
+  succCopy context.lsc succ []
   templateCopy context.lsc dir (coverage ++ [.replace "lakefile.lean" "require software_challenge from git"
-    s!"require «ffi» from \"{ffi}\"\n\nrequire «succ» from \"{context.dir "succ"}\"\n\n\
-      require software_challenge from git"])
+    s!"require «ffi» from \"{ffi}\"\n\nrequire «succ» from \"{succ}\"\n\nrequire software_challenge from git"])
   discard <| step dir #["update", "ffi", "succ"] 0 []
   discard <| step dir #["build"] 0 []
-  discard <| step dir lint 0 ["Done: 2 of 2 holes, 17 of 17 headlines, 3 of 3 witnesses",
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 18 of 18 headlines, 4 of 4 witnesses",
     ": ConstantFolding.World.addAgrees, tested by ConstantFolding.addAgrees_typed, ConstantFolding.addAgrees_sweep, \
       ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry; \
       ConstantFolding.World.succAddAgrees, tested by ConstantFolding.succAddAgrees_carry; Succ.World.succAgrees, by \
       succ's grade"]
   discard <| comparatorIn dir "solver"
   discard <| step dir #["exe", "constant_folding"] 0 ["\n42\n"]
-  for (target, says) in [("lean_exe «clash» where\n  root := `Main\n", "also provides module Main, so `lake lint` and"),
-      ("lean_lib «Challenge»\n", "also provides module Challenge"),
-      ("lean_lib «World» where\n  roots := #[`FfiWorld]\n", "also has a lean_lib named World, so Lake links the native")] do
+  (Edit.write "Succ/Solution/Plant.lean" "module\n\npublic def planted : Nat := 1\n").apply succ
+  for (place, edits, says) in [
+      (dir, extraWorld ++ [.replace "Solution/Fold.lean" "public import Solution.Helpers"
+        "public import Solution.Helpers\npublic import Ffi", .replace "Solution/Fold.lean" "Helpers.everything n;"
+        "Helpers.everything n + ffiTwin n;"], ["headline ConstantFolding.fold_extra assumes ConstantFolding.Extra, a \
+        class of Extra.World", "ffiTwin, which main runs, is @[extern] outside World and the World of each required"]),
+      (succ, [.replace "lakefile.lean" "lintDriver := \"software_challenge/lint\"" "lintDriver := \"succ/quiet\""],
+        unlisted),
+      (succ, [.replace "Succ/Challenge.lean" "public import Succ.World\nmeta import Succ.World\n" "public import Init\n"],
+        unlisted),
+      (dir, [.replace solution "public import Succ.Solution" "public import Succ.Solution\npublic import Succ.Solution.Plant"],
+        ["lakefile.lean: constant_folding imports Succ.Solution.Plant of package succ, which neither Succ.Challenge nor \
+          Succ.Main imports"])] do
+    for edit in edits do edit.apply place
+    discard <| step dir lint 1 says
+    for edit in edits.reverse do edit.undo.apply place
+  for (target, says) in [("lean_exe «clash» where\n  root := `Main\n", "package ffi also provides module Main, so"),
+      ("lean_lib «Challenge»\n", "package ffi also provides module Challenge"),
+      ("lean_lib «Other» where\n  roots := #[`World]\n", "package ffi also provides module World"),
+      ("lean_lib «World» where\n  roots := #[`FfiWorld]\n", "packages constant_folding and ffi both have a lean_lib named World"),
+      ("lean_lib «SuccWorld» where\n  roots := #[`FfiWorld]\n", "packages succ and ffi both have a lean_lib named SuccWorld")] do
     (Edit.write "lakefile.lean" (ffiLakefile ++ "\n" ++ target)).apply ffi
-    discard <| step dir lint 1 [s!"lakefile.lean: package ffi {says}"]
+    discard <| step dir lint 1 [s!"lakefile.lean: {says}"]
+  (Edit.write "lakefile.lean" (ffiLakefile ++ "\nlean_exe «clash» where\n  root := `Succ.Main\n")).apply ffi
+  (Edit.replace "lakefile.lean" "require software_challenge from git"
+    s!"require «ffi» from \"{ffi}\"\n\nrequire software_challenge from git").apply succ
+  discard <| step succ #["update", "ffi"] 0 []
+  discard <| step succ lint 1 ["lakefile.lean: package ffi also provides module Succ.Main"]
 
 def scaleRun (context : Context) : Check Unit := do
   let dir := context.dir "scale"

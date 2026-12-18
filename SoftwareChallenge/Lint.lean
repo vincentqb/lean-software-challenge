@@ -25,8 +25,8 @@ def standing (plan : Plan) (env : Environment) (stated : Stated) : MetaM (Option
   let problem := fun (what why fix : String) =>
     some { rule := .pending, place := stated.place, what, why, fix, next := "lake lint" : Problem }
   let name := stated.name
-  let some info := env.find? name | return (problem s!"{stated.kind} {name} is not declared in a module that Main \
-    imports" "so nothing is proved or computed for it yet"
+  let some info := env.find? name | return (problem s!"{stated.kind} {name} is not declared in a module that \
+    {plan.main} imports" "so nothing is proved or computed for it yet"
     s!"Declare {name} : `{stated.statement}` in {plan.agentFiles} that it imports")
   if isHole info then
     return problem s!"hole {name} is not implemented yet" "so there is no code to run or prove"

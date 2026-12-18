@@ -102,9 +102,10 @@ def isOwnNativeAxiom (test : Name) (axiomName : Name) : Bool :=
   | .str (.str (.str base "_native") "native_decide") _ => base == test
   | _ => false
 
-def killParts? (env : Environment) : Expr → Option (Expr × Expr)
-  | .app (.const ``Not _) (.app lambda@(.lam ..) wrong) => some (lambda, wrong)
-  | .forallE _ (.const world _) body _ => if isWorldClass env world then killParts? env body else none
+def killParts? (env : Environment) : Expr → Option (Array Name × Expr × Expr)
+  | .app (.const ``Not _) (.app lambda@(.lam ..) wrong) => some (#[], lambda, wrong)
+  | .forallE _ (.const world _) body _ => if isWorldClass env world then
+      (killParts? env body).map fun (worlds, parts) => (#[world] ++ worlds, parts) else none
   | _ => none
 
 def needsWitness (holes : NameSet) (headline : Expr) : MetaM Bool :=
@@ -184,12 +185,13 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         s!"State {hole} as a function to data, and do the IO in Main")
   for info in written do
     if isHole info || isAboutHoles info then continue
-    if let some (lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then
-      let refutes := (lambdas.getD lambda #[]).map (·.2)
+    if let some (worlds, lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then
+      let refutes ← ((lambdas.getD lambda #[]).map (·.2)).filterM fun (headline, _) =>
+        return worldsOf (← getEnv) (← getConstInfo headline).type == worlds
       if refutes.isEmpty then
         problems := problems.push (← problem .kill info.name s!"{info.name} is not `kill t (h := w)` of a headline t \
           and a hole h it mentions" "so it shows no headline rejecting a wrong implementation"
-          "State it as `kill t (h := w)`, with t a headline of Challenge.lean")
+          s!"State it as `kill t (h := w)`, with t a headline of {plan.challenge.file}")
       else kills := kills.push (info.name, refutes)
     else if info.isTheorem && info.type.getUsedConstants.any externs.contains then
       match ← testOf claims info.type with
@@ -204,8 +206,8 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
         "so the statement fixes part of the code it asks for" "Make its whole body `sorry`, or move it to an owned module")
     else
       problems := problems.push (← problem .statement info.name s!"{info.name} is not a hole, a headline, a kill, a \
-        witness or a test" "so Challenge.lean holds code or facts that no check reads"
-        "Move it to an owned module that Challenge.lean imports")
+        witness or a test" s!"so {plan.challenge.file} holds code or facts that no check reads"
+        s!"Move it to an owned module that {plan.challenge.module} imports")
   let covered := NameSet.ofArray (kills.flatMap (·.2.flatMap fun (headline, hole) => #[headline, hole]))
   for headline in headlines do
     unless covered.contains headline do
@@ -225,7 +227,7 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
       problems := problems.push (← problem .kill refuted s!"kill {refuted} uses {extra}"
         "so nothing proves that its headline rejects the wrong implementation"
         "Prove it from the standard axioms alone")
-    let some (_, wrong) := killParts? env (← getConstInfo refuted).type | continue
+    let some (_, _, wrong) := killParts? env (← getConstInfo refuted).type | continue
     if let some used := wrong.getUsedConstants.find? fun c => c == ``Classical.choice || isNoncomputable env c &&
         ((Compiler.CSimp.ext.getState env).map.find? c).all (isNoncomputable env ·.toDeclName) then
       problems := problems.push (← problem .kill refuted s!"kill {refuted} replaces a hole by code that uses {used}, \
@@ -250,18 +252,19 @@ def Challenge.read (plan : Plan) : MetaM Challenge := do
     unless tests.any (·.2 == claim) do
       problems := problems.push (← problem .test claim s!"world claim {claim} has no test"
         "so nothing checks that the native code satisfies it"
-        s!"Add `theorem … : ∀ x ∈ [a, …], … := by native_decide` to Challenge.lean, over the statement of {claim}")
+        s!"Add `theorem … : ∀ x ∈ [a, …], … := by native_decide` to {plan.challenge.file}, over the statement of \
+          {claim}")
   let stated ← (holes.map ("hole", ·) ++ headlines.map ("headline", ·) ++ witnesses.map ("witness", ·.1)).mapM
     fun (kind, name) => return { kind, name, place := ← plan.place name, statement := ← shown (← getConstInfo name).type }
-  let classes ← headlines.mapM fun headline =>
-    return (headline, (← getConstInfo headline).type.getUsedConstants.filter (isWorldClass env))
+  let classes ← headlines.mapM fun headline => return (headline, worldsOf env (← getConstInfo headline).type)
   for (headline, used) in classes do
     for world in used.filter fun world =>
         moduleOf env world != plan.world && !plan.worlds.any (·.1 == moduleOf env world) do
       problems := problems.push (← problem .world headline s!"headline {headline} assumes {world}, a class of \
         {moduleOf env world}" "so its kills and witnesses take it as given, while no test of World and no grade of a \
-        required package checks it" s!"Assume only the class of {plan.world} or of the World of a required LSC package, \
-        or move {world} to a module whose last component is not World")
+        required package checks it" s!"Assume only the class of {plan.world}, or of a World that the Challenge of a \
+        required package with `lintDriver := \"software_challenge/lint\"` imports, or move {world} to a module whose \
+        last component is not World")
   let assuming := (classes.filter (!·.2.isEmpty)).map (·.1)
   let assumed := (classes.flatMap (·.2)).toList.eraseDups.toArray.flatMap fun world =>
     (((getStructureInfo? env world).map (·.fieldNames)).getD #[]).map fun field =>
