@@ -9,8 +9,7 @@ package «software_challenge» where
 
 @[default_target]
 lean_lib «SoftwareChallenge» where
-  roots := #[`SoftwareChallenge, `SoftwareChallengeRun]
-  globs := #[.andSubmodules `SoftwareChallenge, .one `SoftwareChallengeRun]
+  globs := #[.andSubmodules `SoftwareChallenge]
 
 @[default_target]
 lean_exe «grade» where
@@ -18,8 +17,8 @@ lean_exe «grade» where
   moreLinkArgs := #["-lleanshared", "-lInit_shared"]
 
 @[default_target]
-lean_exe «software_challenge_step» where
-  root := `SoftwareChallengeRun
+lean_exe «software_challenge_lint» where
+  root := `SoftwareChallenge.Lint
   supportInterpreter := true
   moreLinkArgs := #["-lleanshared", "-lInit_shared"]
 
@@ -149,7 +148,7 @@ script lint args do
     let readable ← (← closureOf roots).filterM fun mod => return (← closureOf #[mod]).all (!isAgent ·)
     let plan ← planOf pkg challenge main (← packageClosure pkg roots)
     let built ← readable.mapM fun mod => return (← mod.olean.fetch).map fun _ => ()
-    return ((← software_challenge_step.fetch).add (Job.mixArray built)).map fun exe => (plan, roots, exe)
+    return ((← software_challenge_lint.fetch).add (Job.mixArray built)).map fun exe => (plan, roots, exe)
   let run := fun (step : String) => do
     (← IO.Process.spawn (← stepProcess pkg step plan exe (← getAugmentedEnv))).wait
   let read ← if step == "lint" then run "builds" else pure 0
@@ -160,7 +159,7 @@ script lint args do
 script test args do
   let pkg ← getRootPackage
   runBuild do
-    let some suite ← findModule? `SoftwareChallengeTests.Suite | error "SoftwareChallengeTests.Suite is missing"
-    return (((← suite.irArts.fetch).mix (← software_challenge_step.fetch))).mix (← grade.fetch)
+    let some suite ← findModule? `SoftwareChallengeTests | error "SoftwareChallengeTests is missing"
+    return (((← suite.irArts.fetch).mix (← software_challenge_lint.fetch))).mix (← grade.fetch)
   (← IO.Process.spawn { cmd := (← getLean).toString, cwd := pkg.dir, env := ← getAugmentedEnv
                         args := #["--run", (pkg.dir / "SoftwareChallengeTests.lean").toString] ++ args.toArray }).wait

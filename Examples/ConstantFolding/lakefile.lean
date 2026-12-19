@@ -8,26 +8,29 @@ package «constant_folding» where
 require software_challenge from git "https://github.com/vincentqb/lean-software-challenge" @ "main"
 
 input_file nativeC where
-  path := "World/native.c"
+  path := "ConstantFolding/World.c"
   text := true
 
 target nativeO pkg : System.FilePath := do
   buildLeanO (pkg.buildDir / "native" / "native.o") (← nativeC.fetch)
 
-lean_lib «World» where
+lean_lib «ConstantFolding» where
+  roots := #[`ConstantFolding]
+
+lean_lib «ConstantFoldingWorld» where
+  roots := #[`ConstantFolding.World]
   precompileModules := true
   moreLinkObjs := #[nativeO]
 
-lean_lib «ConstantFolding» where
-  roots := #[`ConstantFolding.Expr]
-
 @[default_target]
-lean_lib «Challenge» where
+lean_lib «ConstantFoldingChallenge» where
+  roots := #[`ConstantFolding.Challenge]
   leanOptions := #[⟨`warn.sorry, false⟩]
 
-lean_lib «Solution» where
-  globs := #[.andSubmodules `Solution]
+lean_lib «ConstantFoldingSolution» where
+  roots := #[`ConstantFolding.Solution]
+  globs := #[.andSubmodules `ConstantFolding.Solution]
 
 @[default_target]
 lean_exe «constant_folding» where
-  root := `Main
+  root := `ConstantFolding.Main

@@ -1,8 +1,8 @@
 module
 
-public import ConstantFolding.Expr
-public import World
-meta import World
+public import ConstantFolding
+public import ConstantFolding.World
+meta import ConstantFolding.World
 meta import SoftwareChallenge
 
 public section

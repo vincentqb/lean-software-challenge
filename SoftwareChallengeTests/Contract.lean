@@ -1,11 +1,51 @@
 import Lean
-import SoftwareChallengeTests.Fixtures
+import SoftwareChallengeTests.Lint
 
 namespace SoftwareChallengeTests
 
-open Lean
+open Lean SoftwareChallenge
 
-def lineBudget : Nat := 1259
+def externRunsProbe (context : Context) : Check Unit := do
+  let dir := context.dir "externRuns"
+  templateCopy context.lsc dir [.replace "ConstantFolding/World.c" "lean_nat_add(a, b)" "lean_nat_sub(a, b)"]
+  discard <| step dir statement 1 ["Tactic `native_decide` evaluated that the proposition",
+    "a ∈ [2 ^ 63 - 1, 2 ^ 64 - 1] → ∀ (b : Nat), b ∈ [1] → nativeAdd a b = a + b\nis false"]
+
+def namesAreUniqueProbe (context : Context) : Check Unit := do
+  let dir := context.dir "namesAreUnique"
+  templateCopy context.lsc dir [.write "ConstantFolding/Solution/Shadow.lean" "module\n\n\
+    public import ConstantFolding.Solution\n\npublic section\n\nnamespace ConstantFolding\n\n\
+    def fold (e : Expr) : Expr := e\n\nend ConstantFolding\n"]
+  discard <| step dir #["build", "ConstantFolding.Solution.Shadow"] 1
+    ["`ConstantFolding.fold` has already been declared"]
+
+def comparatorReplaysProbe (context : Context) : Check Unit := do
+  let dir := context.dir "comparatorReplays"
+  let fake := (← IO.FS.readFile (context.lsc / "Examples" / "ConstantFolding" / vocabulary)).replace
+    "closed a && closed b" "closed b && closed a"
+  templateCopy context.lsc dir [.replace solution "import ConstantFolding\n" "import ConstantFolding.Solution.Fake\n",
+    .replace solution "ha h.1" "ha h.2", .replace solution "hb h.2" "hb h.1", .write "ConstantFolding/Solution/Fake.lean" fake]
+  discard <| step dir lint 0 []
+  discard <| comparatorIn dir "solver" 1 ["Const does not match between challenge and target"]
+
+def dependenciesGradedProbe (context : Context) : Check Unit := do
+  let dir := context.dir "dependenciesGraded"
+  let built := context.dir "dependencyBuilt"
+  if ← built.pathExists then IO.FS.removeFile built
+  succCopy context.lsc dir
+    [.write "Succ/Solution.lean" (succSolution ++ s!"\n#eval IO.FS.writeFile \"{built}\" \"{← IO.monoNanosNow}\"\n")]
+  discard <| step dir lint 1 ["Succ/Solution.lean:16: `#eval` is a command that the agent's files may not use"]
+  if ← built.pathExists then throw s!"`lake lint` built Succ/Solution.lean, whose `#eval` wrote {built}"
+  (Edit.write "Succ/Solution.lean" "module\n").apply dir
+  committed dir [.write "Succ/Solution.lean" succSolution]
+  discard <| step dir grade 0 ["accepted: candidate", "Done: 1 of 1 holes, 1 of 1 headlines, 0 of 0 witnesses",
+    "Assumed by Succ.succ_correct: Succ.World.succAgrees, tested by Succ.succAgrees_range"]
+
+def probes : List (Claim × (Context → Check Unit)) :=
+  [(.externRuns, externRunsProbe), (.namesAreUnique, namesAreUniqueProbe), (.comparatorReplays, comparatorReplaysProbe),
+    (.dependenciesGraded, dependenciesGradedProbe)]
+
+def lineBudget : Nat := 1226
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do
@@ -14,7 +54,7 @@ partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
     else return if entry.path.extension == some "lean" then #[entry.path] else #[]
 
 def libraryFiles (lsc : System.FilePath) : IO (Array System.FilePath) := do
-  return #[lsc / "lakefile.lean", lsc / "SoftwareChallenge.lean", lsc / "SoftwareChallengeRun.lean"] ++
+  return #[lsc / "lakefile.lean", lsc / "SoftwareChallenge.lean"] ++
     (← leanFiles (lsc / "SoftwareChallenge"))
 
 def lineCount (files : Array System.FilePath) : IO Nat :=
@@ -27,7 +67,7 @@ def withinBudget (lsc : System.FilePath) : ExceptT String IO Unit := do
       Delete code that no check needs, then run `lake test`"
   if lines < lineBudget then
     throw s!"the library has {lines} lines, under the budget of {lineBudget}, so the budget would let it grow back. \
-      Set lineBudget to {lines} in SoftwareChallengeTests/Guards.lean, then run `lake test`"
+      Set lineBudget to {lines} in SoftwareChallengeTests/Contract.lean, then run `lake test`"
 
 inductive Lexing where
   | code (braces : Nat)
@@ -62,7 +102,7 @@ def noComments (lsc : System.FilePath) : ExceptT String IO Unit := do
       name or a definition, delete the comment, then run `lake test`"
 
 def isLibrary (module : Name) : Bool :=
-  module.getRoot == `SoftwareChallenge || module == `SoftwareChallengeRun
+  module.getRoot == `SoftwareChallenge
 
 def entryPoint (env : Environment) (info : ConstantInfo) : Bool :=
   info.name == `main || isIOUnitInitFn env info.name ||
@@ -110,7 +150,8 @@ def unreachedIn (roots : Array Name) (tests : Name → Bool) : IO (Array Name ×
 
 def noDeadCode : ExceptT String IO Unit := do
   let tests := fun (module : Name) => module.getRoot == `SoftwareChallengeTests
-  let (steps, stepsSeen) ← unreachedIn #[`SoftwareChallengeRun, `SoftwareChallengeTests.Suite] tests
+  let (steps, stepsSeen) ←
+    unreachedIn #[`SoftwareChallenge.Lint, `SoftwareChallengeTests.Contract, `SoftwareChallengeTests.Grade] tests
   let (grade, gradeSeen) ← unreachedIn #[`SoftwareChallenge.Grade] tests
   let dead := (steps.filter (!gradeSeen.contains ·)) ++ (grade.filter (!stepsSeen.contains ·))
   unless dead.isEmpty do
@@ -125,6 +166,6 @@ def onePerRule (rule guarantee : InductiveVal) : ExceptT String IO Unit := do
     !fixtures.any (·.rule.guarantee.ctorIdx == index)
   unless unserved.isEmpty do
     throw s!"no rule serves {unserved.map (guarantee.ctors[·]!)}, so nothing checks them. Add a rule to \
-      SoftwareChallenge/Problem.lean that serves each, with a fixture, then run `lake test`"
+      SoftwareChallenge/Contract.lean that serves each, with a fixture, then run `lake test`"
 
 end SoftwareChallengeTests

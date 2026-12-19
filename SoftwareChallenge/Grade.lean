@@ -1,5 +1,5 @@
 import Lean.Data.Json
-import SoftwareChallenge.Problem
+import SoftwareChallenge.Contract
 
 namespace SoftwareChallenge.Grade
 

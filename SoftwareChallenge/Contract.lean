@@ -4,6 +4,11 @@ inductive Guarantee where
   | everyTargetProved | programRunsProvedCode | assumesOnlyTestedWorldClaims
   | headlinesNotVacuous | statementIsOwners
 
+inductive Claim where
+  | kernelChecks | compiledAsDefined | toolsWork
+  | externRuns | namesAreUnique | comparatorReplays
+  | dependenciesGraded
+
 inductive Rule where
   | statement | kill | witness | world | test
   | runs | builds | pending
