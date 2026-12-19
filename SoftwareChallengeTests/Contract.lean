@@ -73,11 +73,19 @@ inductive Lexing where
   | code (braces : Nat)
   | text (interpolated : Bool)
 
+def docstringLimit : Nat := 80
+
+def afterDocstring (length : Nat) : List Char → Option (List Char)
+  | '-' :: '/' :: rest => if length + 2 ≤ docstringLimit then some rest else none
+  | '\n' :: _ | '/' :: '-' :: _ | [] => none
+  | _ :: rest => afterDocstring (length + 1) rest
+
 partial def commentLine (line : Nat) (previous : Char) : List Lexing → List Char → Option Nat
   | _, [] | [], _ => none
   | modes, '\n' :: rest => commentLine (line + 1) '\n' modes rest
   | .code braces :: below, c :: rest =>
     match c, rest with
+    | '/', '-' :: '-' :: more => (afterDocstring 3 more).elim (some line) (commentLine line '/' (.code braces :: below))
     | '-', '-' :: _ | '/', '-' :: _ => some line
     | '"', _ => commentLine line c (.text (previous == '!') :: .code braces :: below) rest
     | '\'', '\\' :: _ :: '\'' :: more | '\'', _ :: '\'' :: more => commentLine line '\'' (.code braces :: below) more
@@ -92,14 +100,25 @@ partial def commentLine (line : Nat) (previous : Char) : List Lexing → List Ch
     | '{', _ => commentLine line c ((if interpolated then [.code 0] else []) ++ .text interpolated :: below) rest
     | _, _ => commentLine line c (.text interpolated :: below) rest
 
+def commentSamples : List (String × Option Nat) := [("/-- Knuth 1974 -/\ndef a := 1\n", none),
+  (s!"/--{"".pushn 'b' 75}-/\n", none), (s!"/--{"".pushn 'b' 76}-/\n", some 1), ("\n/-- b\nc -/\n", some 2),
+  ("/-- b /- c -/\nd\n-/\n", some 1), ("/-! b -/\n", some 1), ("/- b -/\n", some 1), ("def a := 1 -- b\n", some 1),
+  ("def a := \"-- b\"\n", none)]
+
 def noComments (lsc : System.FilePath) : ExceptT String IO Unit := do
+  for (sample, line) in commentSamples do
+    let found := commentLine 1 ' ' [.code 0] sample.toList
+    unless found == line do
+      throw s!"commentLine finds {found} in {repr sample} in place of {line}, so it misreads the repository's files. \
+        Fix commentLine, then run `lake test`"
   let files := (← libraryFiles lsc) ++ #[lsc / "SoftwareChallengeTests.lean"] ++
     (← leanFiles (lsc / "SoftwareChallengeTests")) ++ (← leanFiles (lsc / "Examples"))
   let found ← files.filterMapM fun file => do
     return (commentLine 1 ' ' [.code 0] (← IO.FS.readFile file).toList).map fun line => s!"{file}:{line}"
   unless found.isEmpty do
-    throw s!"{found.toList} hold a comment, so names and structure no longer carry the meaning alone. Say it in a \
-      name or a definition, delete the comment, then run `lake test`"
+    throw s!"{found.toList} hold a comment, or a docstring that is not one line of at most {docstringLimit} \
+      characters, so names and structure no longer carry the meaning alone. Say it in a name or a definition, or in \
+      a docstring that short, such as a reference, then run `lake test`"
 
 def isLibrary (module : Name) : Bool :=
   module.getRoot == `SoftwareChallenge

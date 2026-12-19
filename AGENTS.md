@@ -1,6 +1,7 @@
 # Agent guidelines
 
-- Lean code is the source of truth; add no prose beyond this file and README.md.
+- Lean code is the source of truth; add no prose beyond this file, README.md and one-line docstrings of at most 80
+  characters, such as references.
 - Every line of the library serves a constructor of `Guarantee` in `SoftwareChallenge/Contract.lean`; facts no check can
   see are constructors of `Claim` there.
 - `SoftwareChallengeTests/X.lean` tests `SoftwareChallenge/X.lean`; `SoftwareChallengeTests/Lint.lean` also tests
