@@ -1,5 +1,4 @@
 import Lake
-import Lake.Load.Manifest
 open Lean Lake DSL
 
 package «software_challenge» where
@@ -48,28 +47,16 @@ def challengeOf? (dep : Package) : Option Lake.Module :=
   if dep.config.lintDriver == "software_challenge/lint" then (rootsNamed dep "Challenge")[0]?.bind dep.findModule?
   else none
 
-def gradedOnly (pkg : Package) (roots : Array Lake.Module) : FetchM Unit := do
-  let used ← closureOf roots
-  for dep in (← getWorkspace).packages do
-    let some root := challengeOf? dep | continue
-    let mains := dep.leanExes.map (·.root)
-    let graded ← closureOf (#[root] ++ mains)
-    if let some mod := used.find? fun mod => mod.pkg.keyName == dep.keyName && !graded.any (·.name == mod.name) then
-      error s!"{pkg.relConfigFile}: {pkg.baseName} imports {mod.name} of package {dep.baseName}, which neither \
-        {root.name} nor {", ".intercalate (mains.map (toString ·.name)).toList} imports, so no grade of {dep.baseName} \
-        judges it. Import only modules of {dep.baseName} that they import, then run `lake lint`."
-
 def planOf (pkg : Package) (challenge main : Lake.Module) (modules : Array Lake.Module) : FetchM Json := do
   let source := fun (mod : Lake.Module) => Json.mkObj [("module", toJson mod.name), ("file", mod.relLeanFile.toString)]
-  let overridden ← Manifest.tryLoadEntries (← getWorkspace).packageOverridesFile
   let required := (← getWorkspace).packages.filter (!·.isRoot)
   let worlds ← required.filterMapM fun dep => do
     let some root := challengeOf? dep | return none
     return ((← closureOf #[root]).find? (·.name == root.name.getPrefix ++ `World)).map (·.name, dep.baseName)
   let packages ← required.mapM fun dep => do
     return Json.mkObj [("name", toJson dep.baseName), ("real", (← IO.FS.realPath dep.dir).toString),
-      ("overridden", overridden.any (·.name == dep.baseName)), ("scope", dep.scope),
-      ("manifestFile", dep.relManifestFile.toString), ("configFile", dep.relConfigFile.toString)]
+      ("scope", dep.scope), ("manifestFile", dep.relManifestFile.toString),
+      ("configFile", dep.relConfigFile.toString)]
   return Json.mkObj [("packageDir", (← IO.FS.realPath pkg.dir).toString), ("stepDir", (stepDir pkg).toString),
     ("challenge", source challenge), ("main", toJson main.name), ("modules", toJson (modules.map source)),
     ("packages", toJson packages), ("worlds", toJson worlds)]
@@ -80,34 +67,8 @@ def stepProcess (pkg : Package) (step : String) (plan : Json) (exe : System.File
   IO.FS.writeFile (stepDir pkg / s!"{step}.json") plan.pretty
   return { cmd := exe.toString, args := #[step, (stepDir pkg / s!"{step}.json").toString], cwd := pkg.dir, env }
 
-def routesOf (config : LeanConfig) (precompiled : Bool) : Array String :=
-  ((#[("moreLinkObjs", !config.moreLinkObjs.isEmpty), ("moreLinkLibs", !config.moreLinkLibs.isEmpty),
-    ("moreLinkArgs", !config.moreLinkArgs.isEmpty), ("weakLinkArgs", !config.weakLinkArgs.isEmpty),
-    ("dynlibs", !config.dynlibs.isEmpty), ("plugins", !config.plugins.isEmpty),
-    ("moreLeanArgs", !config.moreLeanArgs.isEmpty), ("weakLeanArgs", !config.weakLeanArgs.isEmpty),
-    ("moreLeancArgs", !config.moreLeancArgs.isEmpty), ("weakLeancArgs", !config.weakLeancArgs.isEmpty),
-    ("precompileImports", config.precompileImports), ("precompileModules", precompiled)]).filter (·.2)).map (·.1)
-
-def routes (pkg : Package) (world : Name) : Array String :=
-  (pkg.leanLibs.flatMap fun lib => (routesOf lib.config.toLeanConfig lib.config.precompileModules).filterMap fun field =>
-    if lib.config.roots == #[world] && ["moreLinkObjs", "precompileModules"].contains field then none
-    else some s!"lean_lib {lib.name} sets {field}") ++
-  (pkg.leanExes.flatMap fun exe => (routesOf exe.config.toLeanConfig false).map (s!"lean_exe {exe.name} sets {·}")) ++
-  (routesOf pkg.config.toLeanConfig pkg.config.precompileModules).map (s!"package {pkg.baseName} sets {·}") ++
-  pkg.externLibs.map (s!"extern_lib {·.name} links a library")
-
 def programOf (pkg : Package) (challenge : Lake.Module) : FetchM Lake.Module := do
   let world := challenge.name.getPrefix ++ `World
-  let unlisted := routes pkg world
-  unless unlisted.isEmpty do error s!"{pkg.relConfigFile}: {", ".intercalate unlisted.toList}, so native code enters \
-    the build or the program outside {world}, where no world claim describes it. Delete them, and link native code \
-    only by `moreLinkObjs` of the lean_lib with `roots := #[`{world}]`, as Examples/ConstantFolding does, then run \
-    `lake lint`."
-  let cached ← (← getWorkspace).packages.filterM (·.isArtifactCacheWritable)
-  unless cached.isEmpty do error s!"{pkg.relConfigFile}: Lake writes its artifact cache for \
-    {", ".intercalate (cached.map (·.baseName.toString)).toList}, so the comparator's sandbox cannot build them and \
-    grade cannot judge the solution. Delete `enableArtifactCache := true` from lakefile.lean, unset \
-    LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."
   let main := challenge.name.getPrefix ++ `Main
   let #[exe] := pkg.leanExes | error s!"{pkg.relConfigFile}: package {pkg.baseName} has {pkg.leanExes.size} lean_exe \
     targets, so no one program runs the holes. Declare exactly one, `lean_exe «{pkg.baseName}» where root := `{main}`, \
@@ -128,33 +89,25 @@ def programOf (pkg : Package) (challenge : Lake.Module) : FetchM Lake.Module := 
   let packages := (← getWorkspace).packages
   for owner in packages do
     for lib in owner.leanLibs do
-      if (routesOf lib.config.toLeanConfig lib.config.precompileModules).isEmpty then continue
       if let some other := packages.find? fun other =>
           other.keyName != owner.keyName && other.leanLibs.any (·.name == lib.name) then
         error s!"{pkg.relConfigFile}: packages {owner.baseName} and {other.baseName} both have a lean_lib named \
-          {lib.name}, and that of {owner.baseName} links native code, so Lake links the native code of only one of \
-          them. Give it a name that no other package uses, then run `lake lint`."
+          {lib.name}, so Lake takes them for one library and may build, load or link the code of only one of them. \
+          Give one of them a name that no other package uses, then run `lake lint`."
   return exe.root
 
 script lint args do
   let pkg ← getRootPackage
   let step := if args == ["statement"] then "statement" else "lint"
-  let (plan, roots, exe) ← runBuild do
+  let ws ← getWorkspace
+  let (plan, exe) ← { ws with lakeEnv.restoreAllArtifacts? := some true }.runBuild do
     let challenge ← rootNamed pkg "Challenge" "lake lint"
     let main ← programOf pkg challenge
     let roots := if step == "statement" then #[challenge] else #[challenge, main]
-    gradedOnly pkg roots
-    let isAgent := fun (mod : Lake.Module) => (challenge.name.getPrefix ++ `Solution).isPrefixOf mod.name
-    let readable ← (← closureOf roots).filterM fun mod => return (← closureOf #[mod]).all (!isAgent ·)
     let plan ← planOf pkg challenge main (← packageClosure pkg roots)
-    let built ← readable.mapM fun mod => return (← mod.olean.fetch).map fun _ => ()
-    return ((← software_challenge_lint.fetch).add (Job.mixArray built)).map fun exe => (plan, roots, exe)
-  let run := fun (step : String) => do
-    (← IO.Process.spawn (← stepProcess pkg step plan exe (← getAugmentedEnv))).wait
-  let read ← if step == "lint" then run "builds" else pure 0
-  unless read == 0 do return read
-  runBuild do return Job.mixArray (← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ())
-  run step
+    let built ← roots.mapM fun (mod : Lake.Module) => return (← mod.olean.fetch).map fun _ => ()
+    return ((← software_challenge_lint.fetch).add (Job.mixArray built)).map fun exe => (plan, exe)
+  (← IO.Process.spawn (← stepProcess pkg step plan exe (← getAugmentedEnv))).wait
 
 script test args do
   let pkg ← getRootPackage

@@ -11,12 +11,13 @@ structure Ran where
 def childEnv : Array (String × Option String) :=
   #["LEAN_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
 
-def runIn (dir : System.FilePath) (cmd : String) (args : Array String) : IO Ran := do
-  let out ← IO.Process.output { cmd, args, cwd := dir, env := childEnv }
+def runIn (dir : System.FilePath) (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) :
+    IO Ran := do
+  let out ← IO.Process.output { cmd, args, cwd := dir, env := childEnv ++ env }
   return { code := out.exitCode, output := out.stdout ++ out.stderr }
 
-def lakeIn (dir : System.FilePath) (args : Array String) : IO Ran := do
-  runIn dir ((← IO.getEnv "LAKE").getD "lake") args
+def lakeIn (dir : System.FilePath) (args : Array String) (env : Array (String × Option String) := #[]) : IO Ran := do
+  runIn dir ((← IO.getEnv "LAKE").getD "lake") args env
 
 def gitIn (dir : System.FilePath) (args : Array String) : IO Ran :=
   runIn dir "git" (#["-c", "user.name=lsc-test", "-c", "user.email=lsc-test@localhost", "-c", "commit.gpgsign=false",
@@ -25,6 +26,7 @@ def gitIn (dir : System.FilePath) (args : Array String) : IO Ran :=
 inductive Edit where
   | replace (file old new : String)
   | write (file text : String)
+  | copy (file target : String)
   | remove (file : String)
 
 def Edit.apply (dir : System.FilePath) : Edit → IO Unit
@@ -35,6 +37,9 @@ def Edit.apply (dir : System.FilePath) : Edit → IO Unit
   | .write file text => do
     if let some parent := (dir / file).parent then IO.FS.createDirAll parent
     IO.FS.writeFile (dir / file) text
+  | .copy file target => do
+    if let some parent := (dir / target).parent then IO.FS.createDirAll parent
+    IO.FS.writeFile (dir / target) (← IO.FS.readFile (dir / file))
   | .remove file => IO.FS.removeFile (dir / file)
 
 partial def copyTree (source destination : System.FilePath) : IO Unit := do
@@ -121,107 +126,6 @@ theorem plain_eq : @plain = @fastPlain := rfl
 attribute [local csimp] plain_eq
 
 @[export lsc_mirror] def mirror (n : Nat) : Nat := n
-
-end ConstantFolding
-"
-
-def buildTime : String := "module
-
-public import ConstantFolding.Solution
-public meta import Lean.Elab.Command
-public import Lean.Data.Html
-
-public section
-
-namespace ConstantFolding
-
-#eval (1 : Nat)
-
-#eval! (2 : Nat)
-
-run_cmd pure ()
-
-run_elab pure ()
-
-run_meta pure ()
-
-def viaElab : Nat := by_elab pure (Lean.mkNatLit 1)
-
-example : True := by
-  run_tac pure ()
-  trivial
-
-macro \"mymac\" : term => `(1)
-
-macro_rules | `(mymac) => `(2)
-
-syntax \"mysyn\" : term
-
-elab \"myelab\" : term => pure (Lean.mkNatLit 3)
-
-elab_rules : term | `(mysyn) => pure (Lean.mkNatLit 4)
-
-local notation \"⟪\" e \"⟫\" => fold e
-
-theorem folded : ⟪.lit 1⟫ = fold (.lit 1) := rfl
-
-infixl:65 \" +++ \" => Nat.add
-
-declare_syntax_cat mycat
-
-meta def metaHelper : Nat := 1
-
-set_option compiler.checkMeta false in
-def checked : Nat := 1
-
-deprecated_syntax Lean.Parser.Term.anonymousCtor \"write the constructor\" (since := \"2026-12-16\")
-  | stx => pure stx
-
-def page : IO Lean.Html := pure Lean.Html.empty
-
-set_option Elab.inServer true in
-#html page
-
-set_option Elab.inServer true in
-def served : Nat := 1
-
-#guard 1 + 1 == 2
-
-def viaUnsafe : Nat := unsafe (unsafeCast (0 : Nat))
-
-def text : String := include_str \"../Solution.lean\"
-
-@[reducible] def reduced : Nat := 1
-
-attribute [irreducible] checked
-
-theorem traced : True := by
-  set_option trace.Meta.synthInstance true in
-  trivial
-
-/-- Doubles its argument. -/
-macro \"doubled\" x:term : term => `($x + $x)
-
-#eval (3 : Nat) in
-def evaluated : Nat := 3
-
-mutual
-#check (1 : Nat)
-def ping : Nat → Nat
-  | 0 => 0
-  | n + 1 => pong n
-def pong : Nat → Nat
-  | 0 => 0
-  | n + 1 => ping n
-end
-
-theorem viaNativeDecide : 1 + 1 = 2 := by native_decide
-
-theorem viaNativeOption : 1 + 1 = 2 := by decide +native
-
-theorem viaNativeValue : 1 + 1 = 2 := by decide (native := true)
-
-theorem viaConfig : 1 + 1 = 2 := by decide (config := {})
 
 end ConstantFolding
 "
@@ -392,7 +296,10 @@ def fixtures : List Fixture := [
       "ConstantFolding.swapped states `@f = @g` and uses sorryAx",
       "ConstantFolding.twice._unsafe_rec is declared by hand", "headline ConstantFolding.fold_idempotent uses sorry",
       "main of ConstantFolding.Main does not reach hole ConstantFolding.simplify",
-      "no kill replaces hole ConstantFolding.simplify"]
+      "Make a hole that main reaches compute through ConstantFolding.simplify", "no kill replaces hole ConstantFolding.simplify",
+      "ConstantFolding.counter is declared by `initialize`, so the program runs it when it starts",
+      "ConstantFolding/Solution.lean:110: ConstantFolding.initFn is declared by `initialize`",
+      "ConstantFolding/Solution.lean:112: ConstantFolding.initFn is declared by `initialize`"]
     edits := [.replace "ConstantFolding/Main.lean"
         "public def main : IO Unit := IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
         "theorem five_lt_six : 5 < 6 := (fun (_ : ConstantFolding.Expr → ConstantFolding.Expr) => Nat.lt_succ_self 5) \
@@ -410,45 +317,23 @@ def fixtures : List Fixture := [
       .replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
         "fold (fold e) = fold e := by\n  sorry",
       .replace solution "end ConstantFolding" "theorem swapped : @nativeAdd = @Nat.add := by\n  sorry\n\n\
+        initialize counter : IO.Ref Nat ← IO.mkRef 0\n\ninitialize pure ()\n\nbuiltin_initialize pure ()\n\n\
         end ConstantFolding"] },
-  { rule := .builds, command := lint, code := 1
-    says := "ConstantFolding/Solution/Unread.lean:1: LSC cannot read this command" :: ([
-      "4: `meta` is a keyword that the agent's files may not use, so the build may do what no check reads. Delete it, \
-        and write the solution without the keywords meta, unsafe, include_str, by_elab, run_tac, native_decide, then \
-        run `lake lint`.",
-      "11: `#eval` is a command that the agent's files may not use, so the build may do what no check reads. Delete \
-        it, and write the solution with declarations, module docs, namespace, section, end, open, variable, universe, \
-        include, attribute, set_option, mutual and `in` alone, then run `lake lint`.",
-      "13: `#eval!` is a command", "15: `run_cmd` is a command", "17: `run_elab` is a command",
-      "19: `run_meta` is a command", "21: `by_elab` is a keyword", "24: `run_tac` is a keyword",
-      "27: `macro` is a command", "29: `macro_rules` is a command", "31: `syntax` is a command", "33: `elab` is a command",
-      "35: `elab_rules` is a command", "37: `notation` is a command",
-      "39: LSC cannot read this command with the syntax of Lean and of the owner's modules",
-      "41: `infixl` is a command", "43: `declare_syntax_cat` is a command", "45: `meta` is a keyword",
-      "47: `set_option compiler.checkMeta` is an option that the agent's files may not use, so the build may do what no \
-        check reads. Delete it, and set only the options maxRecDepth, maxHeartbeats, linter.unusedVariables, then run \
-        `lake lint`.",
-      "50: `deprecated_syntax` is a command", "56: `#html` is a command", "58: `set_option Elab.inServer` is an option",
-      "61: `#guard` is a command", "63: `unsafe` is a keyword", "65: `include_str` is a keyword",
-      "67: `@[reducible]` is an attribute that the agent's files may not use, so the build may do what no check reads. \
-        Delete it, and use only the attributes simp, expose, inline, noinline, specialize, then run `lake lint`.",
-      "69: `@[irreducible]` is an attribute", "72: `set_option trace.Meta.synthInstance` is an option",
-      "75: `macro` is a command", "78: `#eval` is a command", "82: `#check` is a command",
-      "91: `native_decide` is a keyword",
-      "93: `native` is a tactic option that the agent's files may not use, so the build may do what no check reads. \
-        Delete it, and set only the tactic options other than native, config, then run `lake lint`.",
-      "95: `native` is a tactic option", "97: `config` is a tactic option"].map ("ConstantFolding/Solution/Built.lean:" ++ ·))
-    edits := [.write "ConstantFolding/Solution/Built.lean" buildTime,
-      .write "ConstantFolding/Solution/Unread.lean" "module\n\npublic import Missing\n",
-      .replace "ConstantFolding/Main.lean" "import ConstantFolding.Solution\n"
-        "import ConstantFolding.Solution\nimport ConstantFolding.Solution.Built\n\
-        import ConstantFolding.Solution.Unread\n"] },
   { rule := .pending, command := lint, code := 2
     says := ["hole ConstantFolding.output is not implemented yet", "headline ConstantFolding.fold_idempotent uses sorry",
       "headline ConstantFolding.output_correct uses sorry",
-      "hole ConstantFolding.simplify is not declared in a module that ConstantFolding.Main imports",
-      "headline ConstantFolding.simplify_normalizes is not declared", "Pending: 5",
-      "Done: 1 of 3 holes, 4 of 7 headlines, 1 of 1 witnesses"]
+      "hole ConstantFolding.simplify is an unsafe def `ConstantFolding.Expr → ConstantFolding.Expr`, while \
+        ConstantFolding/Challenge.lean states a def `ConstantFolding.Expr → ConstantFolding.Expr`",
+      "headline ConstantFolding.simplify_normalizes is not declared in a module that ConstantFolding.Main imports",
+      "headline ConstantFolding.fold_keeps_literal is a theorem `∀ (n m : Nat), ConstantFolding.fold \
+        (ConstantFolding.Expr.lit n) = ConstantFolding.Expr.lit m → n = m`, while ConstantFolding/Challenge.lean states \
+        a theorem `∀ (n m : Nat), ConstantFolding.fold (ConstantFolding.Expr.lit n) = ConstantFolding.Expr.lit m → m = n`",
+      "headline ConstantFolding.fold_closed_literal mentions ConstantFolding.closed, which ConstantFolding.Solution.Fake \
+        declares otherwise than ConstantFolding of the challenge",
+      "headline ConstantFolding.fold_normalizes uses the axiom ConstantFolding.normalized",
+      "witness ConstantFolding.fold_keeps_literal_applies is a def `∃ n m, ConstantFolding.fold \
+        (ConstantFolding.Expr.lit n) = ConstantFolding.Expr.lit m`, while ConstantFolding/Challenge.lean states a theorem",
+      "Pending: 9", "Done: 1 of 3 holes, 1 of 7 headlines, 0 of 1 witnesses"]
     edits := [.replace challenge "def output (e : Expr) : String := sorry" simplified,
       .replace challenge "end ConstantFolding" "theorem simplify_normalizes (e : Expr) : normal (simplify e) = true := by\n  \
         sorry\n\ntheorem simplify_normalizes_rejects_identity : kill simplify_normalizes (simplify := id) := by\n  \
@@ -456,10 +341,21 @@ def fixtures : List Fixture := [
       .replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
         "fold (fold e) = fold e := by\n  sorry",
       .replace solution "simp only [output, evalNative_eq, fold_preserves_meaning]" "sorry",
-      .replace solution "toString (evalNative (fun _ => 0) (fold e))" "sorry"] },
+      .replace solution "toString (evalNative (fun _ => 0) (fold e))" "sorry",
+      .replace solution "def evalNative" "unsafe def simplify (e : Expr) : Expr := e\n\n\
+        axiom normalized : ∀ e : Expr, normal (fold e) = true\n\ndef evalNative",
+      .replace solution "normal (fold e) = true :=\n  normal_fold e" "normal (fold e) = true :=\n  normalized e",
+      .replace solution "(h : fold (.lit n) = .lit m) : m = n := by\n  rw [fold_eq_self_of_normal (Expr.lit n) rfl] at h\n  \
+        injection h with h\n  exact h.symm" "(h : fold (.lit n) = .lit m) : n = m := by\n  \
+        rw [fold_eq_self_of_normal (Expr.lit n) rfl] at h\n  injection h",
+      .replace solution "public import ConstantFolding\n" "public import ConstantFolding.Solution.Fake\n",
+      .replace solution "ha h.1" "ha h.2", .replace solution "hb h.2" "hb h.1",
+      .replace solution "theorem fold_keeps_literal_applies" "def fold_keeps_literal_applies",
+      .copy vocabulary "ConstantFolding/Solution/Fake.lean",
+      .replace "ConstantFolding/Solution/Fake.lean" "closed a && closed b" "closed b && closed a"] },
   { rule := .owned, command := grade, code := 1
-    says := ["candidate changes ConstantFolding.lean, ConstantFolding/Solution/inputs.txt, ConstantFolding/World.c, \
-      lakefile.lean"]
+    says := ["candidate differs from base in ConstantFolding.lean, ConstantFolding/Solution/inputs.txt, \
+      ConstantFolding/World.c, lakefile.lean"]
     candidate := [.replace vocabulary "end ConstantFolding"
         "theorem eval_lit (env : Nat → Nat) (n : Nat) : eval env (.lit n) = n := rfl\n\nend ConstantFolding",
       .replace "ConstantFolding/World.c" "lean_nat_add(a, b)" "lean_nat_sub(a, b)",
@@ -475,8 +371,13 @@ def Context.dir (context : Context) (name : String) : System.FilePath := context
 
 abbrev Check := ExceptT String IO
 
-def step (dir : System.FilePath) (args : Array String) (code : UInt32) (says : List String) : Check String := do
-  let ran ← lakeIn dir args
+def step (dir : System.FilePath) (args : Array String) (code : UInt32) (says : List String)
+    (env : Array (String × Option String) := #[]) : Check String := do
+  let mut ran ← lakeIn dir args env
+  for _ in [0:3] do
+    unless ran.code != 0 && ran.output.contains "bwrap: Can't bind mount" do break
+    IO.sleep 20000
+    ran ← lakeIn dir args env
   ExceptT.mk (pure (expect ran s!"`lake {" ".intercalate args.toList}` in {dir}" code says))
   return ran.output
 
@@ -495,16 +396,9 @@ def fixtureRun (context : Context) (fixture : Fixture) (name : String) : Check U
   unless fixture.candidate.isEmpty do committed dir fixture.candidate
   discard <| step dir fixture.command fixture.code fixture.says
 
-def comparatorIn (dir : System.FilePath) (config : String) (code : UInt32 := 0)
-    (says : List String := ["Your solution is okay!"]) : Check String := do
-  let args := #["comparator", "--config", s!".lake/build/softwareChallenge/{config}.json"]
-  let mut ran ← lakeIn dir args
-  for _ in [0:3] do
-    unless ran.code != 0 && ran.output.contains "bwrap: Can't bind mount" do break
-    IO.sleep 20000
-    ran ← lakeIn dir args
-  ExceptT.mk (pure (expect ran s!"`lake comparator` with {config}.json in {dir}" code says))
-  return ran.output
+def comparatorIn (dir : System.FilePath) (code : UInt32 := 0) (says : List String := ["Your solution is okay!"]) :
+    Check String :=
+  step dir #["comparator", "--config", ".lake/build/softwareChallenge/solver.json"] code says
 
 def lastLines (output : String) (count : Nat) : String :=
   "\n".intercalate (((output.splitOn "\n").filter (!·.isEmpty)).reverse.take count).reverse
@@ -512,18 +406,6 @@ def lastLines (output : String) (count : Nat) : String :=
 def Edit.undo : Edit → Edit
   | .replace file old new => .replace file new old
   | edit => edit
-
-def routed : List Edit := [.replace "lakefile.lean" "lean_lib «ConstantFolding» where\n  roots := #[`ConstantFolding]\n"
-    "target fakeLib : Lake.Dynlib := return Job.pure { path := \"fake.so\", name := \"fake\" }\n\n\
-    extern_lib «extra» := nativeO.fetch\n\nlean_lib «ConstantFolding» where\n  roots := #[`ConstantFolding]\n  \
-    moreLinkObjs := #[nativeO]\n  moreLinkLibs := #[fakeLib]\n  moreLinkArgs := #[\"-lm\"]\n  weakLinkArgs := #[\"-lm\"]\n  \
-    dynlibs := #[fakeLib]\n  plugins := #[fakeLib]\n  moreLeanArgs := #[\"-q\"]\n  weakLeanArgs := #[\"-q\"]\n  \
-    moreLeancArgs := #[\"-O2\"]\n  weakLeancArgs := #[\"-O2\"]\n  precompileImports := true\n  precompileModules := true\n",
-  .replace "lakefile.lean" "  moreLinkObjs := #[nativeO]\n\n"
-    "  moreLinkObjs := #[nativeO]\n  moreLinkArgs := #[\"-lm\"]\n\n",
-  .replace "lakefile.lean" "  root := `ConstantFolding.Main" "  root := `ConstantFolding.Main\n  moreLinkArgs := #[\"-lm\"]",
-  .replace "lakefile.lean" "  leanOptions := #[⟨`autoImplicit, false⟩]\n" "  leanOptions := #[⟨`autoImplicit, false⟩]\n  \
-    moreLinkArgs := #[\"-lm\"]\n"]
 
 def refusedInTemplate : List (List Edit × List String) := [
   ([.replace challenge "kill fold_normalizes (fold := id)" "kill fold_normalizes (normal := id)",
@@ -540,25 +422,12 @@ def refusedInTemplate : List (List Edit × List String) := [
     ["ConstantFolding/Main.lean:5: ConstantFolding.Main does not elaborate against ConstantFolding.Challenge alone: \
       Unknown identifier `ConstantFolding.evalNative`",
       "ConstantFolding/Main.lean:1: ConstantFolding.Main declares no `public def main`"]),
-  (routed, ["lakefile.lean: lean_lib ConstantFolding sets moreLinkObjs, lean_lib ConstantFolding sets moreLinkLibs, \
-      lean_lib ConstantFolding sets moreLinkArgs, lean_lib ConstantFolding sets weakLinkArgs, lean_lib ConstantFolding \
-      sets dynlibs, lean_lib ConstantFolding sets plugins, lean_lib ConstantFolding sets moreLeanArgs, lean_lib \
-      ConstantFolding sets weakLeanArgs, lean_lib ConstantFolding sets moreLeancArgs, lean_lib ConstantFolding sets \
-      weakLeancArgs, lean_lib ConstantFolding sets precompileImports, lean_lib ConstantFolding sets precompileModules, \
-      lean_lib ConstantFoldingWorld sets moreLinkArgs, lean_exe constant_folding sets moreLinkArgs, package \
-      constant_folding sets moreLinkArgs, extern_lib extra links a library, so native code enters the build or the \
-      program outside ConstantFolding.World"]),
   ([.replace "lakefile.lean" "lean_lib «ConstantFoldingChallenge» where\n"
         "lean_lib «ConstantFoldingChallenge» where\n  srcDir := \"spec\"\n",
       .replace "lakefile.lean" "  root := `ConstantFolding.Main"
         "  root := `ConstantFolding.Main\n  srcDir := \"spec\""],
     ["lakefile.lean: lean_lib ConstantFoldingChallenge sets srcDir, lean_exe constant_folding sets srcDir, so the \
       files of their modules"]),
-  ([.replace "lakefile.lean" "  leanOptions := #[⟨`autoImplicit, false⟩]\n" "  leanOptions := #[⟨`autoImplicit, false⟩]\n  \
-      enableArtifactCache := true\n"],
-    ["lakefile.lean: Lake writes its artifact cache for constant_folding, software_challenge, so the comparator's \
-      sandbox cannot build them and grade cannot judge the solution. Delete `enableArtifactCache := true` from \
-      lakefile.lean, unset LAKE_ARTIFACT_CACHE, and require dependencies that do not set it, then run `lake lint`."]),
   ([.replace "lakefile.lean" "root := `ConstantFolding.Main" "root := `ConstantFolding.Solution"],
     ["lean_exe constant_folding has root ConstantFolding.Solution", "Set `root := `ConstantFolding.Main`"]),
   ([.replace "lakefile.lean" "root := `ConstantFolding.Main"
@@ -575,9 +444,14 @@ def templateRun (context : Context) : Check String := do
     for edit in edits do edit.apply dir
     discard <| step dir lint 1 says
     for edit in edits.reverse do edit.undo.apply dir
-  let compared ← comparatorIn dir "solver"
+  let compared ← comparatorIn dir
   discard <| step dir #["build"] 0 []
   let program ← step dir #["exe", "constant_folding"] 0 ["5"]
+  let cached := #[("LAKE_ARTIFACT_CACHE", some "true"), ("LAKE_CACHE_DIR", some (context.dir "cache").toString)]
+  discard <| step dir #["build"] 0 [] cached
+  IO.FS.removeDirAll (dir / ".lake" / "build")
+  discard <| step dir #["build"] 0 [] cached
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 6 of 6 headlines, 1 of 1 witnesses"] cached
   return "\n".intercalate [lastLines linted 2, lastLines compared 1, lastLines program 1]
 
 def helpers : String := "module
@@ -872,7 +746,15 @@ initialize ownerCount : IO.Ref Nat ← IO.mkRef 0
 scoped notation \"⟦\" e \"⟧\" => eval (fun _ => 0) e
 
 end ConstantFolding",
-  .replace challenge "theorem fold_keeps_literal_applies" "theorem fold_normal_everywhere (e : Expr) :
+  .replace challenge "theorem fold_keeps_literal_applies" "theorem fold_lit_matches (n : Nat) :
+    (match fold (.lit n) with | .lit m => m | _ => 0) = n := by
+  sorry
+
+theorem fold_lit_matches_rejects_zero : kill fold_lit_matches (fold := fun _ => Expr.lit 0) := by
+  intro h
+  exact absurd (h 1) (by decide)
+
+theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e := by
   sorry
 
@@ -996,7 +878,11 @@ theorem succAddAgrees_carry : ∀ a ∈ [0, 2 ^ 64 - 1], ∀ b ∈ [0, 1, 2 ^ 63
   native_decide
 
 theorem fold_keeps_literal_applies",
-  .replace solution "end ConstantFolding" "theorem fold_normal_everywhere (e : Expr) :
+  .replace solution "end ConstantFolding" "theorem fold_lit_matches (n : Nat) :
+    (match fold (.lit n) with | .lit m => m | _ => 0) = n := by
+  rw [fold_eq_self_of_normal (Expr.lit n) rfl]
+
+theorem fold_normal_everywhere (e : Expr) :
     normal (fold e) = true ∧ ∀ (env : Nat → Nat), eval env (fold e) = eval env e :=
   ⟨normal_fold e, fun env => fold_preserves_meaning env e⟩
 
@@ -1056,7 +942,7 @@ theorem fold_succ_keeps_applies [Succ.World] : ∃ n m, fold (.lit (Succ.succ n)
 end ConstantFolding"]
 
 def ffiLakefile : String :=
-  "import Lake\nopen Lake DSL\n\npackage «ffi»\n\nlean_lib «ConstantFolding» where\n  roots := #[`Ffi]\n"
+  "import Lake\nopen Lake DSL\n\npackage «ffi»\n\nlean_lib «Ffi» where\n  roots := #[`Ffi]\n"
 
 def extraWorld : List Edit := [
   .replace "lakefile.lean" "  roots := #[`ConstantFolding]" "  roots := #[`ConstantFolding, `Extra.World]",
@@ -1082,20 +968,20 @@ def coverageRun (context : Context) : Check Unit := do
   templateCopy context.lsc dir (coverage ++ [.replace "lakefile.lean" "require software_challenge from git"
     s!"require «ffi» from \"{ffi}\"\n\nrequire «succ» from \"{succ}\"\n\nrequire software_challenge from git"])
   discard <| step dir #["update", "ffi", "succ"] 0 []
-  discard <| step dir lint 0 ["Done: 2 of 2 holes, 18 of 18 headlines, 4 of 4 witnesses",
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 19 of 19 headlines, 4 of 4 witnesses",
     ": ConstantFolding.World.addAgrees, tested by ConstantFolding.addAgrees_typed, ConstantFolding.addAgrees_sweep, \
       ConstantFolding.addAgrees_beyond_64_bits, ConstantFolding.addAgrees_grid, ConstantFolding.addAgrees_carry; \
       ConstantFolding.World.succAddAgrees, tested by ConstantFolding.succAddAgrees_carry; Succ.World.succAgrees, by \
       succ's grade"]
-  (Edit.write "Succ/Solution/Plant.lean" "module\n\npublic def planted : Nat := 1\n").apply succ
+  (Edit.write "Succ/Solution/Plant.lean" "module\n\npublic def planted : Nat := 1\n\ninitialize pure ()\n").apply succ
   for (place, edits, says) in [
       (succ, [Edit.replace "lakefile.lean" "lintDriver := \"software_challenge/lint\"" "lintDriver := \"succ/quiet\""],
         unlisted),
       (succ, [.replace "Succ/Challenge.lean" "public import Succ.World\nmeta import Succ.World\n" "public import Init\n"],
         unlisted),
       (dir, [.replace solution "public import Succ.Solution" "public import Succ.Solution\npublic import Succ.Solution.Plant"],
-        ["lakefile.lean: constant_folding imports Succ.Solution.Plant of package succ, which neither Succ.Challenge nor \
-          Succ.Main imports"])] do
+        ["initFn is declared by `initialize`, so the program runs it when it starts, which no headline states. Delete \
+          the `initialize` from Succ.Solution.Plant"])] do
     for edit in edits do edit.apply place
     discard <| step dir lint 1 says
     for edit in edits.reverse do edit.undo.apply place
@@ -1111,7 +997,7 @@ def coverageRun (context : Context) : Check Unit := do
     (Edit.write "lakefile.lean" (ffiLakefile ++ "\n" ++ target)).apply ffi
     discard <| step dir lint 1 [s!"lakefile.lean: {says}"]
   (Edit.write "lakefile.lean" ffiLakefile).apply ffi
-  discard <| comparatorIn dir "solver"
+  discard <| comparatorIn dir
   discard <| step dir #["exe", "constant_folding"] 0 ["\n42\n"]
   for edit in extraWorld ++ [.replace solution "public import ConstantFolding.Solution.Helpers\n"
       "public import ConstantFolding.Solution.Helpers\npublic import Ffi\n", .replace solution "Helpers.everything n;"
@@ -1166,11 +1052,11 @@ def lintMutants : List Mutant := [
   { file := lintFile, old := "plan.solution.isPrefixOf module"
     new := "false", check := "rule statement" },
   { file := lintFile, old := "plan.solution.isPrefixOf module"
-    new := "module.getRoot == `Solution", check := "claim dependenciesGraded" },
+    new := "module.getRoot == `Solution", check := "template" },
   { file := lintFile, old := "plan.challenge.module.getPrefix ++ `World"
     new := "`World", check := "claim dependenciesGraded" },
   { file := lintFile, old := "plan.challenge.module.getPrefix ++ `Solution"
-    new := "`Solution", check := "claim dependenciesGraded" },
+    new := "`Solution", check := "template" },
   { file := rootFile, old := "  | .str _ \"World\" => true"
     new := "  | .str _ \"Nothing\" => true", check := "template" },
   { file := rootFile, old := "  | .str _ \"World\" => true"
@@ -1365,117 +1251,6 @@ def lintMutants : List Mutant := [
     new := "", check := "coverage" },
   { file := lintFile, old := "(isNoncomputable env ·.toDeclName)"
     new := "(fun _ => false)", check := "rule kill" },
-  { file := lintFile, old := "#[``Parser.Module.header, ``Parser.Command.declaration,"
-    new := "#[``Parser.Command.declaration,", check := "template" },
-  { file := lintFile, old := "``Parser.Module.header, ``Parser.Command.declaration,"
-    new := "``Parser.Module.header,", check := "template" },
-  { file := lintFile, old := " ``Parser.Command.moduleDoc,\n"
-    new := "\n", check := "coverage" },
-  { file := lintFile, old := "\n  ``Parser.Command.namespace, ``Parser.Command.section,"
-    new := "\n  ``Parser.Command.section,", check := "template" },
-  { file := lintFile, old := "``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,"
-    new := "``Parser.Command.end, ``Parser.Command.open,", check := "template" },
-  { file := lintFile, old := "``Parser.Command.section, ``Parser.Command.end, "
-    new := "``Parser.Command.section, ", check := "template" },
-  { file := lintFile, old := "``Parser.Command.end, ``Parser.Command.open,\n"
-    new := "``Parser.Command.end,\n", check := "coverage" },
-  { file := lintFile, old := "\n  ``Parser.Command.variable, "
-    new := "\n  ", check := "coverage" },
-  { file := lintFile, old := "``Parser.Command.universe, "
-    new := "", check := "coverage" },
-  { file := lintFile, old := "``Parser.Command.include, "
-    new := "", check := "coverage" },
-  { file := lintFile, old := " ``Parser.Command.attribute,\n"
-    new := "\n", check := "coverage" },
-  { file := lintFile, old := ",\n  ``Parser.Command.set_option]"
-    new := "]", check := "coverage" },
-  { file := lintFile, old := "#[`simp, `expose, `inline, `noinline, `specialize]"
-    new := "#[`expose, `inline, `noinline, `specialize]", check := "coverage" },
-  { file := lintFile, old := "`simp, `expose, `inline"
-    new := "`simp, `inline", check := "template" },
-  { file := lintFile, old := "`expose, `inline, `noinline"
-    new := "`expose, `noinline", check := "coverage" },
-  { file := lintFile, old := "`inline, `noinline, `specialize]"
-    new := "`inline, `specialize]", check := "coverage" },
-  { file := lintFile, old := ", `specialize]"
-    new := "]", check := "coverage" },
-  { file := lintFile, old := "#[`maxRecDepth, `maxHeartbeats, "
-    new := "#[`maxHeartbeats, ", check := "coverage" },
-  { file := lintFile, old := "`maxRecDepth, `maxHeartbeats, "
-    new := "`maxRecDepth, ", check := "coverage" },
-  { file := lintFile, old := ", `linter.unusedVariables]"
-    new := "]", check := "coverage" },
-  { file := lintFile, old := "#[\"meta\", \"unsafe\", "
-    new := "#[\"unsafe\", ", check := "rule builds" },
-  { file := lintFile, old := "\"meta\", \"unsafe\", \"include_str\""
-    new := "\"meta\", \"include_str\"", check := "rule builds" },
-  { file := lintFile, old := "\"unsafe\", \"include_str\", \"by_elab\""
-    new := "\"unsafe\", \"by_elab\"", check := "rule builds" },
-  { file := lintFile, old := "\"include_str\", \"by_elab\", \"run_tac\""
-    new := "\"include_str\", \"run_tac\"", check := "rule builds" },
-  { file := lintFile, old := "\"by_elab\", \"run_tac\", \"native_decide\"]"
-    new := "\"by_elab\", \"native_decide\"]", check := "rule builds" },
-  { file := lintFile, old := ", \"native_decide\"]"
-    new := "]", check := "rule builds" },
-  { file := lintFile, old := "#[`native, `config]"
-    new := "#[`config]", check := "rule builds" },
-  { file := lintFile, old := "#[`native, `config]"
-    new := "#[`native]", check := "rule builds" },
-  { file := lintFile, old := "[``Parser.Tactic.posConfigItem, ``Parser.Tactic.valConfigItem]"
-    new := "[``Parser.Tactic.valConfigItem]", check := "rule builds" },
-  { file := lintFile, old := "[``Parser.Tactic.posConfigItem, ``Parser.Tactic.valConfigItem]"
-    new := "[``Parser.Tactic.posConfigItem]", check := "rule builds" },
-  { file := lintFile, old := "tacticOptions.contains stx[1].getId"
-    new := "tacticOptions.contains stx[0].getId", check := "rule builds" },
-  { file := lintFile, old := "[``Parser.Command.docComment, ``Parser.Term.attrKind]"
-    new := "[``Parser.Term.attrKind]", check := "rule builds" },
-  { file := lintFile, old := "[``Parser.Command.docComment, ``Parser.Term.attrKind]"
-    new := "[``Parser.Command.docComment]", check := "rule builds" },
-  { file := lintFile, old := "#[stx[0], stx[2]].findSome? unsupportedCommand"
-    new := "#[stx[2]].findSome? unsupportedCommand", check := "rule builds" },
-  { file := lintFile, old := "#[stx[0], stx[2]].findSome? unsupportedCommand"
-    new := "#[stx[0]].findSome? unsupportedCommand", check := "rule builds" },
-  { file := lintFile, old := "  if stx.isOfKind ``Parser.Command.in then #[stx[0], stx[2]].findSome? unsupportedCommand\n  else "
-    new := "  ", check := "coverage" },
-  { file := lintFile, old := "then stx[1].getArgs.findSome? unsupportedCommand"
-    new := "then none", check := "rule builds" },
-  { file := lintFile, old := "  else if stx.isOfKind ``Parser.Command.mutual then stx[1].getArgs.findSome? unsupportedCommand\n"
-    new := "", check := "coverage" },
-  { file := lintFile, old := "else if commands.contains stx.getKind then none else some stx"
-    new := "else none", check := "rule builds" },
-  { file := lintFile, old := "if head.isIdent then head.getId else Name.mkSimple head.getAtomVal"
-    new := "Name.mkSimple head.getAtomVal", check := "template" },
-  { file := lintFile, old := "if head.isIdent then head.getId else Name.mkSimple head.getAtomVal"
-    new := "head.getId", check := "coverage" },
-  { file := lintFile, old := "stx.isOfKind ``Parser.Term.attrInstance && !attributes.contains (attributeOf stx)"
-    new := "false", check := "rule builds" },
-  { file := lintFile, old := "stx[0].isToken \"set_option\" && !options.contains stx[1].getId"
-    new := "false", check := "rule builds" },
-  { file := lintFile, old := "(Command.mkState env) #[(header, messages.hasErrors)]"
-    new := "(Command.mkState env) #[]", check := "rule builds" },
-  { file := lintFile, old := "#[``Parser.Command.namespace, ``Parser.Command.end"
-    new := "#[``Parser.Command.end", check := "coverage" },
-  { file := lintFile, old := "``Parser.Command.end, ``Parser.Command.open]"
-    new := "``Parser.Command.open]", check := "coverage" },
-  { file := lintFile, old := "``Parser.Command.end, ``Parser.Command.open]"
-    new := "``Parser.Command.end]", check := "coverage" },
-  { file := lintFile, old := "(read.push (command, log.hasErrors))"
-    new := "(read.push (command, false))", check := "rule builds" },
-  { file := lintFile, old := "for source in plan.modules.filter (plan.isAgent ·.module) do"
-    new := "for source in plan.modules do", check := "template" },
-  { file := lintFile, old := "#[(header, messages.hasErrors)]"
-    new := "#[(header, false)]", check := "rule builds" },
-  { file := lintFile, old := "(owners.getD i.module #[i])"
-    new := "#[i]", check := "grade" },
-  { file := lintFile, old := "owners.getD i.module #[i]"
-    new := "owners.getD i.module #[]", check := "template" },
-  { file := lintFile, old := "    owners := owners.insert source.module imports\n"
-    new := "", check := "grade" },
-  { file := lintFile, old := "    unsafe enableInitializersExecution\n    let (env, messages) ← processHeaderCore"
-    new := "    let (env, messages) ← processHeaderCore", check := "template" },
-  { file := lintFile, old := "processHeaderCore header.startPos imports header.isModule {} messages input\n    let read"
-    new := "processHeaderCore header.startPos header.imports header.isModule {} messages input\n    let read",
-    check := "grade" },
   { file := lintFile, old := "  unsafe enableInitializersExecution\n  importModules"
     new := "  importModules", check := "template" },
   { file := lintFile, old := "  unsafe enableInitializersExecution\n  let (env, messages) ← processHeaderCore"
@@ -1496,23 +1271,9 @@ def lintMutants : List Mutant := [
     new := "← pure none", check := "template" },
   { file := lintFile, old := " ++ (← mainProblems plan program)"
     new := "", check := "template" },
-  { file := lakeFile, old := "let read ← if step == \"lint\" then run \"builds\" else pure 0"
-    new := "let read ← pure 0", check := "rule builds" },
-  { file := lakeFile, old := "  unless read == 0 do return read\n"
-    new := "", check := "grade candidates" },
-  { file := lakeFile, old := "  runBuild do return Job.mixArray (← roots.mapM fun mod => return (← mod.olean.fetch).map fun _ => ())\n"
-    new := "", check := "grade" },
-  { file := lakeFile, old := "(\"precompileImports\", config.precompileImports), "
-    new := "", check := "template" },
-  { file := lakeFile, old := "if lib.config.roots == #[world] && [\"moreLinkObjs\", \"precompileModules\"].contains field then none"
-    new := "if false then none", check := "template" },
-  { file := lakeFile, old := "if lib.config.roots == #[world] && [\"moreLinkObjs\""
-    new := "if lib.name == `World && [\"moreLinkObjs\"", check := "claim dependenciesGraded" },
   { file := lakeFile, old := "let world := challenge.name.getPrefix ++ `World"
-    new := "let world := `World", check := "claim dependenciesGraded" },
+    new := "let world := `World", check := "coverage" },
   { file := lakeFile, old := "other.keyName != owner.keyName && "
-    new := "", check := "coverage" },
-  { file := lakeFile, old := "      if (routesOf lib.config.toLeanConfig lib.config.precompileModules).isEmpty then continue\n"
     new := "", check := "coverage" },
   { file := lakeFile, old := "  for owner in packages do"
     new := "  for owner in #[pkg] do", check := "coverage" },
@@ -1522,16 +1283,6 @@ def lintMutants : List Mutant := [
     new := "  unless true do error", check := "template" },
   { file := lakeFile, old := " ++\n    (pkg.leanExes.filter (·.config.srcDir.toString != \".\")).map (s!\"lean_exe {·.name} sets srcDir\")"
     new := "", check := "template" },
-  { file := lakeFile, old := "[\"moreLinkObjs\", \"precompileModules\"]"
-    new := "[\"moreLinkObjs\", \"precompileModules\", \"moreLinkArgs\"]", check := "template" },
-  { file := lakeFile, old := "  (pkg.leanExes.flatMap fun exe => (routesOf exe.config.toLeanConfig false).map (s!\"lean_exe {exe.name} sets {·}\")) ++\n"
-    new := "", check := "template" },
-  { file := lakeFile, old := "  (routesOf pkg.config.toLeanConfig pkg.config.precompileModules).map (s!\"package {pkg.baseName} sets {·}\") ++\n"
-    new := "", check := "template" },
-  { file := lakeFile, old := " ++\n  pkg.externLibs.map (s!\"extern_lib {·.name} links a library\")"
-    new := "", check := "template" },
-  { file := lakeFile, old := "  unless unlisted.isEmpty do error"
-    new := "  unless true do error", check := "template" },
   { file := lintFile, old := "return if lib.components.isPrefixOf file.components then trusted.insert module else trusted"
     new := "return trusted", check := "template" },
   { file := lintFile, old := "return if lib.components.isPrefixOf file.components then trusted.insert module else trusted"
@@ -1582,14 +1333,10 @@ def lintMutants : List Mutant := [
     new := "return 0", check := "rule statement" },
   { file := lintFile, old := "  if isHole info then\n"
     new := "  if false then\n", check := "rule pending" },
-  { file := lintFile, old := "  if (← collectAxioms name).contains ``sorryAx then"
-    new := "  if false then", check := "rule pending" },
   { file := lintFile, old := "let errors := challenge.problems ++ runs"
     new := "let errors := runs", check := "rule runs" },
   { file := lintFile, old := "return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0"
     new := "return if !pending.isEmpty then 2 else if !errors.isEmpty then 1 else 0", check := "rule runs" },
-  { file := lakeFile, old := "  unless cached.isEmpty do error"
-    new := "  unless true do error", check := "template" },
   { file := lakeFile, old := "  unless exe.root.name == main do error"
     new := "  unless true do error", check := "template" },
   { file := lakeFile, old := "let main := challenge.name.getPrefix ++ `Main"
@@ -1614,22 +1361,6 @@ def lintMutants : List Mutant := [
     new := "(·.name == `World)", check := "coverage" },
   { file := lakeFile, old := "if dep.config.lintDriver == \"software_challenge/lint\" then"
     new := "if true then", check := "coverage" },
-  { file := lakeFile, old := "    gradedOnly pkg roots\n"
-    new := "", check := "coverage" },
-  { file := lakeFile, old := "(challenge.name.getPrefix ++ `Solution).isPrefixOf mod.name"
-    new := "(`Solution).isPrefixOf mod.name", check := "claim dependenciesGraded" },
-  { file := lakeFile, old := "(← closureOf #[mod]).all (!isAgent ·)"
-    new := "!isAgent mod", check := "rule builds" },
-  { file := lakeFile, old := "(← closureOf #[mod]).all (!isAgent ·)"
-    new := "true", check := "rule builds" },
-  { file := lakeFile, old := "let readable ← (← closureOf roots)"
-    new := "let readable ← (← closureOf #[challenge])", check := "grade" },
-  { file := lakeFile, old := "mod.pkg.keyName == dep.keyName && "
-    new := "", check := "coverage" },
-  { file := lakeFile, old := "!graded.any (·.name == mod.name)"
-    new := "false", check := "coverage" },
-  { file := lakeFile, old := "closureOf (#[root] ++ mains)"
-    new := "closureOf #[root]", check := "coverage" },
   { file := lakeFile, old := ".map (·.name, dep.baseName)"
     new := ".map (·.name, Name.anonymous)", check := "coverage" },
   { file := lakeFile, old := "let step := if args == [\"statement\"] then \"statement\" else \"lint\""
@@ -1637,7 +1368,48 @@ def lintMutants : List Mutant := [
   { file := lakeFile, old := "let roots := if step == \"statement\" then #[challenge] else #[challenge, main]"
     new := "let roots := #[challenge, main]", check := "grade" },
   { file := lakeFile, old := "if mod.pkg.keyName == pkg.keyName && !found.any"
-    new := "if !found.any", check := "coverage" }]
+    new := "if !found.any", check := "coverage" },
+  { file := lintFile, old := "if plan.agentWrote (moduleOf env info.name) && (isIOUnitInitFn"
+    new := "if (isIOUnitInitFn", check := "coverage" },
+  { file := lintFile, old := "(isIOUnitInitFn env info.name || hasInitAttr env info.name)"
+    new := "(hasInitAttr env info.name)", check := "rule runs" },
+  { file := lintFile, old := "(isIOUnitInitFn env info.name || hasInitAttr env info.name)"
+    new := "(isIOUnitInitFn env info.name)", check := "rule runs" },
+  { file := lintFile, old := "(plan.worlds.push (plan.world, .anonymous)).any"
+    new := "#[(plan.world, Name.anonymous)].any", check := "coverage" },
+  { file := lintFile, old := "(world.getPrefix ++ `Solution).isPrefixOf module"
+    new := "(`Solution).isPrefixOf module", check := "rule runs" },
+  { file := lintFile, old := "  expr.replace fun | .mdata _ inner => some (bare inner) | _ => none"
+    new := "  expr", check := "coverage" },
+  { file := lintFile
+    old := "{ stated.toConstantVal with type := bare stated.type } == { info.toConstantVal with type := bare info.type } &&"
+    new := "", check := "rule pending" },
+  { file := lintFile, old := "    | .defnInfo stated, .defnInfo info => stated.safety == info.safety"
+    new := "    | .defnInfo _, .defnInfo _ => true", check := "rule pending" },
+  { file := lintFile, old := "    | .thmInfo _, .thmInfo _ => true"
+    new := "    | .thmInfo _, .thmInfo _ => false", check := "template" },
+  { file := lintFile, old := "    | _, _ => false"
+    new := "    | _, _ => true", check := "rule pending" },
+  { file := lintFile, old := "  unless restates original info do"
+    new := "  unless true do", check := "rule pending" },
+  { file := lintFile, old := "if seen.contains name || targets.contains name || moduleOf"
+    new := "if seen.contains name || moduleOf", check := "template" },
+  { file := lintFile, old := "    unless stated.find? name == info do return some root"
+    new := "    return some root", check := "coverage" },
+  { file := lintFile, old := "    unless stated.find? name == info do return some root"
+    new := "    pure ()", check := "rule pending" },
+  { file := lintFile, old := "    pending := pending ++ ((info.bind (·.value? (allowOpaque := true))).map fun value =>\n      \
+      value.getUsedConstants.map (·, root)).getD #[]\n"
+    new := "", check := "rule pending" },
+  { file := lintFile, old := "  if let some changed := changedFrom stated env targets original.type.getUsedConstants then"
+    new := "  if let some changed := (none : Option Name) then", check := "rule pending" },
+  { file := lintFile, old := "(← collectAxioms name).find? (!standardAxioms.contains ·)"
+    new := "(← collectAxioms name).find? (· == ``sorryAx)", check := "rule pending" },
+  { file := lintFile, old := "{if extra == ``sorryAx then \"sorry\" else"
+    new := "{if true then \"sorry\" else", check := "rule pending" },
+  { file := lakeFile, old := "{ ws with lakeEnv.restoreAllArtifacts? := some true }.runBuild"
+    new := "ws.runBuild", check := "template" }]
+
 
 def Mutant.dir (mutant : Mutant) : String := s!"mutant-{hash (mutant.file, mutant.old, mutant.new, mutant.check)}"
 

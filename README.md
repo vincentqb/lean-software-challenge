@@ -5,4 +5,4 @@ assuming every `Claim` there.
 
 - Start from `Examples/ConstantFolding`.
 - `lake lint -- statement` checks the challenge.
-- `lake lint && lake comparator --config .lake/build/softwareChallenge/solver.json` checks a solution.
+- `lake lint` checks a solution, and `lake exe grade <commit>` judges a commit of it.

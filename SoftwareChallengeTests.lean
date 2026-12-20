@@ -72,7 +72,12 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
   let trusted := (List.range claim.ctors.length).filter fun index => !probes.any (·.1.ctorIdx == index)
   match mode with
   | [] =>
-    let runs ← IO.asTask (prio := .dedicated) <| pool 6 (checks.map fun (name, check) => timed name (check context))
+    let copy := context.root / "lsc"
+    freshCopy lsc copy
+    let built ← lakeIn copy #["build"]
+    unless built.code == 0 do throw (.userError s!"`lake build` in {copy} exited {built.code}:\n{built.output}")
+    let runs ← IO.asTask (prio := .dedicated) <| pool 6 (checks.map fun (name, check) =>
+      timed name (check { context with lsc := copy }))
     let guards ← [timed s!"library within {lineBudget} lines" (withinBudget lsc *> pure ""),
       timed "no comments" (noComments lsc *> pure ""), timed "no dead code" (noDeadCode *> pure ""),
       timed "one fixture per rule, a rule per guarantee" (onePerRule rule guarantee *> pure "")].mapM id

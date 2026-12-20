@@ -33,6 +33,9 @@ def Plan.solution (plan : Plan) : Name := plan.challenge.module.getPrefix ++ `So
 
 def Plan.isAgent (plan : Plan) (module : Name) : Bool := plan.solution.isPrefixOf module
 
+def Plan.agentWrote (plan : Plan) (module : Name) : Bool :=
+  (plan.worlds.push (plan.world, .anonymous)).any fun (world, _) => (world.getPrefix ++ `Solution).isPrefixOf module
+
 def Plan.agentFiles (plan : Plan) : String :=
   let file := fun (name : String) => ((System.FilePath.mk plan.challenge.file).withFileName name).toString
   s!"{file "Solution.lean"} or a module under {file "Solution"}/"
@@ -438,6 +441,10 @@ def Program.problems (program : Program) (plan : Plan) (challenge : Challenge) :
     if let some symbol := getExportNameFor? env info.name then
       problems := problems.push (← problem info.name s!"{privateToUserName info.name} is @[export {symbol}]"
         "so C code may call it, or replace a symbol that native code calls" "Delete the @[export] attribute")
+    if plan.agentWrote (moduleOf env info.name) && (isIOUnitInitFn env info.name || hasInitAttr env info.name) then
+      problems := problems.push (← problem info.name s!"{(privateToUserName info.name).eraseMacroScopes} is declared by \
+        `initialize`" "so the program runs it when it starts, which no headline states"
+        s!"Delete the `initialize` from {moduleOf env info.name}, and compute the value in a hole that main reaches")
     if let some _ := swapOf info then
       if let some extra := (← collectAxioms info.name).find? (!standardAxioms.contains ·) then
         problems := problems.push (← problem info.name s!"{privateToUserName info.name} states `@f = @g` and uses {extra}"
@@ -449,87 +456,7 @@ def Program.problems (program : Program) (plan : Plan) (challenge : Challenge) :
   for hole in challenge.holes do
     if implemented && !reached.contains hole then
       problems := problems.push (← problem `main s!"main of {plan.main} does not reach hole {hole}"
-        "so the program does not run the code that is proved" s!"Make main compute through {hole}")
-  return problems
-
-def commands : Array Name := #[``Parser.Module.header, ``Parser.Command.declaration, ``Parser.Command.moduleDoc,
-  ``Parser.Command.namespace, ``Parser.Command.section, ``Parser.Command.end, ``Parser.Command.open,
-  ``Parser.Command.variable, ``Parser.Command.universe, ``Parser.Command.include, ``Parser.Command.attribute,
-  ``Parser.Command.set_option]
-
-def attributes : Array Name := #[`simp, `expose, `inline, `noinline, `specialize]
-
-def options : Array Name := #[`maxRecDepth, `maxHeartbeats, `linter.unusedVariables]
-
-def keywords : Array String := #["meta", "unsafe", "include_str", "by_elab", "run_tac", "native_decide"]
-
-def tacticOptions : Array Name := #[`native, `config]
-
-partial def keyword : Syntax → Option String
-  | .atom _ value => some value
-  | .node _ kind args => if [``Parser.Command.docComment, ``Parser.Term.attrKind].contains kind
-    then none else args.findSome? keyword
-  | _ => none
-
-partial def unsupportedCommand (stx : Syntax) : Option Syntax :=
-  if stx.isOfKind ``Parser.Command.in then #[stx[0], stx[2]].findSome? unsupportedCommand
-  else if stx.isOfKind ``Parser.Command.mutual then stx[1].getArgs.findSome? unsupportedCommand
-  else if commands.contains stx.getKind then none else some stx
-
-def attributeOf (stx : Syntax) : Name :=
-  (stx[1].getHead?.map fun head => if head.isIdent then head.getId else Name.mkSimple head.getAtomVal).getD .anonymous
-
-def unbuilt (command : Syntax) : Option (Syntax × String × String) :=
-  let listed := fun (names : Array Name) => ", ".intercalate (names.toList.map toString)
-  if let some found := command.find? fun stx => keywords.any stx.isToken then
-    some (found, s!"`{found.getAtomVal}` is a keyword", s!"write the solution without the keywords {", ".intercalate keywords.toList}")
-  else if let some found := command.find? fun stx =>
-      [``Parser.Tactic.posConfigItem, ``Parser.Tactic.valConfigItem].contains stx.getKind &&
-        tacticOptions.contains stx[1].getId then
-    some (found, s!"`{found[1].getId}` is a tactic option",
-      s!"set only the tactic options other than {listed tacticOptions}")
-  else if let some found := unsupportedCommand command then
-    some (found, s!"`{(keyword found).getD ""}` is a command", "write the solution with declarations, module docs, \
-      namespace, section, end, open, variable, universe, include, attribute, set_option, mutual and `in` alone")
-  else if let some found := command.find? fun stx =>
-      stx.isOfKind ``Parser.Term.attrInstance && !attributes.contains (attributeOf stx) then
-    some (found, s!"`@[{attributeOf found}]` is an attribute", s!"use only the attributes {listed attributes}")
-  else (command.find? fun stx => stx[0].isToken "set_option" && !options.contains stx[1].getId).map fun found =>
-    (found, s!"`set_option {found[1].getId}` is an option", s!"set only the options {listed options}")
-
-def scoping : Array Name := #[``Parser.Command.namespace, ``Parser.Command.end, ``Parser.Command.open]
-
-partial def readCommands (input : Parser.InputContext) (parser : Parser.ModuleParserState) (state : Command.State)
-    (read : Array (Syntax × Bool)) : IO (Array (Syntax × Bool)) := do
-  let scope := state.scopes.head!
-  let (command, parser, log) := Parser.parseCommand input {
-    env := state.env, options := scope.opts, currNamespace := scope.currNamespace
-    openDecls := scope.openDecls } parser {}
-  if Parser.isTerminalCommand command then return read
-  let elaborate := if scoping.contains command.getKind then Command.elabCommandTopLevel command else pure ()
-  let elaborated ← ((elaborate {
-    fileName := input.fileName, fileMap := input.fileMap, snap? := none, cancelTk? := none }).run state).toBaseIO
-  readCommands input parser ((elaborated.toOption.map (·.2)).getD state) (read.push (command, log.hasErrors))
-
-def builtProblems (plan : Plan) : IO (Array Problem) := do
-  let mut owners : NameMap (Array Import) := {}
-  let mut problems := #[]
-  for source in plan.modules.filter (plan.isAgent ·.module) do
-    let input := Parser.mkInputContext (← IO.FS.readFile source.file) source.file
-    let ((header : HeaderSyntax), parser, messages) ← Parser.parseHeader input
-    let imports := (header.imports.toList.flatMap fun i => (owners.getD i.module #[i]).toList).eraseDups.toArray
-    owners := owners.insert source.module imports
-    unsafe enableInitializersExecution
-    let (env, messages) ← processHeaderCore header.startPos imports header.isModule {} messages input
-    let read ← readCommands input parser (Command.mkState env) #[(header, messages.hasErrors)]
-    problems := problems ++ read.filterMap fun (command, broken) => do
-      let (found, what, why, fix) ← if broken then some (command, "LSC cannot read this command with the syntax of Lean \
-        and of the owner's modules", "so it cannot tell whether code of the agent runs while Lean builds",
-        "Write it in the syntax of Lean and of the owner's modules alone")
-        else (unbuilt command).map fun (found, what, fix) => (found, s!"{what} that the agent's files may not use",
-          "so the build may do what no check reads", s!"Delete it, and {fix}")
-      let place := s!"{source.file}:{(input.fileMap.toPosition (found.getPos?.getD 0)).line}"
-      return { rule := .builds, place, what, why, fix, next := "lake lint" }
+        "so the program does not run the code that is proved" s!"Make a hole that main reaches compute through {hole}")
   return problems
 
 def erased (e : Expr) : MetaM Expr :=
@@ -567,39 +494,88 @@ def mainProblems (plan : Plan) (program : Program) : IO (Array Problem) := do
 def listing (title : String) (problems : Array Problem) : Array String :=
   if problems.isEmpty then #[] else #[s!"{title}: {problems.size}"] ++ problems.map ("  " ++ ·.render)
 
-def readTested (plan : Plan) : IO Challenge := do
+def readTested (plan : Plan) : IO (Program × Challenge) := do
   let tested ← Program.load plan.challenge.module
   let challenge ← readChallenge plan tested.env
   let swaps := tested.declared.filterMap swapOf
   let problems ← inEnv tested.env <| challenge.tests.flatMapM fun (test, _) => do
     tested.reachedProblems plan challenge .test s!"test {privateToUserName test}"
       (tested.walk swaps (← getConstInfo test).type.getUsedConstants)
-  return { challenge with problems := challenge.problems ++ problems }
+  return (tested, { challenge with problems := challenge.problems ++ problems })
 
 def errorsStep (problems : Array Problem) : IO UInt32 := do
   (listing "Errors" problems).forM IO.println
   return if problems.isEmpty then 0 else 1
 
-def standing (plan : Plan) (env : Environment) (stated : Stated) : MetaM (Option Problem) := do
-  let problem := fun (what why fix : String) =>
-    some { rule := .pending, place := stated.place, what, why, fix, next := "lake lint" : Problem }
-  let name := stated.name
-  let some info := env.find? name | return (problem s!"{stated.kind} {name} is not declared in a module that \
-    {plan.main} imports" "so nothing is proved or computed for it yet"
-    s!"Declare {name} : `{stated.statement}` in {plan.agentFiles} that it imports")
+def kindOf : ConstantInfo → String
+  | .thmInfo _ => "a theorem"
+  | .defnInfo info => match info.safety with
+    | .safe => "a def"
+    | .partial => "a partial def"
+    | .unsafe => "an unsafe def"
+  | .opaqueInfo _ => "an opaque"
+  | .axiomInfo _ => "an axiom"
+  | _ => "a declaration"
+
+partial def bare (expr : Expr) : Expr :=
+  expr.replace fun | .mdata _ inner => some (bare inner) | _ => none
+
+def restates (stated info : ConstantInfo) : Bool :=
+  { stated.toConstantVal with type := bare stated.type } == { info.toConstantVal with type := bare info.type } &&
+    match stated, info with
+    | .defnInfo stated, .defnInfo info => stated.safety == info.safety
+    | .thmInfo _, .thmInfo _ => true
+    | _, _ => false
+
+def changedFrom (stated env : Environment) (targets : NameSet) (roots : Array Name) : Option Name := Id.run do
+  let mut pending := roots.map fun root => (root, root)
+  let mut seen : NameSet := {}
+  while !pending.isEmpty do
+    let (name, root) := pending.back!
+    pending := pending.pop
+    if seen.contains name || targets.contains name || moduleOf stated name == moduleOf env name then continue
+    seen := seen.insert name
+    let info := env.find? name
+    unless stated.find? name == info do return some root
+    pending := pending ++ ((info.bind (·.value? (allowOpaque := true))).map fun value =>
+      value.getUsedConstants.map (·, root)).getD #[]
+  return none
+
+def standing (plan : Plan) (stated : Environment) (targets : NameSet) (entry : Stated) : MetaM (Option Problem) := do
+  let env ← getEnv
+  let name := entry.name
+  let problem := fun (place what why fix : String) =>
+    some { rule := .pending, place, what, why, fix, next := "lake lint" : Problem }
+  let expected := if entry.kind == "hole" then "def" else "theorem"
+  let some info := env.find? name | return (problem entry.place s!"{entry.kind} {name} is not declared in a module \
+    that {plan.main} imports" "so nothing is proved or computed for it yet"
+    s!"Declare {expected} {name} : `{entry.statement}` in {plan.agentFiles} that it imports")
   if isHole info then
-    return problem s!"hole {name} is not implemented yet" "so there is no code to run or prove"
-      s!"Define {name} : `{stated.statement}` in {plan.agentFiles} that it imports"
-  if (← collectAxioms name).contains ``sorryAx then
-    return problem s!"{stated.kind} {name} uses sorry" "so it is not proved or computed yet"
-      "Replace each sorry it relies on with a proof or a definition"
+    return problem entry.place s!"hole {name} is not implemented yet" "so there is no code to run or prove"
+      s!"Define {name} : `{entry.statement}` in {plan.agentFiles} that it imports"
+  let some original := stated.find? name | return none
+  let place ← plan.place name
+  unless restates original info do
+    return problem place s!"{entry.kind} {name} is {kindOf info} `{← shown info.type}`, while \
+      {plan.challenge.file} states a {expected} `{entry.statement}`" "so it is not what the challenge asks for"
+      s!"Declare it as {plan.challenge.file} does: {expected} {name} : `{entry.statement}`"
+  if let some changed := changedFrom stated env targets original.type.getUsedConstants then
+    return problem place s!"{entry.kind} {name} mentions {changed}, which {moduleOf env changed} declares otherwise \
+      than {moduleOf stated changed} of the challenge" "so it states or computes something other than the challenge"
+      s!"Import {moduleOf stated changed} in place of {moduleOf env changed}"
+  if let some extra := (← collectAxioms name).find? (!standardAxioms.contains ·) then
+    return problem place s!"{entry.kind} {name} uses \
+      {if extra == ``sorryAx then "sorry" else s!"the axiom {privateToUserName extra}"}"
+      "so it is not proved or computed yet"
+      "Replace what it relies on with proofs and definitions that use only propext, Classical.choice and Quot.sound"
   return none
 
 def lintStep (plan : Plan) : IO UInt32 := do
-  let challenge ← readTested plan
+  let (tested, challenge) ← readTested plan
   let program ← Program.load plan.main
+  let targets := NameSet.ofArray (challenge.targets ++ challenge.holes)
   let (runs, standings) ← inEnv program.env do
-    return (← program.problems plan challenge, ← challenge.stated.mapM (standing plan program.env))
+    return (← program.problems plan challenge, ← challenge.stated.mapM (standing plan tested.env targets))
   let errors := challenge.problems ++ runs ++ (← mainProblems plan program)
   let pending := standings.filterMap id
   let proved := fun (kind plural : String) =>
@@ -617,8 +593,7 @@ def lintStep (plan : Plan) : IO UInt32 := do
 
 def runStep (args : List String) : IO UInt32 := do
   try match args with
-    | ["statement", plan] => errorsStep (← readTested (← Plan.load plan)).problems
-    | ["builds", plan] => errorsStep (← builtProblems (← Plan.load plan))
+    | ["statement", plan] => errorsStep (← readTested (← Plan.load plan)).2.problems
     | ["lint", plan] => lintStep (← Plan.load plan)
     | _ => usage
   catch error =>
@@ -627,8 +602,8 @@ def runStep (args : List String) : IO UInt32 := do
     return 3
 where
   usage : IO UInt32 := do
-    IO.eprintln "usage: `software_challenge_lint (statement | builds | lint) <plan.json>`, as the \
-      lakefile of software_challenge runs it from `lake lint`"
+    IO.eprintln "usage: `software_challenge_lint (statement | lint) <plan.json>`, as the lakefile of \
+      software_challenge runs it from `lake lint`"
     return 3
 
 end SoftwareChallenge

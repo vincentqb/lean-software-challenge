@@ -7,17 +7,17 @@ inductive Guarantee where
 inductive Claim where
   | kernelChecks | compiledAsDefined | toolsWork
   | externRuns | namesAreUnique | comparatorReplays
-  | dependenciesGraded
+  | dependenciesGraded | agentsMeanWell
 
 inductive Rule where
   | statement | kill | witness | world | test
-  | runs | builds | pending
+  | runs | pending
   | owned
   deriving BEq
 
 def Rule.guarantee : Rule → Guarantee
   | .pending => .everyTargetProved
-  | .runs | .builds => .programRunsProvedCode
+  | .runs => .programRunsProvedCode
   | .world | .test => .assumesOnlyTestedWorldClaims
   | .kill | .witness => .headlinesNotVacuous
   | .statement | .owned => .statementIsOwners

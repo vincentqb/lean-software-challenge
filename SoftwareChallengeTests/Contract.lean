@@ -19,23 +19,28 @@ def namesAreUniqueProbe (context : Context) : Check Unit := do
   discard <| step dir #["build", "ConstantFolding.Solution.Shadow"] 1
     ["`ConstantFolding.fold` has already been declared"]
 
+def unchecked : String := "set_option debug.skipKernelTC true in
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let type ← Lean.instantiateMVars (← Lean.Elab.Term.elabType (← `(∀ e : Expr, fold (fold e) = fold e)))
+  Lean.addDecl (.thmDecl { name := `ConstantFolding.fold_idempotent, levelParams := [], type
+                           value := Lean.mkConst ``True.intro })
+"
+
+def bypassed : List Edit := [.replace solution "public import ConstantFolding.World\n"
+    "public import ConstantFolding.World\npublic meta import Lean.Elab.Command\n",
+  .replace solution "theorem fold_idempotent (e : Expr) : fold (fold e) = fold e :=\n  \
+    fold_eq_self_of_normal (fold e) (normal_fold e)\n" unchecked]
+
 def comparatorReplaysProbe (context : Context) : Check Unit := do
   let dir := context.dir "comparatorReplays"
-  let fake := (← IO.FS.readFile (context.lsc / "Examples" / "ConstantFolding" / vocabulary)).replace
-    "closed a && closed b" "closed b && closed a"
-  templateCopy context.lsc dir [.replace solution "import ConstantFolding\n" "import ConstantFolding.Solution.Fake\n",
-    .replace solution "ha h.1" "ha h.2", .replace solution "hb h.2" "hb h.1", .write "ConstantFolding/Solution/Fake.lean" fake]
-  discard <| step dir lint 0 []
-  discard <| comparatorIn dir "solver" 1 ["Const does not match between challenge and target"]
+  templateCopy context.lsc dir bypassed
+  discard <| step dir lint 0 ["Done: 2 of 2 holes, 6 of 6 headlines, 1 of 1 witnesses"]
+  discard <| comparatorIn dir 1 ["Lean default kernel rejected the solution"]
 
 def dependenciesGradedProbe (context : Context) : Check Unit := do
   let dir := context.dir "dependenciesGraded"
-  let built := context.dir "dependencyBuilt"
-  if ← built.pathExists then IO.FS.removeFile built
-  succCopy context.lsc dir
-    [.write "Succ/Solution.lean" (succSolution ++ s!"\n#eval IO.FS.writeFile \"{built}\" \"{← IO.monoNanosNow}\"\n")]
-  discard <| step dir lint 1 ["Succ/Solution.lean:16: `#eval` is a command that the agent's files may not use"]
-  if ← built.pathExists then throw s!"`lake lint` built Succ/Solution.lean, whose `#eval` wrote {built}"
+  succCopy context.lsc dir [.write "Succ/Solution.lean" (succSolution ++ "\ninitialize pure ()\n")]
+  discard <| step dir lint 1 ["Succ/Solution.lean:16: initFn is declared by `initialize`"]
   (Edit.write "Succ/Solution.lean" "module\n").apply dir
   committed dir [.write "Succ/Solution.lean" succSolution]
   discard <| step dir grade 0 ["accepted: candidate", "Done: 1 of 1 holes, 1 of 1 headlines, 0 of 0 witnesses",
@@ -45,7 +50,7 @@ def probes : List (Claim × (Context → Check Unit)) :=
   [(.externRuns, externRunsProbe), (.namesAreUnique, namesAreUniqueProbe), (.comparatorReplays, comparatorReplaysProbe),
     (.dependenciesGraded, dependenciesGradedProbe)]
 
-def lineBudget : Nat := 1226
+def lineBudget : Nat := 1100
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do

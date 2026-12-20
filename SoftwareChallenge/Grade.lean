@@ -16,33 +16,7 @@ structure Observation where
   verdict : Verdict
   detail : String
 
-def rejections : List (String × String × String) := [
-  ("kernel rejected the solution", "Lean's kernel rejects a proof that the build accepted",
-    "Prove it without `debug.skipKernelTC` or `Lean.addDecl`"),
-  ("Challenge and solution theorem statement do not match", "the solution states a theorem otherwise than the challenge",
-    "State it exactly as the challenge does"),
-  ("Challenge and solution constant kind don't match", "the solution declares a target as another kind of constant",
-    "Declare it as the challenge does"),
-  ("Const not found in solution", "the solution does not declare a target of the challenge",
-    "Declare it in the solution module or a module it imports"),
-  ("Const does not match between challenge and target", "the solution defines a constant otherwise than the challenge",
-    "Define it exactly as the challenge does"),
-  ("Solution constant is not a definition", "the solution declares a hole as something other than a definition",
-    "Declare the hole as a `def`"),
-  ("Solution constant is not a theorem", "the solution declares a theorem target as something other than a theorem",
-    "Declare it as a `theorem`"),
-  ("Illegal axiom detected", "a proof uses an axiom other than the standard ones",
-    "Prove it without that axiom")]
-
-def rejection? (code : UInt32) (output : String) : Option (String × String) :=
-  if code != 1 || output.contains "bwrap:" || output.contains "PANIC" then none
-  else (rejections.find? (output.contains ·.1)).map (·.2)
-
-def coveredRoots : List String := ["/home", "/root", "/run", "/tmp", "/var"]
-
 def components (path : String) : List String := (path.splitOn "/").filter fun part => !part.isEmpty && part != "."
-
-def within (path root : String) : Bool := (components root).isPrefixOf (components path)
 
 def run (cmd : String) (args : Array String) (cwd : FilePath) : IO UInt32 := do
   (← IO.Process.spawn { cmd, args, cwd := some cwd }).wait
@@ -58,13 +32,15 @@ structure Context where
   lake : String
   base : FilePath
   candidate : String
-  again : String
-  amended : String
   baseRef : String
   fixRef : String
-  checkoutFix : String
-  merge : String
   stamp : String
+
+def Context.again (context : Context) : String := s!"then run `lake exe grade {context.candidate}`"
+
+def Context.amended (context : Context) : String :=
+  s!"commit the fix on {context.fixRef} (`git switch -C {context.fixRef} {context.candidate}`), then run \
+    `lake exe grade {context.fixRef}`"
 
 def Context.scratch (context : Context) : FilePath := context.base / ".lake" / "grade"
 
@@ -87,17 +63,16 @@ def guarded {α : Type} (context : Context) (command : String) (action : Judge �
 structure Dependency where
   name : String
   real : String
-  overridden : Bool
   override : Json
 
 def Dependency.parse (entry : Json) : Except String Dependency := do
   let name ← entry.getObjValAs? String "name"
   let real ← entry.getObjValAs? String "real"
   let field := fun (key fallback : String) => (entry.getObjValAs? String key).toOption.getD fallback
-  return { name, real, overridden := (entry.getObjValAs? Bool "overridden").toOption.getD false
+  return { name, real
            override := Json.mkObj [("type", "path"), ("scope", field "scope" ""), ("name", name),
-             ("manifestFile", field "manifestFile" "lake-manifest.json"), ("inherited", false), ("dir", real),
-             ("copy", false), ("configFile", field "configFile" "lakefile.lean")] }
+             ("manifestFile", field "manifestFile" "lake-manifest.json"), ("inherited", false),
+             ("dir", s!".lake/packages/{name}"), ("copy", false), ("configFile", field "configFile" "lakefile.lean")] }
 
 structure BaseFacts where
   solver : String
@@ -134,7 +109,7 @@ def statementStage (context : Context) : Judge BaseFacts := do
   unless (← run context.lake #["lint", "--", "statement"] base) == 0 do
     stop .cannotJudge s!"cannot judge: `lake lint -- statement` fails in {base}, as printed above, so it states \
       no challenge to grade {context.candidate} against. Fix each error there as it says until `lake lint -- statement` \
-      passes in {base}, commit, {context.merge}."
+      passes in {base}, commit, {context.again}."
   let read ← (["solver.json", "statement.json"] : List String).mapM fun (file : String) => readJson (steps / file)
   let facts : Except String BaseFacts := do
     let [solver, described] ← read.mapM id | throw "a step file is missing"
@@ -162,44 +137,20 @@ def unowned (context : Context) (agent : List String) (revisions : Array String)
   return ((out.stdout.splitOn "\x00").filter fun path => !path.isEmpty && !isSolution agent path).toArray
 
 def ownedStage (context : Context) (facts : BaseFacts) : Judge String := do
-  let base := context.base
-  let candidate := context.candidate
-  let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] base).stdout
+  let packagePrefix := firstLine (← output "git" #["rev-parse", "--show-prefix"] context.base).stdout
   let agent := components packagePrefix ++ (components facts.challenge).dropLast
-  if (← unowned context agent #["HEAD", candidate]).isEmpty then return packagePrefix
-  let mergeBase := firstLine (← output "git" #["merge-base", "HEAD", candidate] base).stdout
-  let files ← unowned context agent #[mergeBase, candidate]
-  if files.isEmpty then
-    stop .refuse s!"refused: {context.baseRef} changed files other than {facts.agent "Solution.lean"} and \
-      {facts.agent "Solution"}/ after \
-      {candidate} branched from it, so {candidate} solves an older statement. To grade it against this one, \
-      {context.merge}."
+  let files ← unowned context agent #["HEAD", context.candidate]
+  if files.isEmpty then return packagePrefix
   let restore := " ".intercalate (files.toList.map fun file => quoted s!":(top,literal){file}")
   let changed : Problem := {
-    rule := .owned, place := s!"{files[0]?.getD facts.challenge}:1", next := s!"lake exe grade {context.fixRef}"
-    what := s!"{candidate} changes {", ".intercalate files.toList}"
+    rule := .owned, place := s!"{files[0]!}:1", next := s!"lake exe grade {context.fixRef}"
+    what := s!"{context.candidate} differs from {context.baseRef} in {", ".intercalate files.toList}"
     why := s!"which only the owner may change, since the agent writes only {facts.agent "Solution.lean"} and the .lean \
-      files under {facts.agent "Solution"}/, so {candidate} solves another challenge or runs other code"
-    fix := s!"Restore them on {context.fixRef} (`{context.checkoutFix} && git restore --source={context.baseRef} \
-      --staged --worktree -- {restore} && git commit -m 'Restore the owned files' && git checkout {context.baseRef}`)" }
+      files under {facts.agent "Solution"}/, so {context.candidate} solves another challenge or runs other code"
+    fix := s!"Take them from {context.baseRef} (`git switch -C {context.fixRef} {context.candidate} && git restore \
+      --source={context.baseRef} --staged --worktree -- {restore} && git commit -m 'Take the owned files from \
+      {context.baseRef}' && git checkout -`)" }
   stop .refuse ("refused: " ++ changed.render)
-
-def dependenciesStage (context : Context) (facts : BaseFacts) : Judge Unit := do
-  let hidden := facts.dependencies.filter fun dependency => coveredRoots.any (within dependency.real ·)
-  if hidden.isEmpty then return
-  let base ← IO.FS.realPath context.base
-  stop .cannotJudge <| "\n".intercalate <| hidden.toList.map fun dependency =>
-    let fix := if within dependency.real base.toString then
-        s!"Clone the repository of {context.base} into a directory outside those, run `lake build` in the clone, \
-          then run `lake exe grade {context.candidate}` there"
-      else if dependency.overridden then
-        s!"In {context.base / ".lake" / "package-overrides.json"}, set the `dir` of {dependency.name} to a directory \
-          outside those, or delete its entry, run `lake build`, {context.again}"
-      else s!"In lakefile.lean, require {dependency.name} from git or from a directory outside those, run \
-        `lake build`, and commit, {context.again}"
-    s!"cannot judge: the comparator's sandbox hides package {dependency.name} at {dependency.real}, because it \
-      mounts empty directories over /home, /root, /run, /tmp, and /var, so `lake comparator` cannot build \
-      {context.candidate}. {fix}."
 
 def worktreeStage (context : Context) (packagePrefix : String) (facts : BaseFacts) : Judge FilePath := do
   IO.FS.createDirAll context.scratch
@@ -208,7 +159,12 @@ def worktreeStage (context : Context) (packagePrefix : String) (facts : BaseFact
     stop .cannotJudge s!"cannot judge: `git worktree add` cannot check out {context.candidate} at \
       {context.worktree}, as printed above. Run `git worktree prune` in {context.base}, {context.again}."
   let checkout := context.worktree / packagePrefix
-  IO.FS.createDirAll (checkout / ".lake")
+  IO.FS.createDirAll (checkout / ".lake" / "packages")
+  for dependency in facts.dependencies do
+    unless (← run "cp" #["-a", "--reflink=auto", dependency.real, s!".lake/packages/{dependency.name}"] checkout) == 0 do
+      stop .cannotJudge s!"cannot judge: `cp` cannot copy package {dependency.name} from {dependency.real} into \
+        {checkout / ".lake" / "packages"}, as printed above, so `lake comparator` has no build of it to check \
+        {context.candidate} with. Fix what `cp` reports, such as a full disk, {context.again}."
   let overrides := Json.mkObj [("version", "1.3.0"), ("packages", toJson (facts.dependencies.map (·.override)))]
   IO.FS.writeFile (checkout / ".lake" / "package-overrides.json") overrides.pretty
   return checkout
@@ -222,42 +178,41 @@ def lintStage (context : Context) (checkout : FilePath) : Judge Unit := do
   | _ => stop .refuse s!"refused: `lake lint` fails on {context.candidate}, as printed above. Fix each \
       problem it reports in {context.candidate} as it says, {context.amended}."
 
-def comparatorRun (context : Context) (config : String) (dir : FilePath) : IO IO.Process.Output := do
-  IO.FS.createDirAll context.scratch
-  IO.FS.writeFile context.configFile config
-  let attempt := output context.lake #["comparator", "--config", context.configFile.toString] dir
-  let mut out ← attempt
-  for _ in [0:3] do
-    unless out.exitCode != 0 && (out.stdout ++ out.stderr).contains "bwrap: Can't bind mount" do break
-    IO.sleep 20000
-    out ← attempt
-  IO.print out.stdout
-  (← IO.getStdout).flush
-  IO.eprint out.stderr
-  return out
+def refusedSteps : List String := ["build_solution", "compare_statements", "check_axioms"]
 
-def solverStage (context : Context) (checkout : FilePath) (facts : BaseFacts) : Judge Unit := do
-  let out ← comparatorRun context facts.solver checkout
+def stepOutput (step : Json) : String :=
+  let field := fun (path : List String) => ((path.foldlM (fun (json : Json) key => json.getObjVal? key) step).bind
+    (·.getStr?)).toOption.getD ""
+  field ["output", "str", "string"] ++ field ["output", "proc", "stdout"] ++ field ["output", "proc", "stderr"]
+
+def failedStep? (report : Json) : Option (String × String) :=
+  let named := fun (json : Json) => ((json.getObj?).toOption.map (·.toList)).getD []
+  let kernels := (named ((report.getObjVal? "kernel_reports").toOption.getD .null)).map fun (kernel, step) =>
+    (s!"{kernel} kernel", step)
+  ((named report ++ kernels).find? fun (_, step) => (step.getObjValAs? String "judgement").toOption == some "failure").map
+    fun (name, step) => (name, stepOutput step)
+
+def comparatorStage (context : Context) (checkout : FilePath) (facts : BaseFacts) : Judge Unit := do
+  IO.FS.writeFile context.configFile facts.solver
+  let out ← output context.lake #["comparator", "--json", "--config", context.configFile.toString] checkout
   if out.exitCode == 0 then return
-  match rejection? out.exitCode (out.stdout ++ "\n" ++ out.stderr) with
-  | some (reason, remedy) =>
-    stop .refuse s!"refused: `lake comparator` rejects {context.candidate}, as printed above, because \
-      {reason}. {remedy} in {facts.agent "Solution.lean"} or a module under {facts.agent "Solution"}/, \
-      {context.amended}."
-  | none =>
-    stop .cannotJudge s!"cannot judge: `lake comparator` exited {out.exitCode} without a verdict, as \
-      printed above, so grade cannot tell whether {context.candidate} is right. Run `lake comparator --config \
-      .lake/build/softwareChallenge/solver.json` in a checkout of {context.candidate} to see the cause, such as \
-      `bwrap` permissions or a build failure in its sandbox, fix it there, {context.again}."
+  let report := (Json.parse out.stdout >>= (·.getObjVal? "report")).toOption
+  let (step, text) := (report.bind failedStep?).getD ("start", out.stdout ++ out.stderr)
+  IO.eprintln text
+  if refusedSteps.contains step || step.endsWith " kernel" then
+    stop .refuse s!"refused: `lake comparator` rejects {context.candidate} at its {step} step. Fix it in \
+      {facts.agent "Solution.lean"} or a module under {facts.agent "Solution"}/, {context.amended}."
+  stop .cannotJudge s!"cannot judge: `lake comparator` failed at its {step} step, so grade cannot tell whether \
+    {context.candidate} is right. Run `lake comparator --config .lake/build/softwareChallenge/solver.json` in a \
+    checkout of {context.candidate} to see the cause, such as `bwrap` permissions, fix it there, {context.again}."
 
 def judge (context : Context) : Judge Unit := do
   guarded context "git status" (commitStage context)
   let facts ← guarded context "lake lint -- statement" (statementStage context)
   let packagePrefix ← guarded context "git diff" (ownedStage context facts)
-  guarded context "lake lint -- statement" (dependenciesStage context facts)
   let checkout ← guarded context "git worktree add" (worktreeStage context packagePrefix facts)
+  guarded context "lake comparator" (comparatorStage context checkout facts)
   guarded context "lake lint" (lintStage context checkout)
-  guarded context "lake comparator" (solverStage context checkout facts)
 
 def clean (context : Context) : IO Unit := do
   discard <| output "git" #["worktree", "remove", "--force", context.worktree.toString] context.base
@@ -268,19 +223,10 @@ def grade (candidate : String) : IO UInt32 := do
   let base ← IO.currentDir
   let branch := firstLine (← output "git" #["rev-parse", "--abbrev-ref", "HEAD"] base).stdout
   let short := firstLine (← output "git" #["rev-parse", "--short", "HEAD"] base).stdout
-  let baseRef := if branch == "HEAD" then short else branch
-  let isBranch := (← output "git" #["rev-parse", "--verify", "--quiet", s!"refs/heads/{candidate}"] base).exitCode == 0
   let shortCandidate := firstLine (← output "git" #["rev-parse", "--short", s!"{candidate}^\{commit}"] base).stdout
-  let fixRef := if isBranch then candidate else s!"fix-{shortCandidate}"
-  let checkoutFix := if isBranch then s!"git checkout {candidate}" else s!"git switch -c {fixRef} {candidate}"
-  let again := s!"then run `lake exe grade {candidate}`"
   let context : Context := {
-    lake := (← IO.getEnv "LAKE").getD "lake", base, candidate, again, baseRef, fixRef, checkoutFix
-    amended := if isBranch then again
-      else s!"commit the fix on a branch (`{checkoutFix}`), then run `lake exe grade {fixRef}`"
-    merge := s!"merge {baseRef} into {fixRef} (`{checkoutFix} && git merge {baseRef} && git checkout {baseRef}`), \
-      then run `lake exe grade {fixRef}`"
-    stamp := s!"{← IO.monoNanosNow}-{← IO.Process.getPID}" }
+    lake := (← IO.getEnv "LAKE").getD "lake", base, candidate, baseRef := if branch == "HEAD" then short else branch
+    fixRef := s!"fix-{shortCandidate}", stamp := s!"{← IO.monoNanosNow}-{← IO.Process.getPID}" }
   match ← try (judge context).run finally clean context with
   | .ok () =>
     IO.println s!"accepted: {candidate} proves every target that {base} states, and passes `lake lint` and \
