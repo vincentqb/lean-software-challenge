@@ -7,7 +7,7 @@ inductive Guarantee where
 inductive Claim where
   | kernelChecks | compiledAsDefined | toolsWork
   | externRuns | namesAreUnique | comparatorReplays
-  | dependenciesGraded | agentsMeanWell
+  | dependenciesGraded | agentsMeanWell | ownersStateNativesInWorld
 
 inductive Rule where
   | statement | kill | witness | world | test

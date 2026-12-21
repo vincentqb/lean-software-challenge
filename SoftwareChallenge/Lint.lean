@@ -394,10 +394,6 @@ def Program.walk (program : Program) (swaps : Array (Name × Name)) (roots : Arr
     pending := pending ++ program.edges swaps name
   return reached
 
-def isPartial : Option ConstantInfo → Bool
-  | some (.defnInfo info) => info.safety == .partial
-  | _ => false
-
 def leanMade (env : Environment) (name target : Name) : Bool :=
   (isCtorIdxCore? env name).isSome && target == name.str "_impl"
 
@@ -416,11 +412,6 @@ def Program.reachedProblems (program : Program) (plan : Plan) (challenge : Chall
         problems := problems.push (← problem name s!"{privateToUserName name}, which {runner} runs, is \
           @[implemented_by {target}]" "so the code that runs is not the definition that the proofs are about"
           s!"Define {privateToUserName name} in plain Lean, without @[implemented_by]")
-    if let some base := Compiler.isUnsafeRecName? name then
-      unless isPartial (env.find? name) do
-        problems := problems.push (← problem name s!"{privateToUserName name} is declared by hand"
-          s!"so Lean compiles {privateToUserName base} from it in place of the definition that the proofs are about"
-          s!"Rename {privateToUserName name}")
   return problems
 
 def Program.problems (program : Program) (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do

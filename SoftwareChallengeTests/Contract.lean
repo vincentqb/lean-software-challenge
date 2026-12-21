@@ -50,7 +50,7 @@ def probes : List (Claim × (Context → Check Unit)) :=
   [(.externRuns, externRunsProbe), (.namesAreUnique, namesAreUniqueProbe), (.comparatorReplays, comparatorReplaysProbe),
     (.dependenciesGraded, dependenciesGradedProbe)]
 
-def lineBudget : Nat := 1100
+def lineBudget : Nat := 1091
 
 partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do
   (← dir.readDir).flatMapM fun entry => do

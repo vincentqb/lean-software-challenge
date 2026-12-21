@@ -111,6 +111,8 @@ namespace ConstantFolding
 
 @[extern \"lsc_hidden\"] opaque hidden : Nat → Nat
 
+@[extern \"lsc_looped\"] opaque looped : Nat → Nat
+
 def fastAdd (a b : Nat) : Nat := a + outside b
 
 @[implemented_by fastAdd] def slowAdd (a b : Nat) : Nat := a + b
@@ -293,13 +295,14 @@ def fixtures : List Fixture := [
       "ConstantFolding.outside, which main runs, is @[extern] outside ConstantFolding.World",
       "ConstantFolding.mirror is @[export lsc_mirror]",
       "ConstantFolding.hidden, which main runs, is @[extern] outside ConstantFolding.World",
+      "ConstantFolding.looped, which main runs, is @[extern] outside ConstantFolding.World",
       "ConstantFolding.swapped states `@f = @g` and uses sorryAx",
-      "ConstantFolding.twice._unsafe_rec is declared by hand", "headline ConstantFolding.fold_idempotent uses sorry",
+      "headline ConstantFolding.fold_idempotent uses sorry",
       "main of ConstantFolding.Main does not reach hole ConstantFolding.simplify",
       "Make a hole that main reaches compute through ConstantFolding.simplify", "no kill replaces hole ConstantFolding.simplify",
       "ConstantFolding.counter is declared by `initialize`, so the program runs it when it starts",
-      "ConstantFolding/Solution.lean:110: ConstantFolding.initFn is declared by `initialize`",
-      "ConstantFolding/Solution.lean:112: ConstantFolding.initFn is declared by `initialize`"]
+      "ConstantFolding/Solution.lean:108: ConstantFolding.initFn is declared by `initialize`",
+      "ConstantFolding/Solution.lean:110: ConstantFolding.initFn is declared by `initialize`"]
     edits := [.replace "ConstantFolding/Main.lean"
         "public def main : IO Unit := IO.println (ConstantFolding.output (.add (.lit 2) (.lit 3)))"
         "theorem five_lt_six : 5 < 6 := (fun (_ : ConstantFolding.Expr → ConstantFolding.Expr) => Nat.lt_succ_self 5) \
@@ -310,8 +313,8 @@ def fixtures : List Fixture := [
       .replace solution "public import ConstantFolding\n"
         "public import ConstantFolding\npublic import ConstantFolding.Runs\n",
       .replace solution "def fold : Expr → Expr" "def simplify (e : Expr) : Expr := e\n\n\
-        opaque viaOpaque : Nat → Nat := hidden\n\ndef twice._unsafe_rec (n : Nat) : Nat := n\n\n\
-        def twice (n : Nat) : Nat := n + n\n\ndef fold : Expr → Expr",
+        opaque viaOpaque : Nat → Nat := hidden\n\n\
+        partial def twice (n : Nat) : Nat := if n = 0 then looped n else twice (n - 1)\n\ndef fold : Expr → Expr",
       .replace solution "  | .lit n => .lit n\n"
         "  | .lit n => let _ := slowAdd (plain n) (twice n + viaOpaque n); .lit n\n",
       .replace solution "fold (fold e) = fold e :=\n  fold_eq_self_of_normal (fold e) (normal_fold e)"
@@ -1301,8 +1304,6 @@ def lintMutants : List Mutant := [
     new := "#[]", check := "rule runs" },
   { file := lintFile, old := "  | none | some (.thmInfo _) => #[]"
     new := "  | none => #[]", check := "rule runs" },
-  { file := lintFile, old := "info.safety == .partial"
-    new := "true", check := "rule runs" },
   { file := lintFile, old := "(isCtorIdxCore? env name).isSome && target == name.str \"_impl\""
     new := "false", check := "coverage" },
   { file := lintFile, old := "  if isNoncomputable env `main then"
@@ -1321,8 +1322,6 @@ def lintMutants : List Mutant := [
     new := "plan.worlds.any fun _ => true", check := "coverage" },
   { file := lintFile, old := "if let some target := Compiler.getImplementedBy? env name then"
     new := "if let some target := (none : Option Name) then", check := "rule runs" },
-  { file := lintFile, old := "if let some base := Compiler.isUnsafeRecName? name then"
-    new := "if let some base := (none : Option Name) then", check := "rule runs" },
   { file := lintFile, old := "tested.walk swaps (← getConstInfo test).type.getUsedConstants"
     new := "tested.walk swaps #[]", check := "rule test" },
   { file := lintFile, old := "if implemented && !reached.contains hole then"
