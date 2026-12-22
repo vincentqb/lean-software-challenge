@@ -38,6 +38,8 @@ def gradeRun (context : Context) : Check String := do
     [.write "other/ConstantFolding/Solution.lean" "theorem outside : True := trivial\n"])
   let sha := (← gitIn repo #["rev-parse", "candidate"]).output.trimAscii.toString
   let fixRef := s!"fix-{← shortOf repo "candidate"}"
+  IO.FS.createDirAll (dir / ".beam")
+  IO.FS.writeFile (dir / ".beam" / "session") ""
   let refused ← step dir #["exe", "grade", sha] 1 [s!"(`git switch -C {fixRef} {sha} && ",
     s!"then run `lake exe grade {fixRef}`", s!"{sha} differs from base in other/ConstantFolding/Solution.lean, \
       package/ConstantFolding.lean"]
