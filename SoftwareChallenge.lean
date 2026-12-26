@@ -9,73 +9,52 @@ open Lean Elab Term Meta
 
 namespace SoftwareChallenge
 
-def isHoleValue : Expr → Bool
-  | .lam _ _ body _ => isHoleValue body
-  | value => value.isAppOf ``sorryAx
-
 def isHole : ConstantInfo → Bool
-  | .defnInfo info => isHoleValue info.value
+  | .defnInfo info => info.value.getLambdaBody.isAppOf ``sorryAx
   | _ => false
-
-def killLambda (holes : Array Name) (headline : ConstantInfo) (hole : Name) : MetaM (Option Expr) := do
-  let names := headline.type.getUsedConstants.filter holes.contains
-  let some index := names.findIdx? (· == hole) | return none
-  let types ← names.mapM fun name => inferType ((headline.type.find? (·.isConstOf name)).get!)
-  withLocalDeclsDND (names.zip types) fun variables => do
-    let body := headline.type.replace fun e => (e.constName?.bind fun name => names.findIdx? (· == name)).map (variables[·]!)
-    let others := (variables.toList.eraseIdx index).toArray
-    let unknown ← others.foldrM (init := body) fun other body => do mkAppM ``Exists #[← mkLambdaFVars #[other] body]
-    some <$> mkLambdaFVars #[variables[index]!] unknown
 
 def moduleOf (env : Environment) (name : Name) : Name :=
   ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
 
-def isWorld : Name → Bool
-  | .str _ "World" => true
-  | _ => false
-
 def isWorldClass (env : Environment) (name : Name) : Bool :=
-  isClass env name && isWorld (moduleOf env name) && (env.find? name).any (·.type.isProp)
+  isClass env name && moduleOf env name matches .str _ "World"
 
 def worldsOf (env : Environment) (type : Expr) : Array Name :=
   type.getUsedConstants.filter (isWorldClass env)
 
-def holesHere (env : Environment) (statement : Expr) : Array Name :=
-  statement.getUsedConstants.filter fun name => (env.find? name).any isHole
+attribute [instance high] List.decidableBAll
 
-syntax (name := killStatement) "kill " ident ppSpace Lean.Parser.Term.namedArgument : term
-
-@[term_elab killStatement] def elabKill : TermElab := fun stx _ => withoutExporting do
-  let headline ← getConstInfo (← realizeGlobalConstNoOverloadWithInfo stx[1])
-  let argument := stx[2]
-  let hole ← realizeGlobalConstNoOverloadWithInfo argument[1]
-  let some lambda ← killLambda (holesHere (← getEnv) headline.type) headline hole
-    | throwError "{hole} is not a hole that {headline.name} mentions, so no kill replaces it. Name one of \
-      {holesHere (← getEnv) headline.type} instead, then run `lake build`."
-  let wrong ← elabTermEnsuringType argument[3] lambda.bindingDomain!
-  let statement := mkNot (mkApp lambda (← instantiateMVars wrong))
-  return (worldsOf (← getEnv) headline.type).foldr (init := statement) fun world body =>
+elab "kill " headline:ident " (" hole:ident " := " wrong:term ")" : term => withoutExporting do
+  let env ← getEnv
+  let headline ← getConstInfo (← realizeGlobalConstNoOverloadWithInfo headline)
+  let hole ← realizeGlobalConstNoOverloadWithInfo hole
+  let type := headline.type.instantiateLevelParams headline.levelParams (headline.levelParams.map fun _ => .zero)
+  let used := type.getUsedConstants
+  let holes := used.filter fun name => (env.find? name).any isHole
+  let holes := if holes.isEmpty then used.filter (· == hole) else holes
+  let parts := used.filter fun name => moduleOf env name == env.mainModule && !holes.contains name
+  unless parts.isEmpty do
+    throwError "{headline.name} mentions {parts}, which this file declares and which are no holes, as Lean does for a \
+      `match` or for the proof of a bound in `(f xs)[i]`, so a solution may declare them otherwise. Move each \
+      definition, and each `match` as a predicate, to a module that this file imports, state each bound as in \
+      `∃ hi : i < (f xs).size, (f xs)[i] = …`, and in a solution delete this kill, then run `lake lint`. [statement]"
+  let some index := holes.idxOf? hole
+    | throwError "a kill of {headline.name} replaces one of its holes {holes}, or a definition that it mentions if it \
+      has no hole, and {hole} is neither. Name one, or state {headline.name} about {hole}, then run `lake lint`. [kill]"
+  let types ← holes.mapM fun name => inferType ((type.find? (·.isConstOf name)).get!)
+  let wrong ← elabTermEnsuringType wrong types[index]!
+  let rejected ← withLocalDeclsDND (holes.zip types) fun variables => do
+    let body := type.replace fun e => (e.constName?.bind holes.idxOf?).map (variables[·]!)
+    let others ← (variables.eraseIdx! index).foldrM (init := body) fun other body => do
+      mkAppM ``Exists #[← mkLambdaFVars #[other] body]
+    return mkNot (mkApp (← mkLambdaFVars #[variables[index]!] others) wrong)
+  let assumed := (worldsOf env type).foldr (init := rejected) fun world body =>
     .forallE `world (.const world []) body .instImplicit
+  return .mdata ((KVMap.empty.setName `kills headline.name).setName `replaces hole) assumed
 
-def hypothesesOf {α : Type} (headline : Expr) (k : Array Expr → MetaM α) : MetaM α :=
-  forallTelescopeReducing headline fun binders conclusion => k (if conclusion.isFalse then binders.pop else binders)
-
-def witnessOf (headline : Expr) : MetaM (Option Expr) :=
-  hypothesesOf headline fun binders => do
-    let worlds ← binders.filterM fun binder => return (← inferType binder).constName?.any (isWorldClass (← getEnv))
-    let binders := binders.filter (!worlds.contains ·)
-    let some last := binders.back? | return none
-    let lastType ← inferType last
-    let closing ← if ← isProp lastType then pure lastType else mkAppM ``Nonempty #[lastType]
-    some <$> mkForallFVars worlds (← binders.pop.foldrM (init := closing) fun binder body => do
-      mkAppM ``Exists #[← mkLambdaFVars #[binder] body])
-
-syntax (name := witnessStatement) "witness " ident : term
-
-@[term_elab witnessStatement] def elabWitness : TermElab := fun stx _ => do
-  let headline ← realizeGlobalConstNoOverloadWithInfo stx[1]
-  let some stated ← witnessOf (← getConstInfo headline).type | throwError "{headline} has no hypothesis, so there \
-    is nothing to witness. Name a headline whose hypotheses mention a hole, then run `lake build`."
-  return stated
+macro_rules
+  | `(command| $_:declModifiers example $_:optDeclSig $_:declVal) => Macro.throwError "an `example` leaves nothing \
+    that a solution has to prove. State it as a `theorem` with a kill, or move it out of the challenge, then run `lake \
+    lint`. [statement]"
 
 end SoftwareChallenge

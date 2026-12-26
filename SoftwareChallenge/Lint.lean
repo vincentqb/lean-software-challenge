@@ -1,4 +1,3 @@
-import Lean
 import SoftwareChallenge
 import SoftwareChallenge.Contract
 
@@ -6,599 +5,281 @@ namespace SoftwareChallenge
 
 open Lean Elab Meta
 
-structure Source where
-  module : Name
-  file : String
-  deriving FromJson
-
 structure Plan where
-  packageDir : String
-  stepDir : String
-  challenge : Source
+  challenge : Name
   main : Name
-  modules : Array Source
-  worlds : Array (Name × Name)
+  files : Array (Name × String)
+  packages : Array String
   deriving FromJson
 
-def Plan.load (file : System.FilePath) : IO Plan := do
-  match Json.parse (← IO.FS.readFile file) >>= fromJson? with
-  | .ok plan => return plan
-  | .error problem => throw (.userError s!"{file}: {problem}")
+def Plan.fileOf (plan : Plan) (module : Name) : String :=
+  ((plan.files.find? (·.1 == module)).map (·.2)).getD module.toString
 
-def Plan.owns (plan : Plan) (module : Name) : Bool := plan.modules.any (·.module == module)
-
-def Plan.world (plan : Plan) : Name := plan.challenge.module.getPrefix ++ `World
-
-def Plan.solution (plan : Plan) : Name := plan.challenge.module.getPrefix ++ `Solution
+def Plan.solution (plan : Plan) : Name := plan.challenge.getPrefix ++ `Solution
 
 def Plan.isAgent (plan : Plan) (module : Name) : Bool := plan.solution.isPrefixOf module
 
-def Plan.agentWrote (plan : Plan) (module : Name) : Bool :=
-  (plan.worlds.push (plan.world, .anonymous)).any fun (world, _) => (world.getPrefix ++ `Solution).isPrefixOf module
+abbrev Checks := StateRefT (Array (Rule × String)) MetaM
 
-def Plan.agentFiles (plan : Plan) : String :=
-  let file := fun (name : String) => ((System.FilePath.mk plan.challenge.file).withFileName name).toString
-  s!"{file "Solution.lean"} or a module under {file "Solution"}/"
-
-def Plan.fileOf (plan : Plan) (module : Name) : String :=
-  ((plan.modules.find? (·.module == module)).map (·.file)).getD module.toString
-
-def envOf (modules : Array Name) : IO Environment := do
+def inModule {α : Type} (module : Name) (checks : Checks α) : IO (α × Array (Rule × String)) := do
   unsafe enableInitializersExecution
-  importModules (modules.map ({ module := · })) {} (loadExts := true)
+  let env ← importModules #[{ module }] {} (loadExts := true)
+  return (← ((checks.run #[]).run' {} {}).toIO { fileName := "", fileMap := default } { env }).1
 
-def inEnv {α : Type} (env : Environment) (action : MetaM α) : IO α := do
-  let (value, _) ← (action.run' {} {}).toIO { fileName := "", fileMap := default } { env }
-  return value
-
-def lineOf (name : Name) : CoreM Nat := do
-  return ((← findDeclarationRanges? name).map (·.range.pos.line)).getD 0
-
-def Plan.place (plan : Plan) (name : Name) : CoreM String := do
-  return s!"{plan.fileOf (moduleOf (← getEnv) name)}:{← lineOf name}"
-
-def isWritten (name : Name) : CoreM Bool := do
-  return (← findDeclarationRangesCore? name).any fun ranges => ranges.range != ranges.selectionRange
+def writtenAs : Name → CoreM (Name × Nat)
+  | .anonymous => return (.anonymous, 0)
+  | name@(.str outer _) | name@(.num outer _) => do
+    let ranges := (← findDeclarationRangesCore? name) <|> (← findDeclarationRangesCore? (privateToUserName name))
+    if let some found := ranges then return (privateToUserName name, found.selectionRange.pos.line) else writtenAs outer
 
 def declaredIn (module : Name) : CoreM (Array ConstantInfo) := do
   let env ← getEnv
   let some index := env.getModuleIdx? module | return #[]
-  let found := env.header.moduleData[index.toNat]!.constNames.filterMap env.find?
-  let lines ← found.mapM (lineOf ·.name)
-  return ((found.zip lines).qsort (·.2 < ·.2)).map (·.1)
+  return env.header.moduleData[index.toNat]!.constNames.filterMap env.find?
 
 def writtenIn (module : Name) : CoreM (Array ConstantInfo) := do
-  (← declaredIn module).filterM (isWritten ·.name)
+  (← declaredIn module).filterM fun info => do
+    return (← findDeclarationRangesCore? info.name).any fun ranges => ranges.range != ranges.selectionRange
 
-def shown (expr : Expr) : MetaM String := do
-  return (← ppExpr expr).pretty 10000
+def Plan.place (plan : Plan) (name : Name) : CoreM String := do
+  return s!"{plan.fileOf (moduleOf (← getEnv) name)}:{(← writtenAs name).2}"
+
+def reportAt (rule : Rule) (place what why fix : String) : Checks Unit :=
+  modify (·.push (rule, s!"{place}: {what}, {why}. {fix}, then run `lake lint`. [{nameOf rule}]"))
+
+def Plan.report (plan : Plan) (rule : Rule) (name : Name) (what why fix : String) : Checks Unit := do
+  reportAt rule (← plan.place name) what why fix
+
+def usedBy (info : ConstantInfo) : Array Name :=
+  info.type.getUsedConstants ++ ((info.value? (allowOpaque := true)).map (·.getUsedConstants)).getD #[]
 
 def standardAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound]
 
-structure Stated where
-  kind : String
-  name : Name
-  place : String
-  statement : String
+def axiomsOf (name : Name) : CoreM (Array Name) := do
+  return (← collectAxioms name).filter (!standardAxioms.contains ·)
 
-structure Challenge where
-  holes : Array Name
-  headlines : Array Name
-  witnesses : Array (Name × Array Name)
-  tests : Array (Name × Name)
-  externs : Array Name
-  claims : Array Name
-  assuming : Array Name
-  assumed : Array (Name × Option Name)
-  stated : Array Stated
-  problems : Array Problem
+def twinned (externs : Array Name) (claim : Name) : MetaM (Option Name) := do
+  forallTelescope (← getConstInfo claim).type fun bound body => do
+    let some (_, lhs, rhs) := body.eq? | return none
+    return lhs.getAppFn.constName?.filter fun extern =>
+      externs.contains extern && lhs.getAppArgs == bound.extract 1 && !rhs.getUsedConstants.any externs.contains
 
-def Challenge.targets (challenge : Challenge) : Array Name :=
-  challenge.headlines ++ challenge.witnesses.map (·.1)
-
-def problemAt (plan : Plan) (rule : Rule) (name : Name) (what why fix : String) : CoreM Problem := do
-  return { rule, place := ← plan.place name, what, why, fix, next := "lake lint" }
-
-def agreesWith (externs : Array Name) (type : Expr) : MetaM (Option Name) :=
-  forallTelescope type fun bound body => return match body.eq? with
-    | some (_, lhs, rhs) => lhs.getAppFn.constName?.filter fun extern =>
-      externs.contains extern && lhs.getAppArgs == bound && !rhs.getUsedConstants.any externs.contains
-    | none => none
-
-def claimStatement (claim : Name) : MetaM Expr := do
-  return (← getConstInfo claim).type.bindingBody!
-
-def worldOf (plan : Plan) : MetaM (Array Name × Array Name × Array Problem) := do
+def readWorld (plan : Plan) : Checks (Array Name × Array Name) := do
   let env ← getEnv
-  let mut externs := #[]
-  let mut claims := #[]
-  let mut classes := 0
-  let mut problems := #[]
-  for module in env.header.moduleNames.filter plan.owns do
-    for info in ← writtenIn module do
-      let extern := isExtern env info.name
-      if info matches .axiomInfo _ then
-        problems := problems.push (← problemAt plan .world info.name s!"{info.name} is an axiom"
-          "so the challenge assumes what no test checks"
-          "State it as a field `… : ∀ x…, f x… = twin x…` of class World, with f an @[extern] opaque, or prove it")
-      else if module == plan.world then
-        if info matches .opaqueInfo _ && isExternC env info.name then externs := externs.push info.name
-        else if let some world := (getStructureInfo? env info.name).filter fun _ =>
-            isWorldClass env info.name && classes == 0 then
-          classes := classes + 1
-          claims := world.fieldNames.map (info.name ++ ·)
-        else problems := problems.push (← problemAt plan .world info.name s!"{info.name} in {module} is not an \
-          `@[extern \"symbol\"] opaque` or the one `class World : Prop`"
-          "so World holds code or assumptions that no test checks"
-          s!"Write it as `@[extern \"symbol\"] opaque f : …`, with no body and no other attribute, or as a field of \
-          the one `class World : Prop`, or move it out of {module}")
-      else if extern then
-        problems := problems.push (← problemAt plan .world info.name s!"{info.name} is @[extern] outside {plan.world}"
-          "so native code runs that no world claim describes"
-          s!"Move it to {plan.world} as `@[extern \"symbol\"] opaque`")
-  let described ← claims.mapM fun claim => return (claim, ← agreesWith externs (← claimStatement claim))
-  for (claim, extern) in described do
-    if extern.isNone then
-      problems := problems.push (← problemAt plan .world claim s!"world claim {claim} is not `∀ x…, f x… = twin x…`, with \
-        f an @[extern] opaque of World applied to the bound variables and twin Lean code that mentions no @[extern] \
-        opaque" "so it does not state what the native code computes as Lean code that the tests compare it with"
-        s!"State {claim} as the agreement of one @[extern] opaque with Lean code")
-  for extern in externs do
-    let count := (described.filter (·.2 == some extern)).size
-    unless count == 1 do
-      problems := problems.push (← problemAt plan .world extern s!"@[extern] opaque {extern} is described by {count} \
-        world claims `∀ x…, {extern} x… = twin x…`" "so no one Lean twin states what its native code computes"
-        s!"State exactly one field `… : ∀ x…, {extern} x… = twin x…` in class World")
-  return (externs, claims, problems)
+  let worlds := (plan.files.map (·.1)).filter (· matches .str _ "World")
+  let written ← worlds.flatMapM (writtenIn ·)
+  let externs := (written.filter fun info => info matches .opaqueInfo _ && isExtern env info.name).map (·.name)
+  let claims := ((written.map (·.name)).filter (isWorldClass env)).flatMap fun name =>
+    ((getStructureInfo? env name).map (·.fieldNames.map (name ++ ·))).getD #[]
+  let twins ← claims.mapM fun claim => twinned externs claim
+  let loose := (claims.zip twins).filterMap fun (claim, twin) => if twin.isNone then some claim else none
+  let idle ← externs.filterM fun extern => do
+    forallTelescope (← getConstInfo extern).type fun _ result =>
+      return twins.count (some extern) != 1 || (← synthInstance? (← mkAppM ``Subsingleton #[result])).isSome
+  for name in loose ++ idle do
+    plan.report .world name s!"{name} breaks the one form of {moduleOf env name}" "so a claim may go untested, or \
+      contradict another and prove anything" "Declare there, for each native function, `@[extern \"symbol\"] opaque f \
+      : …` whose result type has several values, and one field `∀ x…, f x… = twin x…` of a `class World : Prop`, where \
+      twin is Lean code that mentions no such opaque. Move what does IO to a required package"
+  return (externs, claims)
 
-def ranges (binder : Expr) : MetaM Bool := do
-  let .app (.app (.app (.app (.app (.const ``Membership.mem _) _) _) _) list) _ ← inferType binder | return false
-  return (Kernel.whnf (← getEnv) (← getLCtx) list).toOption.any (·.isAppOf ``List.cons)
+def testOf (claims : Array Name) (info : ConstantInfo) : MetaM (Option Name) := do
+  unless (← axiomsOf info.name).any (·.components.contains `_native) do return none
+  forallTelescope info.type fun binders body => do
+    let guards ← binders.filterM fun given => return (← isProof given) && !body.containsFVar given.fvarId!
+    if ← guards.anyM fun guard => return !(← inferType guard).isAppOf ``Membership.mem then return none
+    claims.findM? fun claim => do withReducible (isDefEq (← forallMetaTelescope (← getConstInfo claim).type).2.2 body)
 
-def testOf (claims : Array Name) (type : Expr) : MetaM (Option Name) :=
-  forallTelescope type fun binders body => do
-    let pairs := List.range (binders.size / 2)
-    unless ← pairs.allM fun index => ranges binders[2 * index + 1]! do return none
-    let inputs := pairs.toArray.map (binders[2 * ·]!)
-    claims.findM? fun claim => do
-      forallTelescope (← claimStatement claim) fun bound statement => do
-        unless bound.size == inputs.size do return false
-        isDefEq (statement.replaceFVars bound inputs) body
-
-def isOwnNativeAxiom (test : Name) (axiomName : Name) : Bool :=
-  match privateToUserName axiomName with
-  | .str (.str (.str base "_native") "native_decide") _ => base == test
-  | _ => false
-
-def killParts? (env : Environment) : Expr → Option (Array Name × Expr × Expr)
-  | .app (.const ``Not _) (.app lambda@(.lam ..) wrong) => some (#[], lambda, wrong)
-  | .forallE _ (.const world _) body _ => if isWorldClass env world then
-      (killParts? env body).map fun (worlds, parts) => (#[world] ++ worlds, parts) else none
+def killOf? : Expr → Option (Name × Name)
+  | .mdata data _ => return (← data.get? `kills, ← data.get? `replaces)
   | _ => none
 
-def needsWitness (holes : NameSet) (headline : Expr) : MetaM Bool :=
-  hypothesesOf headline fun binders =>
-    binders.anyM fun binder => return (← inferType binder).getUsedConstants.any holes.contains
-
-def vocabulary : Array Name :=
-  #[``Eq, ``Ne, ``Not, ``And, ``Or, ``Iff, ``Exists, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Membership.mem]
-
-def unsupported (env : Environment) (aboutHole : Expr → Bool) (sub : Expr) : Option String :=
-  match sub, sub.getAppFn.constName?.bind env.find? with
-  | .forallE _ type _ _, _ => if aboutHole type then some "a hypothesis about a hole inside its conclusion" else none
-  | .letE .., _ => some "a `let` inside its conclusion"
-  | _, some info =>
-    let inputs := match info with
-      | .inductInfo induct => sub.getAppArgs.extract 0 induct.numParams
-      | _ => sub.getAppArgs
-    if info.type.getForallBody.isProp && !vocabulary.contains info.name && inputs.any aboutHole then
-      some s!"{info.name} of a hole inside its conclusion"
-    else none
-  | _, none => none
-
-def nestsHypothesis (holes : NameSet) (headline : Expr) : MetaM (Option String) :=
-  forallTelescopeReducing headline fun _ conclusion => do
-    let aboutHole := fun (type : Expr) => type.getUsedConstants.any holes.contains
-    let env ← getEnv
-    return (conclusion.find? fun sub => (unsupported env aboutHole sub).isSome).bind (unsupported env aboutHole)
-
-def doesIO (env : Environment) (type : Expr) : Bool := Id.run do
-  let mut pending := type.getUsedConstants
-  let mut seen : NameSet := {}
-  while !pending.isEmpty do
-    let name := pending.back!
-    pending := pending.pop
-    if name == ``IO.RealWorld then return true
-    if seen.contains name then continue
-    seen := seen.insert name
-    let some info := env.find? name | continue
-    pending := pending ++ info.type.getUsedConstants ++ match info with
-      | .defnInfo info => info.value.getUsedConstants
-      | .inductInfo info => info.ctors.toArray
-      | _ => #[]
-  return false
-
-def killFix (headline hole : Name) : String :=
-  s!"Add `theorem {headline.getString!}_rejects : kill {headline} ({hole} := …) := …`, with … a wrong implementation \
-    that you prove the headline rejects"
-
-def Challenge.read (plan : Plan) : MetaM Challenge := do
-  let (externs, claims, worldProblems) ← worldOf plan
-  let problem := problemAt plan
-  let written ← writtenIn plan.challenge.module
-  let holes := (written.filter isHole).map (·.name)
-  let holeSet := NameSet.ofArray holes
-  let isAboutHoles := fun (info : ConstantInfo) => info.isTheorem && info.type.getUsedConstants.any holeSet.contains
-  let aboutHoles := written.filter isAboutHoles
-  let shownBy := (← aboutHoles.filterMapM fun info => return (← witnessOf info.type).map (info.name, ·)).groupByKey (·.2)
-  let witnesses := aboutHoles.filterMap fun info => (shownBy.get? info.type).map fun shown => (info.name, shown.map (·.1))
-  let headlines := (aboutHoles.filter fun info => !shownBy.contains info.type).map (·.name)
-  let lambdas := (← headlines.flatMapM fun headline => do
-    let info ← getConstInfo headline
-    let mentioned := info.type.getUsedConstants.filter holeSet.contains
-    mentioned.filterMapM fun hole => return (← killLambda mentioned info hole).map (·, headline, hole)).groupByKey (·.1)
-  let mut kills : Array (Name × Array (Name × Name)) := #[]
-  let mut tests := #[]
-  let mut problems := worldProblems
-  for module in (← getEnv).header.moduleNames.filter plan.isAgent do
-    problems := problems.push {
-      rule := .statement, place := s!"{plan.challenge.file}:1", next := "lake lint"
-      what := s!"{plan.challenge.module} imports {module}", why := "so the agent may change the statement it solves"
-      fix := s!"Delete the import of {module}, or move {module} out of {plan.solution}" }
-  for hole in holes do
-    let type := (← getConstInfo hole).type
-    if doesIO (← getEnv) type then
-      problems := problems.push (← problem .statement hole s!"hole {hole} has type `{← shown type}`, whose values may \
-        do IO" "so the program may do what no headline states, such as run other programs"
-        s!"State {hole} as a function to data, and do the IO in Main")
-  for info in written do
-    if isHole info || isAboutHoles info then continue
-    if let some (worlds, lambda, _) := (killParts? (← getEnv) info.type).filter fun _ => info.isTheorem then
-      let refutes ← ((lambdas.getD lambda #[]).map (·.2)).filterM fun (headline, _) =>
-        return worldsOf (← getEnv) (← getConstInfo headline).type == worlds
-      if refutes.isEmpty then
-        problems := problems.push (← problem .kill info.name s!"{info.name} is not `kill t (h := w)` of a headline t \
-          and a hole h it mentions" "so it shows no headline rejecting a wrong implementation"
-          s!"State it as `kill t (h := w)`, with t a headline of {plan.challenge.file}")
-      else kills := kills.push (info.name, refutes)
-    else if info.isTheorem && info.type.getUsedConstants.any externs.contains then
-      match ← testOf claims info.type with
-      | some claim => tests := tests.push (info.name, claim)
-      | none => problems := problems.push (← problem .test info.name s!"{info.name} states an @[extern] opaque but is \
-          not `∀ x ∈ l, ∀ y ∈ m, f x y = twin x y`, a world claim's statement over lists that Lean reduces to `a :: …`"
-          "so it may not test what the world claim states"
-          "State it as the claim's body under one `∀ x ∈ l` per bound variable, each l a list such as `[a, …]` or \
-          `List.range 4096`, proved `by native_decide`")
-    else if !info.isTheorem && info.value?.any (·.hasSorry) then
-      problems := problems.push (← problem .statement info.name s!"{info.name} is only partly `sorry`"
-        "so the statement fixes part of the code it asks for" "Make its whole body `sorry`, or move it to an owned module")
-    else
-      problems := problems.push (← problem .statement info.name s!"{info.name} is not a hole, a headline, a kill, a \
-        witness or a test" s!"so {plan.challenge.file} holds code or facts that no check reads"
-        s!"Move it to an owned module that {plan.challenge.module} imports")
-  let covered := NameSet.ofArray (kills.flatMap (·.2.flatMap fun (headline, hole) => #[headline, hole]))
-  for headline in headlines do
-    unless covered.contains headline do
-      let hole := (holes.filter (← getConstInfo headline).type.getUsedConstants.contains)[0]!
-      problems := problems.push (← problem .kill headline s!"headline {headline} has no kill"
-        "so nothing shows that it rejects a wrong implementation" (killFix headline hole))
-  for hole in holes do
-    unless covered.contains hole do
-      let fix ← match ← headlines.findM? fun h => return (← getConstInfo h).type.getUsedConstants.contains hole with
-        | some headline => pure (killFix headline hole)
-        | none => pure s!"State a headline about {hole}, with a kill that replaces it"
-      problems := problems.push (← problem .kill hole s!"no kill replaces hole {hole}"
-        "so nothing shows that the headlines reject a wrong implementation of it" fix)
+def swapOf (natives : Array Name) (agents : Bool) (info : ConstantInfo) : CoreM (Option String) := do
   let env ← getEnv
-  for (refuted, _) in kills do
-    if let some extra := (← collectAxioms refuted).find? fun a => !standardAxioms.contains a then
-      problems := problems.push (← problem .kill refuted s!"kill {refuted} uses {extra}"
-        "so nothing proves that its headline rejects the wrong implementation"
-        "Prove it from the standard axioms alone")
-    let some (_, _, wrong) := killParts? env (← getConstInfo refuted).type | continue
-    if let some used := wrong.getUsedConstants.find? fun c => c == ``Classical.choice || isNoncomputable env c &&
-        ((Compiler.CSimp.ext.getState env).map.find? c).all (isNoncomputable env ·.toDeclName) then
-      problems := problems.push (← problem .kill refuted s!"kill {refuted} replaces a hole by code that uses {used}, \
-        which Lean does not compile" "so it shows no program that the headline rejects"
-        "Replace it by code that Lean compiles, or restate the headline so that such code breaks it")
-  for headline in headlines do
-    let type := (← getConstInfo headline).type
-    if let some what ← nestsHypothesis holeSet type then
-      problems := problems.push (← problem .witness headline s!"headline {headline} states {what}"
-        "so no witness shows that its hypotheses about holes can hold"
-        "State each hypothesis about a hole as `(h : …)` before the colon, in a headline of its own if need be, and \
-        the conclusion with = ≠ ¬ ∧ ∨ ↔ ∃ ≤ < ≥ > ∈ and inductive predicates that take a hole only as an index")
-    if (← needsWitness holeSet type) && !witnesses.any (·.2.contains headline) then
-      problems := problems.push (← problem .witness headline s!"headline {headline} has no witness"
-        "so nothing shows that its hypotheses about a hole can hold"
-        s!"Add `theorem {headline.getString!}_applies : witness {headline} := by sorry`")
-  for (test, _) in tests do
-    if let some extra := (← collectAxioms test).find? fun a => !standardAxioms.contains a && !isOwnNativeAxiom test a then
-      problems := problems.push (← problem .test test s!"test {test} uses {extra}"
-        "so it may hold without running the native code" "Prove it `by native_decide` alone")
-  for claim in claims do
-    unless tests.any (·.2 == claim) do
-      problems := problems.push (← problem .test claim s!"world claim {claim} has no test"
-        "so nothing checks that the native code satisfies it"
-        s!"Add `theorem … : ∀ x ∈ [a, …], … := by native_decide` to {plan.challenge.file}, over the statement of \
-          {claim}")
-  let stated ← (holes.map ("hole", ·) ++ headlines.map ("headline", ·) ++ witnesses.map ("witness", ·.1)).mapM
-    fun (kind, name) => return { kind, name, place := ← plan.place name, statement := ← shown (← getConstInfo name).type }
-  let classes ← headlines.mapM fun headline => return (headline, worldsOf env (← getConstInfo headline).type)
-  for (headline, used) in classes do
-    for world in used.filter fun world =>
-        moduleOf env world != plan.world && !plan.worlds.any (·.1 == moduleOf env world) do
-      problems := problems.push (← problem .world headline s!"headline {headline} assumes {world}, a class of \
-        {moduleOf env world}" "so its kills and witnesses take it as given, while no test of World and no grade of a \
-        required package checks it" s!"Assume only the class of {plan.world}, or of a World that the Challenge of a \
-        required package with `lintDriver := \"software_challenge/lint\"` imports, or move {world} to a module whose \
-        last component is not World")
-  let assuming := (classes.filter (!·.2.isEmpty)).map (·.1)
-  let assumed := (classes.flatMap (·.2)).toList.eraseDups.toArray.flatMap fun world =>
-    (((getStructureInfo? env world).map (·.fieldNames)).getD #[]).map fun field =>
-      (world ++ field, (plan.worlds.find? (·.1 == moduleOf env world)).map (·.2))
-  return { holes, headlines, witnesses, tests, externs, claims, assuming, assumed, stated, problems }
+  let name := info.name
+  let leanMade := #[name.str "_impl", name.str "_override"]
+  if (Compiler.getImplementedBy? env name).any (!leanMade.contains ·) then return "implemented_by"
+  if isExtern env name && !natives.contains name then return "extern"
+  if agents && natives.contains name then return "opaque"
+  if agents && (usedBy info).contains ``Lean.Order.fix then return "partial_fixpoint"
+  if isIOUnitInitFn env name || hasInitAttr env name then return "initialize"
+  if !Compiler.hasCSimpAttribute env name then return none
+  return if !agents && info.isTheorem && (← axiomsOf name).isEmpty then none else "csimp"
 
-def solverConfig (plan : Plan) (challenge : Challenge) : MetaM Json := do
-  return Json.mkObj [("challenge_module", toJson plan.challenge.module), ("solution_module", toJson plan.main),
-    ("theorem_names", toJson challenge.targets), ("definition_names", toJson challenge.holes),
+def instancesOf (env : Environment) (module : Name) : Array Name :=
+  (((env.getModuleIdx? module).map (instanceExtension.ext.getModuleEntries env ·)).getD #[]).filterMap fun
+    | .global entry | .scoped _ entry => entry.globalName?
+
+def readModule (plan : Plan) (natives stated : Array Name) (module : Name) : Checks Unit := do
+  let env ← getEnv
+  let instances := (plan.files.filter (plan.isAgent ·.1)).flatMap (instancesOf env ·.1)
+  let own := (env.header.moduleNames.zip env.header.moduleData).foldr (init := NameSet.empty.insert module)
+    fun (name, data) own => if !own.contains name then own else
+      ((data.imports.map (·.module)).filter (!plan.isAgent ·)).foldl (·.insert ·) own
+  for info in ← declaredIn module do
+    let name := (← writtenAs info.name).1.eraseMacroScopes
+    if let some swap ← swapOf natives (plan.isAgent module) info then
+      plan.report .runs info.name s!"{name} is marked `{swap}`" "so the program may run code that its proofs are not \
+        about, or never return" s!"Write it in plain Lean, without `implemented_by`, `unsafe`, `extern`, `initialize` \
+        or `partial_fixpoint`, and with `csimp` only in the owner's files, on theorems that use the standard axioms \
+        alone, or have the owner declare it in a required package, which is then trusted, or a native in a World \
+        module that {plan.challenge} and this file import"
+    let unfinished := (usedBy info).contains ``sorryAx
+    if plan.isAgent module then
+      if unfinished && !stated.contains name then
+        plan.report .pending info.name s!"{name} uses `sorry`" "so a target may rest on it, or the program stop at \
+          it, even before main runs" s!"Finish it or delete it, or have the owner state it in {plan.challenge}"
+      continue
+    if unfinished then
+      plan.report .statement info.name s!"{name} of {module} uses `sorry`" s!"so the program or a headline may rest on \
+        code or a proof that nobody finishes, since the agent finishes only the holes and headlines of \
+        {plan.challenge}" s!"Finish it, or state it in {plan.challenge} as a hole or a theorem about a hole"
+    if info.isTheorem then continue
+    for used in (usedBy info).filter (!stated.contains ·) do
+      let source := moduleOf env used
+      if plan.isAgent source || instances.contains used then
+        plan.report .runs info.name s!"{name} uses {privateToUserName used} of {← plan.place used}, which \
+          {plan.challenge} does not state" "so the program runs code that the agent chose and no headline is about"
+          s!"If {privateToUserName used} is an instance, make it `local`, as `attribute [local instance]` does; \
+          otherwise have {name} use a hole in its place"
+      else if !own.contains source then
+        plan.report .runs info.name s!"{name} uses {source}, which only the agent's files import" "so what it does \
+          depends on their imports" s!"Import {source} in {module} too, or no longer import it in the agent's files"
+
+def isHeadline (info : ConstantInfo) : Bool :=
+  info.isTheorem && (info.value? (allowOpaque := true)).any (·.hasSorry) && (killOf? info.type).isNone
+
+def keywordOf (env : Environment) : ConstantInfo → String
+  | .defnInfo info => (if isNoncomputable env info.name then "noncomputable " else "") ++
+    if isInstanceCore env info.name then "instance" else "def"
+  | .thmInfo _ => "theorem"
+  | _ => "opaque or partial def"
+
+structure Challenge where
+  env : Environment
+  stated : Array ConstantInfo
+  natives : Array Name
+  assumptions : Array String
+
+def Challenge.read (plan : Plan) : Checks Challenge := do
+  let env ← getEnv
+  let file := plan.fileOf plan.challenge
+  let (natives, claims) ← readWorld plan
+  let written ← writtenIn plan.challenge
+  let stated := written.filter fun info => !isPrivateName info.name && (isHole info || isHeadline info)
+  let targets := stated.map (·.name)
+  let holes := (stated.filter isHole).map (·.name)
+  for (module, _) in plan.files.filter (·.1 != plan.challenge) do
+    if plan.isAgent module && (env.getModuleIdx? module).isSome then
+      reportAt .statement s!"{file}:1" s!"{plan.challenge} imports {module}, directly or not" "so the agent may change \
+        the statement that it solves" s!"Delete the import, or move what the challenge needs out of {plan.solution}"
+    readModule plan natives #[] module
+  let mut killed := #[]
+  let mut tested := #[]
+  for info in written do
+    if targets.contains info.name then continue
+    let proved := (← axiomsOf info.name).isEmpty
+    if let some (headline, hole) := (killOf? info.type).filter fun _ => proved then
+      killed := killed ++ #[headline, hole]
+    else if let some claim ← testOf claims info then
+      tested := tested.push claim
+    else
+      plan.report .statement info.name s!"{privateToUserName info.name} is no public hole `def f : T := sorry`, public \
+        theorem with `sorry`, kill that uses only the standard axioms, or world claim on values or under `∀ x ∈ [a, \
+        …]` by `native_decide`" s!"so {file} holds code or facts that no check reads" s!"State it as one of these \
+        under `public section` without `private` or a `variable`, or finish it in a module outside {plan.solution} \
+        that {plan.challenge} imports, with `@[expose]` if proofs unfold it and each hole it uses as an argument"
+  for hole in holes do
+    let type ← forallTelescopeReducing (← getConstInfo hole).type (mkForallFVars · ·)
+    if let some part := type.getUsedConstants.find? (holes ++ #[``IO, ``IO.RealWorld]).contains then
+      plan.report .statement hole s!"hole {hole} mentions {part}" "so no headline or kill can pin it down" s!"State \
+        {hole} over data, with the IO done in {plan.main}, and what another hole states defined in a module outside \
+        {plan.solution} that {plan.challenge} imports"
+  for target in targets do
+    unless killed.contains target do
+      plan.report .kill target s!"no kill covers {target}" "so nothing shows that a wrong implementation fails" s!"Add \
+        `theorem … : kill t (h := w) := …`, with {target} as the headline t or as a hole h that t mentions, or \
+        a definition if t has no hole, and w a wrong implementation that you prove t rejects, whatever its other holes \
+        are. If one of those can make up for any w, state t over a definition in its place, or join to t by `∧` what \
+        fixes it. If the type of h already proves what it returns, give h a plain type and state that as a headline"
+  for claim in claims do
+    unless tested.contains claim do
+      plan.report .world claim s!"world claim {claim} has no test" "so nothing checks that the native code satisfies it"
+        s!"Add `theorem … : ∀ x ∈ [a, …], … := by native_decide` to {file}, over the statement of {claim}"
+  let worlds := (stated.flatMap (worldsOf env ·.type)).toList.eraseDups.toArray
+  let assumptions := worlds.map fun world =>
+    s!"Assume {world}: {((stated.filter (·.type.getUsedConstants.contains world)).map (·.name)).toList}"
+  return { env, stated, natives, assumptions }
+
+def Challenge.solverConfig (challenge : Challenge) (plan : Plan) : Json :=
+  let (headlines, holes) := challenge.stated.partition (·.isTheorem)
+  Json.mkObj [("challenge_module", toJson plan.challenge), ("solution_module", toJson plan.main),
+    ("theorem_names", toJson (headlines.map (·.name))), ("definition_names", toJson (holes.map (·.name))),
     ("permitted_axioms", toJson standardAxioms)]
 
-def readChallenge (plan : Plan) (env : Environment) : IO Challenge := do
-  inEnv env do
-    let challenge ← Challenge.read plan
-    IO.FS.createDirAll plan.stepDir
-    IO.FS.writeFile (System.FilePath.mk plan.stepDir / "solver.json") (← solverConfig plan challenge).pretty
-    return challenge
-
-structure Program where
-  env : Environment
-  trusted : NameSet
-
-def Program.load (module : Name) : IO Program := do
-  let env ← envOf #[module]
-  let lib ← IO.FS.realPath ((← findSysroot) / "lib" / "lean")
-  let trusted ← env.header.moduleNames.foldlM (init := {}) fun trusted module => do
-    let file ← IO.FS.realPath (← findOLean module)
-    return if lib.components.isPrefixOf file.components then trusted.insert module else trusted
-  return { env, trusted }
-
-def Program.isTrusted (program : Program) (name : Name) : Bool :=
-  program.env.getModuleIdxFor? name |>.any fun index => program.trusted.contains program.env.header.moduleNames[index.toNat]!
-
-def Program.declared (program : Program) : Array ConstantInfo :=
-  (program.env.header.moduleData.zip program.env.header.moduleNames).flatMap fun (data, module) =>
-    if program.trusted.contains module then #[] else data.constNames.filterMap program.env.find?
-
-def swapOf (info : ConstantInfo) : Option (Name × Name) := do
-  let (_, lhs, rhs) ← info.type.eq?
-  return (← lhs.constName?, ← rhs.constName?)
-
-def Program.edges (program : Program) (swaps : Array (Name × Name)) (name : Name) : Array Name :=
-  let env := program.env
-  let unsafeRec := Compiler.mkUnsafeRecName name
-  match env.find? name with
-  | none | some (.thmInfo _) => #[]
-  | some info => ((info.value? (allowOpaque := true)).map (·.getUsedConstants)).getD #[] ++
-    (Compiler.getImplementedBy? env name).toArray ++ (if env.contains unsafeRec then #[unsafeRec] else #[]) ++
-    (swaps.filter (·.1 == name)).map (·.2)
-
-def Program.walk (program : Program) (swaps : Array (Name × Name)) (roots : Array Name) : NameSet := Id.run do
-  let mut pending := roots
-  let mut reached : NameSet := {}
-  while !pending.isEmpty do
-    let name := pending.back!
-    pending := pending.pop
-    if reached.contains name || program.isTrusted name then continue
-    reached := reached.insert name
-    pending := pending ++ program.edges swaps name
-  return reached
-
-def leanMade (env : Environment) (name target : Name) : Bool :=
-  (isCtorIdxCore? env name).isSome && target == name.str "_impl"
-
-def Program.reachedProblems (program : Program) (plan : Plan) (challenge : Challenge) (rule : Rule) (runner : String)
-    (reached : NameSet) : MetaM (Array Problem) := do
-  let env := program.env
-  let problem := problemAt plan rule
-  let mut problems := #[]
-  for name in reached.toArray do
-    if isExtern env name && !(challenge.externs.contains name || plan.worlds.any (·.1 == moduleOf env name)) then
-      problems := problems.push (← problem name s!"{privateToUserName name}, which {runner} runs, is @[extern] outside \
-        {plan.world} and the World of each required LSC package" "so native code runs that no world claim describes and \
-        no test checks" "Call an @[extern] opaque of one of those Worlds in its place, or compute it in Lean")
-    if let some target := Compiler.getImplementedBy? env name then
-      unless leanMade env name target do
-        problems := problems.push (← problem name s!"{privateToUserName name}, which {runner} runs, is \
-          @[implemented_by {target}]" "so the code that runs is not the definition that the proofs are about"
-          s!"Define {privateToUserName name} in plain Lean, without @[implemented_by]")
-  return problems
-
-def Program.problems (program : Program) (plan : Plan) (challenge : Challenge) : MetaM (Array Problem) := do
-  let env := program.env
-  let problem := problemAt plan .runs
-  let some (.defnInfo _) := env.find? `main | return #[{
-    rule := .runs, place := s!"{plan.fileOf plan.main}:1", next := "lake lint"
-    what := s!"{plan.main} declares no `public def main`", why := "so `lake build` links no program that runs the holes"
-    fix := s!"Declare `public def main : IO Unit := …` in {plan.main}" }]
-  let mut problems := #[]
-  if isNoncomputable env `main then
-    problems := problems.push (← problem `main s!"main of {plan.main} is noncomputable"
-      "so Lean compiles no code for it, and the program runs another main"
-      "Delete `noncomputable` from main, and compute only through definitions that Lean compiles")
-  let declared := program.declared
-  let swaps := declared.filterMap swapOf
-  for info in declared do
-    if let some symbol := getExportNameFor? env info.name then
-      problems := problems.push (← problem info.name s!"{privateToUserName info.name} is @[export {symbol}]"
-        "so C code may call it, or replace a symbol that native code calls" "Delete the @[export] attribute")
-    if plan.agentWrote (moduleOf env info.name) && (isIOUnitInitFn env info.name || hasInitAttr env info.name) then
-      problems := problems.push (← problem info.name s!"{(privateToUserName info.name).eraseMacroScopes} is declared by \
-        `initialize`" "so the program runs it when it starts, which no headline states"
-        s!"Delete the `initialize` from {moduleOf env info.name}, and compute the value in a hole that main reaches")
-    if let some _ := swapOf info then
-      if let some extra := (← collectAxioms info.name).find? (!standardAxioms.contains ·) then
-        problems := problems.push (← problem info.name s!"{privateToUserName info.name} states `@f = @g` and uses {extra}"
-          "so @[csimp] may swap code that runs for code that no standard proof equates"
-          s!"Prove it from the standard axioms alone, or state it of applications, as `∀ x, f x = g x`")
-  let reached := program.walk swaps #[`main]
-  problems := problems ++ (← program.reachedProblems plan challenge .runs "main" reached)
-  let implemented := challenge.holes.all fun hole => (env.find? hole).any (!isHole ·)
-  for hole in challenge.holes do
-    if implemented && !reached.contains hole then
-      problems := problems.push (← problem `main s!"main of {plan.main} does not reach hole {hole}"
-        "so the program does not run the code that is proved" s!"Make a hole that main reaches compute through {hole}")
-  return problems
-
-def erased (e : Expr) : MetaM Expr :=
-  transform e (pre := fun e => do
-    return if !e.hasLooseBVars && (← isProof e) then .done (mkConst `proof) else .continue)
-
-def shapeOf (info : ConstantInfo) : MetaM (Expr × Option Expr) := do
-  return (← erased info.type, ← (info.value? (allowOpaque := true)).mapM erased)
-
-def mainProblems (plan : Plan) (program : Program) : IO (Array Problem) := do
-  let file := plan.fileOf plan.main
-  let input := Parser.mkInputContext (← IO.FS.readFile file) file
-  let ((header : HeaderSyntax), parser, messages) ← Parser.parseHeader input
-  let imports := header.imports.map fun i =>
-    if plan.isAgent i.module then { i with module := plan.challenge.module } else i
-  unsafe enableInitializersExecution
-  let (env, messages) ← processHeaderCore header.startPos imports header.isModule {} messages input
-    (mainModule := plan.main)
-  let state ← IO.processCommands input parser (Command.mkState env messages)
-  let problem := fun (line : Nat) (what fix : String) => #[{
-    rule := .runs, place := s!"{file}:{line}", what, fix, next := "lake lint"
-    why := "so the agent's modules change what the owner's main runs" : Problem }]
-  if let some error := state.commandState.messages.toList.find? (·.severity == .error) then
-    return problem error.pos.line s!"{plan.main} does not elaborate against {plan.challenge.module} alone: \
-      {(← error.data.toString).trimAscii}" s!"Make {plan.main} use only the holes and the owner's modules"
-  let reference := state.commandState.env
-  let written := program.declared.filter fun info => !info.isTheorem && moduleOf program.env info.name == plan.main
-  written.flatMapM fun info => do
-    let expected ← (reference.find? info.name).mapM fun info => inEnv reference (shapeOf info)
-    if expected == some (← inEnv program.env (shapeOf info)) then return #[]
-    return problem (← inEnv program.env (lineOf info.name)) s!"{privateToUserName info.name} elaborates otherwise \
-      against {plan.solution} than against {plan.challenge.module} alone"
-      s!"Delete the instances and attributes of {plan.solution} that it picks up"
-
-def listing (title : String) (problems : Array Problem) : Array String :=
-  if problems.isEmpty then #[] else #[s!"{title}: {problems.size}"] ++ problems.map ("  " ++ ·.render)
-
-def readTested (plan : Plan) : IO (Program × Challenge) := do
-  let tested ← Program.load plan.challenge.module
-  let challenge ← readChallenge plan tested.env
-  let swaps := tested.declared.filterMap swapOf
-  let problems ← inEnv tested.env <| challenge.tests.flatMapM fun (test, _) => do
-    tested.reachedProblems plan challenge .test s!"test {privateToUserName test}"
-      (tested.walk swaps (← getConstInfo test).type.getUsedConstants)
-  return (tested, { challenge with problems := challenge.problems ++ problems })
-
-def errorsStep (problems : Array Problem) : IO UInt32 := do
-  (listing "Errors" problems).forM IO.println
-  return if problems.isEmpty then 0 else 1
-
-def kindOf : ConstantInfo → String
-  | .thmInfo _ => "a theorem"
-  | .defnInfo info => match info.safety with
-    | .safe => "a def"
-    | .partial => "a partial def"
-    | .unsafe => "an unsafe def"
-  | .opaqueInfo _ => "an opaque"
-  | .axiomInfo _ => "an axiom"
-  | _ => "a declaration"
-
-partial def bare (expr : Expr) : Expr :=
-  expr.replace fun | .mdata _ inner => some (bare inner) | _ => none
-
-def restates (stated info : ConstantInfo) : Bool :=
-  { stated.toConstantVal with type := bare stated.type } == { info.toConstantVal with type := bare info.type } &&
-    match stated, info with
-    | .defnInfo stated, .defnInfo info => stated.safety == info.safety
-    | .thmInfo _, .thmInfo _ => true
-    | _, _ => false
-
-def changedFrom (stated env : Environment) (targets : NameSet) (roots : Array Name) : Option Name := Id.run do
-  let mut pending := roots.map fun root => (root, root)
-  let mut seen : NameSet := {}
-  while !pending.isEmpty do
-    let (name, root) := pending.back!
-    pending := pending.pop
-    if seen.contains name || targets.contains name || moduleOf stated name == moduleOf env name then continue
-    seen := seen.insert name
-    let info := env.find? name
-    unless stated.find? name == info do return some root
-    pending := pending ++ ((info.bind (·.value? (allowOpaque := true))).map fun value =>
-      value.getUsedConstants.map (·, root)).getD #[]
-  return none
-
-def standing (plan : Plan) (stated : Environment) (targets : NameSet) (entry : Stated) : MetaM (Option Problem) := do
+def isDone (plan : Plan) (challenge : Environment) (run : NameSet) (target : ConstantInfo) : Checks Bool := do
+  let name := target.name
   let env ← getEnv
-  let name := entry.name
-  let problem := fun (place what why fix : String) =>
-    some { rule := .pending, place, what, why, fix, next := "lake lint" : Problem }
-  let expected := if entry.kind == "hole" then "def" else "theorem"
-  let some info := env.find? name | return (problem entry.place s!"{entry.kind} {name} is not declared in a module \
-    that {plan.main} imports" "so nothing is proved or computed for it yet"
-    s!"Declare {expected} {name} : `{entry.statement}` in {plan.agentFiles} that it imports")
-  if isHole info then
-    return problem entry.place s!"hole {name} is not implemented yet" "so there is no code to run or prove"
-      s!"Define {name} : `{entry.statement}` in {plan.agentFiles} that it imports"
-  let some original := stated.find? name | return none
-  let place ← plan.place name
-  unless restates original info do
-    return problem place s!"{entry.kind} {name} is {kindOf info} `{← shown info.type}`, while \
-      {plan.challenge.file} states a {expected} `{entry.statement}`" "so it is not what the challenge asks for"
-      s!"Declare it as {plan.challenge.file} does: {expected} {name} : `{entry.statement}`"
-  if let some changed := changedFrom stated env targets original.type.getUsedConstants then
-    return problem place s!"{entry.kind} {name} mentions {changed}, which {moduleOf env changed} declares otherwise \
-      than {moduleOf stated changed} of the challenge" "so it states or computes something other than the challenge"
-      s!"Import {moduleOf stated changed} in place of {moduleOf env changed}"
-  if let some extra := (← collectAxioms name).find? (!standardAxioms.contains ·) then
-    return problem place s!"{entry.kind} {name} uses \
-      {if extra == ``sorryAx then "sorry" else s!"the axiom {privateToUserName extra}"}"
-      "so it is not proved or computed yet"
-      "Replace what it relies on with proofs and definitions that use only propext, Classical.choice and Quot.sound"
-  return none
+  let keyword := keywordOf challenge target
+  let found := env.find? name
+  unless found.any fun info => keywordOf env info == keyword && info.type == target.type do
+    let shown := fun (type : Expr) => return s!"`{(← ppExpr type).pretty 10000}`"
+    let only := fun (one other : Expr) => (one.getUsedConstants.filter (!other.getUsedConstants.contains ·)).toList
+    withEnv challenge do
+      let stated ← shown target.type
+      let here ← found.mapM fun info => do
+        let text ← withEnv env (shown info.type)
+        return s!"the {keywordOf env info} {text}" ++ if text != stated || info.type == target.type then "" else
+          s!" with other implicit arguments, over {only info.type target.type} in place of {only target.type info.type}"
+      plan.report .pending name s!"{name} is {here.getD "undeclared"} in what {plan.main} imports" s!"so what \
+        {plan.challenge} states is not proved or computed yet" s!"Declare {keyword} {name} : {stated} in \
+        {plan.solution} or a module under it that it imports, under `public section` if that file starts with \
+        `module`, with the imports, `universe`s, `open`s and options of {plan.challenge}, or have the owner write \
+        there each instance that the code needs, since Lean drops a `variable` that `sorry` does not use"
+    return false
+  unless target.isTheorem || run.contains name do
+    plan.report .pending name s!"{plan.main} never runs {name}" "so what is proved of it says nothing about the \
+      program" s!"Call it from code that {plan.main} runs, in place of any copy of it, or have the owner run it there"
+    return false
+  if let some extra := (← axiomsOf name)[0]? then
+    plan.report .pending name s!"{name} uses {privateToUserName extra}" "so it is not proved or computed yet" "Finish \
+      it and what it relies on with proofs and definitions that use only propext, Classical.choice and Quot.sound"
+    return false
+  return true
 
-def lintStep (plan : Plan) : IO UInt32 := do
-  let (tested, challenge) ← readTested plan
-  let program ← Program.load plan.main
-  let targets := NameSet.ofArray (challenge.targets ++ challenge.holes)
-  let (runs, standings) ← inEnv program.env do
-    return (← program.problems plan challenge, ← challenge.stated.mapM (standing plan tested.env targets))
-  let errors := challenge.problems ++ runs ++ (← mainProblems plan program)
-  let pending := standings.filterMap id
-  let proved := fun (kind plural : String) =>
-    let counted := (challenge.stated.zip standings).filter (·.1.kind == kind)
-    s!"{(counted.filter (·.2.isNone)).size} of {counted.size} {plural}"
-  let assumed := challenge.assumed.map fun
-    | (claim, some package) => s!"{claim}, by {package}'s grade"
-    | (claim, none) =>
-      s!"{claim}, tested by {", ".intercalate ((challenge.tests.filter (·.2 == claim)).map (toString ·.1)).toList}"
-  IO.println ("\n".intercalate (listing "Errors" errors ++ listing "Pending" pending ++
-    #[s!"Done: {proved "hole" "holes"}, {proved "headline" "headlines"}, {proved "witness" "witnesses"}"] ++
-    (if challenge.assuming.isEmpty then #[] else #[s!"Assumed by \
-      {", ".intercalate (challenge.assuming.map toString).toList}: {"; ".intercalate assumed.toList}"])).toList)
+partial def reached (uses : NameMap (Array Name)) (seen : NameSet) (name : Name) : NameSet :=
+  if seen.contains name then seen else ((uses.find? name).getD #[]).foldl (reached uses) (seen.insert name)
+
+def Challenge.judge (challenge : Challenge) (plan : Plan) : Checks (Array Bool) := do
+  let env ← getEnv
+  let names := challenge.stated.map (·.name)
+  let program := reportAt .runs s!"{plan.fileOf plan.main}:1"
+  if (env.getModuleIdx? plan.challenge).isSome then
+    program s!"{plan.main} imports {plan.challenge}, directly or not" "so the program runs its `sorry`" s!"Import \
+      {plan.solution} in its place"
+    return #[]
+  unless env.contains `main do
+    program s!"{plan.main} declares no `public def main`" "so `lake build` links another main in its place" "Declare \
+      `public def main : IO Unit := …` there"
+  for (module, _) in plan.files do readModule plan challenge.natives names module
+  let uses := (← plan.files.flatMapM (declaredIn ·.1)).foldl (init := {}) fun uses info =>
+    uses.insert info.name ((usedBy info).push (Compiler.mkUnsafeRecName info.name))
+  challenge.stated.mapM (isDone plan challenge.env (reached uses {} `main))
+
+def listing (title : String) (problems : Array (Rule × String)) : Array String :=
+  let lines := ((problems.map ("  " ++ ·.2)).qsort (· < ·)).eraseReps
+  if lines.isEmpty then #[] else #[s!"{title}: {lines.size}"] ++ lines
+
+def _root_.main (args : List String) : IO UInt32 := do
+  initSearchPath (← findSysroot)
+  let dir : System.FilePath := args.headD ""
+  let plan : Plan ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "plan.json")) >>= fromJson?)
+  let (challenge, stated) ← inModule plan.challenge (Challenge.read plan)
+  IO.FS.writeFile (dir / "solver.json") (challenge.solverConfig plan).pretty
+  let (done, found) ← inModule plan.main (challenge.judge plan)
+  let (pending, errors) := (stated ++ found).partition (·.1 == .pending)
+  IO.println ("\n".intercalate (listing "Errors" errors ++ listing "Pending" pending ++ #[s!"Done: {done.count true} \
+    of {challenge.stated.size}"] ++ challenge.assumptions.push s!"Trusted: {plan.packages.toList}").toList)
   return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0
 
-def runStep (args : List String) : IO UInt32 := do
-  try match args with
-    | ["statement", plan] => errorsStep (← readTested (← Plan.load plan)).2.problems
-    | ["lint", plan] => lintStep (← Plan.load plan)
-    | _ => usage
-  catch error =>
-    IO.eprintln s!"{args}: the step stopped on `{error}`, so it judged nothing. Fix what it reports, then run \
-      `lake lint`"
-    return 3
-where
-  usage : IO UInt32 := do
-    IO.eprintln "usage: `software_challenge_lint (statement | lint) <plan.json>`, as the lakefile of \
-      software_challenge runs it from `lake lint`"
-    return 3
-
 end SoftwareChallenge
-
-def main (args : List String) : IO UInt32 := do
-  Lean.initSearchPath (← Lean.findSysroot)
-  SoftwareChallenge.runStep args

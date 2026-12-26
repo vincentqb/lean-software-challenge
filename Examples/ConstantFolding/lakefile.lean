@@ -3,19 +3,16 @@ open Lean Lake DSL
 
 package «constant_folding» where
   lintDriver := "software_challenge/lint"
-  leanOptions := #[⟨`autoImplicit, false⟩]
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`weak.linter.concreteInstances, false⟩]
 
 require software_challenge from git "https://github.com/vincentqb/lean-software-challenge" @ "main"
 
-input_file nativeC where
-  path := "ConstantFolding/World.c"
-  text := true
-
 target nativeO pkg : System.FilePath := do
-  buildLeanO (pkg.buildDir / "native" / "native.o") (← nativeC.fetch)
+  let headers ← inputDir (pkg.dir / "ConstantFolding") true (·.extension == some "h")
+  buildLeanO (pkg.buildDir / "native" / "native.o")
+    ((← inputTextFile (pkg.dir / "ConstantFolding" / "World.c")).zipWith (fun source _ => source) headers)
 
-lean_lib «ConstantFolding» where
-  roots := #[`ConstantFolding]
+lean_lib «ConstantFolding»
 
 lean_lib «ConstantFoldingWorld» where
   roots := #[`ConstantFolding.World]
@@ -26,10 +23,6 @@ lean_lib «ConstantFoldingWorld» where
 lean_lib «ConstantFoldingChallenge» where
   roots := #[`ConstantFolding.Challenge]
   leanOptions := #[⟨`warn.sorry, false⟩]
-
-lean_lib «ConstantFoldingSolution» where
-  roots := #[`ConstantFolding.Solution]
-  globs := #[.andSubmodules `ConstantFolding.Solution]
 
 @[default_target]
 lean_exe «constant_folding» where

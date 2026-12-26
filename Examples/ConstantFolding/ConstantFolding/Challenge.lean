@@ -26,9 +26,6 @@ theorem fold_normalizes (e : Expr) : normal (fold e) = true := by
 theorem fold_idempotent (e : Expr) : fold (fold e) = fold e := by
   sorry
 
-theorem fold_keeps_literal (n m : Nat) (h : fold (.lit n) = .lit m) : m = n := by
-  sorry
-
 theorem output_correct [World] (e : Expr) : output e = toString (eval (fun _ => 0) e) := by
   sorry
 
@@ -51,18 +48,11 @@ theorem fold_idempotent_rejects_increment :
   have := h (.lit 0)
   simp [eval] at this
 
-theorem fold_keeps_literal_rejects_zero : kill fold_keeps_literal (fold := fun _ => Expr.lit 0) := by
-  intro h
-  exact absurd (h 1 0 rfl) (by decide)
-
 theorem output_correct_rejects_suffix :
     kill output_correct (output := fun e => toString (eval (fun _ => 0) e) ++ "!") := by
   intro _ h
   have := congrArg String.length (h (.lit 0))
   simp at this
-
-theorem fold_keeps_literal_applies : witness fold_keeps_literal := by
-  sorry
 
 theorem addAgrees_beyond_64_bits : ∀ a ∈ [2 ^ 70], ∀ b ∈ [2 ^ 70], nativeAdd a b = a + b := by
   native_decide

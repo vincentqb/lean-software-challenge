@@ -1,8 +1,8 @@
 # Lean Software Challenge
 
-`lake exe grade <candidate>` accepts a solution only if every `Guarantee` in `SoftwareChallenge/Contract.lean` holds,
-assuming every `Claim` there.
+On an agent's commit, `lake run grade <owner's commit>` accepts only if every `Guarantee` in
+`SoftwareChallenge/Contract.lean` holds, assuming every `Claim` there.
 
-- Start from `Examples/ConstantFolding`.
-- `lake lint -- statement` checks the challenge.
-- `lake lint` checks a solution, and `lake exe grade <commit>` judges a commit of it.
+- Owner: copy `Examples/ConstantFolding`, state the challenge, stub `Solution.lean` with `sorry`, and commit once
+  `lake lint` reports only what is pending.
+- Agent: fill `Solution.lean` and `Solution/` until `lake lint` exits 0, and commit.
