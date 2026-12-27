@@ -3,6 +3,7 @@ open Lean Lake DSL
 
 package «software_challenge» where
   builtinLint := true
+  leanOptions := #[⟨`autoImplicit, false⟩, ⟨`linter.all, true⟩, ⟨`linter.missingDocs, false⟩]
   moreLinkArgs := #["-lleanshared", "-lInit_shared"]
 
 lean_lib «SoftwareChallenge»

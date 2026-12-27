@@ -4,7 +4,7 @@ namespace SoftwareChallengeTests
 
 open SoftwareChallenge
 
-def lineBudget : Nat := 437
+def lineBudget : Nat := 439
 
 def proseBudget : Nat := 20
 

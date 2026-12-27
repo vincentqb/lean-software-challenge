@@ -1,6 +1,6 @@
 module
 
-public meta import Lean
+public meta import Lean.Elab.Term
 
 public section
 meta section
