@@ -6,6 +6,7 @@ package «software_challenge» where
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`linter.all, true⟩, ⟨`linter.missingDocs, false⟩]
   moreLinkArgs := #["-lleanshared", "-lInit_shared"]
 
+@[default_target]
 lean_lib «SoftwareChallenge»
 
 @[default_target]

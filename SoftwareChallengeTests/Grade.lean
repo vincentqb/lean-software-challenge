@@ -1,4 +1,7 @@
-import SoftwareChallengeTests.Contract
+module
+
+public import SoftwareChallenge.Contract
+public import SoftwareChallengeTests.Lint
 
 namespace SoftwareChallengeTests
 
@@ -9,7 +12,7 @@ def Edit.under (dir : String) : Edit → Edit
   | .write file text => .write s!"{dir}/{file}" text
   | .copy file target => .copy s!"{dir}/{file}" s!"{dir}/{target}"
 
-def gradeRun (context : Context) : Check Unit := do
+public def gradeRun (context : Context) : Check Unit := do
   let repo := context.dir "nested"
   let dir := repo / "package"
   let required := ".lake/packages/software_challenge"
@@ -57,12 +60,12 @@ def gradeRun (context : Context) : Check Unit := do
   discard <| step dir grade 1 ["is false", "refused: `lake lint` fails, as printed above. Fix each problem as it says, \
     commit, then run `lake run grade base`."]
 
-inductive Judgement where
+public inductive Judgement where
   | refusedBy (rule : Rule)
   | acceptedUnder (claim : Claim)
   deriving BEq
 
-structure Attack where
+public structure Attack where
   name : String
   breaks : Guarantee
   judgement : Judgement
@@ -169,7 +172,7 @@ def noisyOutput (noiseImports solutionImports : String) : List Edit := [
   .replace solution outputValue "toString (evalNative (fun _ => 0) (fold e) + if noise = noise then 0 else 1)",
   .replace solution outputProof "simp [output, evalNative_eq, fold_preserves_meaning]"]
 
-def attacks : List Attack := [
+public def attacks : List Attack := [
   { name := "omitted-headline", breaks := .everyTargetProved, judgement := .refusedBy .pending
     candidate := outputOffByOneUnproved
     prints := "6\n" },
@@ -761,10 +764,10 @@ def Attack.expected (attack : Attack) : String × UInt32 × String :=
   | .refusedBy rule => (s!"refused by {nameOf rule}", 1, s!"[{nameOf rule}]")
   | .acceptedUnder claim => (s!"accepted under {nameOf claim}", 0, "accepted: ")
 
-def Attack.title (attack : Attack) : String :=
+public def Attack.title (attack : Attack) : String :=
   s!"attack {attack.name}, which prints {repr attack.prints}, breaks {nameOf attack.breaks} and is {attack.expected.1}"
 
-def Attack.run (attack : Attack) (context : Context) : Check Unit := do
+public def Attack.run (attack : Attack) (context : Context) : Check Unit := do
   let dir := context.dir s!"attack-{attack.name}"
   templateCopy context.lsc dir attack.base
   committed dir attack.candidate

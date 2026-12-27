@@ -1,5 +1,12 @@
-import Lean
-import SoftwareChallenge
+module
+
+import Lean.Compiler.CSimpAttr
+import Lean.Compiler.ExternAttr
+import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.InitAttr
+import Lean.Compiler.NoncomputableAttr
+import Lean.Meta.AppBuilder
+import SoftwareChallenge.Basic
 import SoftwareChallenge.Contract
 
 namespace SoftwareChallenge
@@ -271,7 +278,7 @@ def listing (title : String) (problems : Array (Rule × String)) : Array String 
   let lines := ((problems.map ("  " ++ ·.2)).qsort (· < ·)).eraseReps
   if lines.isEmpty then #[] else #[s!"{title}: {lines.size}"] ++ lines
 
-def _root_.main (args : List String) : IO UInt32 := do
+public def _root_.main (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)
   let dir : System.FilePath := args.headD ""
   let plan : Plan ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "plan.json")) >>= fromJson?)

@@ -1,15 +1,15 @@
-import SoftwareChallenge.Contract
+module
+
+public section
 
 namespace SoftwareChallengeTests
-
-open SoftwareChallenge
 
 structure Ran where
   code : UInt32
   printed : String
   output : String
 
-def childEnv : Array (String × Option String) :=
+private def childEnv : Array (String × Option String) :=
   #["LEAN_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
 
 def runIn (dir : System.FilePath) (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) :
@@ -30,7 +30,7 @@ inductive Edit where
   | write (file text : String)
   | copy (file target : String)
 
-def Edit.apply (dir : System.FilePath) : Edit → IO Unit
+private def Edit.apply (dir : System.FilePath) : Edit → IO Unit
   | .replace file old new => do
     let text ← IO.FS.readFile (dir / file)
     unless text.contains old do throw (.userError s!"{file} does not contain `{old}`")
@@ -83,9 +83,9 @@ def grade : Array String := #["run", "grade", "base"]
 def nativeAdd : String :=
   "lean_obj_res lsc_nat_add(b_lean_obj_arg a, b_lean_obj_arg b) { return lean_nat_add(a, b); }"
 
-def simplified : String := "def output (e : Expr) : String := sorry\n\ndef simplify (e : Expr) : Expr := sorry"
+private def simplified : String := "def output (e : Expr) : String := sorry\n\ndef simplify (e : Expr) : Expr := sorry"
 
-def swapped : String := "module
+private def swapped : String := "module
 
 public import ConstantFolding
 
@@ -414,11 +414,11 @@ def fixtureRun (context : Context) (fixture : Fixture) : Check Unit := do
   unless fixture.candidate.isEmpty do committed dir fixture.candidate
   discard <| step dir fixture.command fixture.code fixture.says
 
-def comparatorIn (dir : System.FilePath) (code : UInt32 := 0) (says : List String := ["Your solution is okay!"]) :
-    Check Unit := do
+private def comparatorIn (dir : System.FilePath) (code : UInt32 := 0)
+    (says : List String := ["Your solution is okay!"]) : Check Unit := do
   discard <| step dir #["comparator", "--config", ".lake/build/softwareChallenge/solver.json"] code says
 
-def requiring (name module text : String) : List Edit := [
+private def requiring (name module text : String) : List Edit := [
   .replace "lakefile.lean" "require software_challenge from git"
     s!"require «{name}» from \"{name}\"\n\nrequire software_challenge from git",
   .write s!"{name}/lakefile.lean"
@@ -448,7 +448,7 @@ def templateRun (context : Context) : Check Unit := do
   IO.FS.removeDirAll (dir / ".lake" / "build")
   discard <| step dir lint 0 ["Done: 7 of 7"] cached
 
-def plainPackage : List Edit := [
+private def plainPackage : List Edit := [
   .write "lakefile.lean" "import Lake\nopen Lake DSL\n\npackage «plain» where\n  \
     lintDriver := \"software_challenge/lint\"\n\n\
     require software_challenge from git \"https://github.com/vincentqb/lean-software-challenge\" @ \"main\"\n\n\
@@ -483,7 +483,7 @@ def plainRun (context : Context) : Check Unit := do
   discard <| step dir lint 0 ["Done: 1 of 1\nTrusted: [software_challenge]\n"]
   comparatorIn dir
 
-def helpers : String := "module
+private def helpers : String := "module
 
 public import ConstantFolding
 
@@ -524,7 +524,7 @@ def everything (n : Nat) : Nat :=
 end Helpers
 "
 
-def succPackage : List Edit := [
+private def succPackage : List Edit := [
   .write "lakefile.lean" "import Lake
 open Lean Lake DSL
 
@@ -665,13 +665,13 @@ structure Mutant where
   old : String
   new : String
 
-def pieces (line separator : String) : List (String × String) :=
+private def pieces (line separator : String) : List (String × String) :=
   let parts := line.splitOn separator
   ((List.range (parts.length - 1)).map fun index =>
     (separator.intercalate (parts.take (index + 1)), separator.intercalate (parts.drop (index + 1)))).filter
     fun (before, _) => (before.splitOn "\"").length % 2 == 1
 
-def mutations (line : String) : List String :=
+private def mutations (line : String) : List String :=
   let guarded := fun (opening closing constant : String) =>
     (pieces line opening).filterMap fun (before, after) => match after.splitOn closing with
       | condition :: rest@(_ :: _) => if condition.startsWith "let " then none else

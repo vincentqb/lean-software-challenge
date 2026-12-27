@@ -1,8 +1,9 @@
+module
+
+import SoftwareChallengeTests.Contract
 import SoftwareChallengeTests.Grade
 
 namespace SoftwareChallengeTests
-
-open SoftwareChallenge
 
 def runAll (checks : Array (String × Check Unit)) : IO UInt32 := do
   let running ← checks.mapM fun (name, check) => IO.asTask do
@@ -26,7 +27,9 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
     copyTree lsc copy
     let built ← lakeIn copy #["build"]
     unless built.code == 0 do throw (.userError s!"`lake build` in {copy} exited {built.code}:\n{built.output}")
-    runAll (#[("source", sourceRun lsc)] ++ checks.map fun (name, check) => (name, check { context with lsc := copy }))
+    let context := { context with lsc := copy }
+    runAll (#[("source", sourceRun lsc), ("imports", importsRun context)] ++
+      checks.map fun (name, check) => (name, check context))
   match mode with
   | [] => unchanged
   | ["mutants"] =>
@@ -40,5 +43,5 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
 
 end SoftwareChallengeTests
 
-def main (args : List String) : IO UInt32 := do
+public def main (args : List String) : IO UInt32 := do
   SoftwareChallengeTests.run (← IO.currentDir) args
