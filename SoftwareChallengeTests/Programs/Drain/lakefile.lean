@@ -1,0 +1,22 @@
+import Lake
+open Lake DSL
+
+package «drain» where
+  lintDriver := "software_challenge/lint"
+
+require software_challenge from git "https://github.com/vincentqb/lean-software-challenge" @ "main"
+
+target outsideO pkg : System.FilePath := do
+  let headers ← inputDir (pkg.dir / "Drain") true (·.extension == some "h")
+  let source := (← inputTextFile (pkg.dir / "Drain" / "Outside.c")).zipWith (fun source _ => source) headers
+  buildO (pkg.buildDir / "outside.o") source #["-I", (← getLeanIncludeDir).toString, "-fPIC"] #[] "cc"
+
+@[default_target]
+lean_lib «Drain» where
+  roots := #[`Drain, `Drain.Outside, `Drain.Challenge]
+  moreLinkObjs := #[outsideO]
+  leanOptions := #[⟨`warn.sorry, false⟩]
+
+@[default_target]
+lean_exe «drain» where
+  root := `Drain.Solution

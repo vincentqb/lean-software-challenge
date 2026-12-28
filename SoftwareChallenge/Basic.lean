@@ -1,7 +1,7 @@
 module
 
-import Lean.Class
 public import Lean.Environment
+import SoftwareChallenge.Outside
 
 public section
 
@@ -16,10 +16,25 @@ def isHole : ConstantInfo → Bool
 def moduleOf (env : Environment) (name : Name) : Name :=
   ((env.getModuleIdxFor? name).map (env.header.moduleNames[·.toNat]!)).getD env.mainModule
 
-def isWorldClass (env : Environment) (name : Name) : Bool :=
-  isClass env name && moduleOf env name matches .str _ "World"
+def isLeans (env : Environment) (name : Name) : Bool := [`Init, `Std, `Lean].contains (moduleOf env name).getRoot
 
-def worldsOf (env : Environment) (type : Expr) : Array Name :=
-  type.getUsedConstants.filter (isWorldClass env)
+def isOutside (info : ConstantInfo) : Bool := info.type.isAppOf ``Outside
+
+def partsOf (env : Environment) (info : ConstantInfo) : List Expr :=
+  match info with
+  | .defnInfo { value, .. } => if isOutside info then [] else [value]
+  | .inductInfo { ctors, .. } => (ctors.filterMap env.find?).map (·.type)
+  | _ => []
+
+partial def reached (env : Environment) (enters : Name → Bool) (seen : NameSet) (part : Expr) : NameSet :=
+  part.getUsedConstants.foldl (init := seen) fun seen name =>
+    if seen.contains name then seen else
+      let parts := if enters name then ((env.find? name).map (partsOf env)).getD [] else []
+      parts.foldl (reached env enters) (seen.insert name)
+
+def wordsOf (env : Environment) (type : Expr) : List ConstantInfo :=
+  (reached env (!isLeans env ·) {} type).toList.filterMap env.find?
+
+def outsidesOf (env : Environment) (type : Expr) : List Name := ((wordsOf env type).filter isOutside).map (·.name)
 
 end SoftwareChallenge

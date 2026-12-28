@@ -1,0 +1,91 @@
+module
+
+public import SoftwareChallengeTests.Basic
+
+namespace SoftwareChallengeTests
+
+def lineBudget : Nat := 937
+
+def proseBudget : Nat := 19
+
+def filesIn (lsc : System.FilePath) (pattern : String) : IO (List String) := do
+  let listed ← gitIn lsc #["ls-files", "--cached", "--others", "--exclude-standard", pattern]
+  ((listed.output.splitOn "\n").filter (!·.isEmpty)).filterM fun file => (lsc / file).pathExists
+
+def isLibrary (file : String) : Bool := !file.startsWith "SoftwareChallengeTests"
+
+def linesOf (lsc : System.FilePath) (file : String) : IO (List String) := do
+  return ((← IO.FS.readFile (lsc / file)).splitOn "\n").dropLast
+
+def within (what : String) (budget : Nat) (name : String) (files : List (List String)) : Check Unit := do
+  let lines := files.flatten.length
+  unless lines == budget do
+    throw s!"{what} has {lines} lines in place of {budget}. Delete what is not needed, set {name} in \
+      SoftwareChallengeTests/Source.lean to what is left, then run `lake test`"
+
+public def sourceRun (lsc : System.FilePath) : Check Unit := do
+  let files ← filesIn lsc "*.lean"
+  for file in files do
+    for (line, number) in (← linesOf lsc file).zipIdx 1 do
+      if line.length > 120 then throw s!"{file}:{number} has more than 120 columns. Break it, then run `lake test`"
+      if ["--", "/-"].any (line.trimAscii.toString.startsWith ·) ||
+          isLibrary file && [" -- ", "/- "].any (line.contains ·) then
+        throw s!"{file}:{number} holds a comment. Say it in a name or a definition, then run `lake test`"
+  within "the library" lineBudget "lineBudget" (← (files.filter isLibrary).mapM (linesOf lsc ·))
+  within "the markdown" proseBudget "proseBudget" (← (← filesIn lsc "*.md").mapM (linesOf lsc ·))
+
+public def importsRun (context : Context) : Check Unit := do
+  let dir := context.dir "imports"
+  copyTree context.lsc dir
+  for roots in [#[], #["SoftwareChallengeTests"]] do
+    discard <| step dir (#["build"] ++ roots) 0 []
+    let shaken ← lakeIn dir (#["shake", "--keep-implied"] ++ roots)
+    unless shaken.code == 0 do
+      throw s!"some imports are unused or missing:\n{shaken.output}Change them as printed, then run `lake test`"
+
+public structure Mutant where
+  file : String
+  line : Nat
+  old : String
+  new : String
+
+def pieces (line separator : String) : List (String × String) :=
+  let parts := line.splitOn separator
+  ((List.range (parts.length - 1)).map fun index =>
+    (separator.intercalate (parts.take (index + 1)), separator.intercalate (parts.drop (index + 1)))).filter
+    fun (before, _) => (before.splitOn "\"").length % 2 == 1
+
+def mutations (line : String) : List String :=
+  let guarded := fun (opening closing constant : String) =>
+    (pieces line opening).filterMap fun (before, after) => match after.splitOn closing with
+      | condition :: rest@(_ :: _) => if condition.startsWith "let " then none else
+        some (before ++ opening ++ constant ++ closing ++ closing.intercalate rest)
+      | _ => none
+  let never := fun (arrow opening closing : String) => match pieces line arrow, (pieces line " then").getLast? with
+    | (before, _) :: _, some (whole, after) => if (before.splitOn "if let some ").length < 2 then [] else
+      [s!"{before} := {opening}{whole.drop (before.length + arrow.length)}{closing}.filter fun _ => false then{after}"]
+    | _, _ => []
+  guarded "if " " then" "false" ++ guarded "unless " " do" "true" ++ never " := " "(" ")" ++ never " ← " "(← " ")" ++
+    [(" && ", " || "), (" || ", " && "), (" == ", " != "), (" != ", " == ")].flatMap fun (old, new) =>
+      (pieces line old).map fun (before, after) => before ++ new ++ after
+
+public def mutants (lsc : System.FilePath) : IO (List Mutant) := do
+  ((← filesIn lsc "*.lean").filter isLibrary).flatMapM fun (file : String) => do
+    let lines := (← IO.FS.readFile (lsc / file)).splitOn "\n"
+    return (lines.zipIdx 1).flatMap fun (old, line) => (mutations old).eraseDups.map fun new => { file, line, old, new }
+
+public def Mutant.run (mutant : Mutant) (context : Context) (checks : Array (String × (Context → Check Unit))) :
+    Check Unit := do
+  let root := context.dir s!"mutant-{hash (mutant.file, mutant.line, mutant.new)}"
+  let lsc := root / "lsc"
+  copyTree context.lsc lsc
+  let lines := (← IO.FS.readFile (context.lsc / mutant.file)).splitOn "\n"
+  IO.FS.writeFile (lsc / mutant.file) ("\n".intercalate (lines.set (mutant.line - 1) mutant.new))
+  unless (← lakeIn lsc library).code == 0 do return
+  for first in [0:checks.size:8] do
+    let running ← (checks.extract first (first + 8)).mapM fun (_, check) => IO.asTask (check { lsc, root }).run
+    unless (← running.mapM (IO.wait ·)).all (· matches .ok (.ok _)) do return
+  throw s!"in place of `{mutant.old.trimAscii}`, every check still holds, so no check needs that code. Add a fixture \
+    that fails without it, or delete it, then run `lake test -- mutants`"
+
+end SoftwareChallengeTests

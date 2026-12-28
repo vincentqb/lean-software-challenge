@@ -5,17 +5,17 @@ module
 namespace SoftwareChallenge
 
 inductive Guarantee where
-  | statementIsOwners | everyTargetProved | assumesOnlyTestedWorldClaims
+  | statementIsOwners | everyTargetProved | assumesOnlyTestedLaws
   | programRunsProvedCode | headlinesNotVacuous
   deriving BEq, Repr
 
 inductive Claim where
   | baseIsOwners | toolsWork | dependenciesTrusted | agentsMeanWell
-  | nativesActAsClaimed | ownersMainIsRight | ownersMeanHeadlines | programEnds
+  | lawsHoldBeyondSamples | pureNativesAreFunctions | ownersMeanHeadlines | programEnds | nothingPanics
   deriving BEq, Repr
 
 inductive Rule where
-  | statement | kill | world | runs | pending | owned | comparator
+  | statement | kill | outside | runs | pending | owned | comparator
   deriving BEq, Repr
 
 def nameOf {α : Type} [Repr α] (constructor : α) : String := ((reprStr constructor).splitOn ".").getLastD ""

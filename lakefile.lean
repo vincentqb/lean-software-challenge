@@ -7,10 +7,11 @@ package «software_challenge» where
   moreLinkArgs := #["-lleanshared", "-lInit_shared"]
 
 @[default_target]
-lean_lib «SoftwareChallenge»
+lean_lib «SoftwareChallenge» where roots := #[`SoftwareChallenge, `SoftwareChallenge.Shell]
 
 @[default_target]
-lean_exe «software_challenge_lint» where root := `SoftwareChallenge.Lint
+lean_exe «software_challenge_lint» where
+  root := `SoftwareChallenge.Lint
 
 lean_lib «SoftwareChallengeTests»
 
@@ -23,23 +24,27 @@ def challengeOf (pkg : Package) : FetchM Lake.Module := do
   let found := (pkg.leanLibs.flatMap (·.rootModules)).filter (·.name.getString! == "Challenge")
   let #[challenge] := found | error s!"{pkg.relConfigFile}: the lean_libs of {pkg.baseName} have {found.size} root \
     modules named Challenge, {(found.map (·.name)).toList}, where `lake lint` judges exactly one. Keep or add one, as \
-    Examples/ConstantFolding of software_challenge does, then run `lake lint`. [statement]"
+    SoftwareChallengeTests/Programs/Drain of software_challenge does, then run `lake lint`. [statement]"
   return challenge
 
 def prepared (pkg : Package) : FetchM (Job System.FilePath) := do
   let challenge ← challengeOf pkg
-  let main := challenge.name.getPrefix ++ `Main
-  let some program := pkg.leanExes.find? (·.root.name == main) | error s!"{pkg.relConfigFile}: no lean_exe of \
-    {pkg.baseName} has root {main}, so no program runs the holes. Declare `lean_exe «{pkg.baseName}» where root := \
-    `{main}`, as Examples/ConstantFolding of software_challenge does, then run `lake lint`. [statement]"
-  let built := (← challenge.olean.fetch).mix (← program.exe.fetch)
+  let solution := challenge.name.getPrefix ++ `Solution
+  let some program := pkg.leanExes.find? (·.root.name == solution) | error s!"{pkg.relConfigFile}: no lean_exe of \
+    {pkg.baseName} has root {solution}, so no program runs what it proves. Declare `lean_exe «{pkg.baseName}» where \
+    root := `{solution}`, as SoftwareChallengeTests/Programs/Drain of software_challenge does, then run `lake lint`. \
+    [statement]"
   let found ← #[challenge, program.root].flatMapM fun root => return (← (← root.transImports.fetch).await).push root
   let owned := (found.filter (·.pkg.keyName == pkg.keyName)).toList.eraseDups
   let packages := ((← getWorkspace).packages.filter (!·.isRoot)).map (·.baseName)
-  IO.FS.createDirAll (stepDir pkg)
-  IO.FS.writeFile (stepDir pkg / "plan.json") (Json.mkObj [("challenge", toJson challenge.name), ("main", toJson main),
-    ("files", toJson (owned.map fun mod => (mod.name, mod.relLeanFile))), ("packages", toJson packages)]).pretty
-  return (← software_challenge_lint.fetch).add built
+  let built := (← challenge.olean.fetch).mix (← program.exe.fetch)
+  let plan ← (← program.root.linkInfoExport.fetch).mapM fun { objs, libs, args } => do
+    let file := stepDir pkg / nameToSharedLib "program"
+    let linked ← buildLeanSharedLibSync "program" file objs libs args (linkDeps := true)
+    IO.FS.writeFile (stepDir pkg / "plan.json") (Json.mkObj [("challenge", toJson challenge.name),
+      ("files", toJson (owned.map fun mod => (mod.name, mod.relLeanFile))), ("packages", toJson packages),
+      ("library", toJson linked.path)]).pretty
+  return (← software_challenge_lint.fetch).add (built.mix plan)
 
 script lint do
   let pkg ← getRootPackage
@@ -47,23 +52,23 @@ script lint do
   (← IO.Process.spawn { cmd := exe.toString, args := #[(stepDir pkg).toString], env := ← getAugmentedEnv }).wait
 
 script grade args do
-  let usage := "check out the agent's commit, then run `lake run grade <commit>` with the owner's"
+  let usage := "check out a later commit of the agent, then run `lake run grade <commit>` with the owner's"
   let [owners] := args | error s!"usage: {usage}"
   let pkg ← getRootPackage
   let again := s!"commit, then run `lake run grade {owners}`"
   let git := fun args => IO.Process.run { cmd := "git", args }
-  let dirty ← git #["status", "--short"]
+  let dirty ← git #["status", "--short", "--untracked-files"]
   unless dirty.isEmpty do error s!"cannot judge: these changes are not committed:\n{dirty}Drop them, have the owner \
     commit them or list them in .gitignore, or {again}."
-  if (← git #["rev-list", "--max-count=1", s!"{owners}..HEAD", "--"]).isEmpty then error s!"cannot judge: {owners} \
+  if (← git #["rev-list", s!"{owners}..HEAD", "--"]).isEmpty then error s!"cannot judge: {owners} \
     contains this commit, so what it changes in the owner's files would not show. To judge, {usage}."
   let challenge ← runBuild (return .pure (← challengeOf pkg))
   let agents := fun (name : String) => (challenge.relLeanFile.withFileName name).toString
-  let changed ← git #["diff", "--name-only", "--no-renames", owners, "--", s!":(exclude){agents "Solution.lean"}",
-    s!":(exclude,glob){agents "Solution"}/**/*.lean"]
+  let changed ← git #["diff", "--name-only", owners, "--", s!":(exclude){agents "Solution.lean"}",
+    s!":(exclude){agents "Solution"}"]
   unless changed.isEmpty do error s!"refused: this commit differs from {owners} in\n{changed}while the agent writes \
-    only {agents "Solution.lean"} and .lean files under {agents "Solution"}/. Move new code there, take every other \
-    file from {owners}, {again}. [owned]"
+    only {agents "Solution.lean"} and files under {agents "Solution"}/. Move new code there, take every other file \
+    from {owners}, {again}. [owned]"
   unless (← try lint [] catch _ => pure 1) == 0 do
     error s!"refused: `lake lint` fails, as printed above. Fix each problem as it says, {again}."
   let config := (stepDir pkg / "solver.json").toString
@@ -71,5 +76,5 @@ script grade args do
   unless (← comparator.wait) == 0 do error s!"refused: `lake comparator` fails, as printed above. Fix it in the \
     agent's files, or on this machine, where its sandbox needs `bwrap` and sees no required package that lies outside \
     this one under /home, /root, /run, /tmp or /var, {again}. [comparator]"
-  IO.println s!"accepted: this commit proves every target that {owners} states, and its program runs that code."
+  IO.println s!"accepted: this commit proves every target that {owners} states of its program."
   return 0

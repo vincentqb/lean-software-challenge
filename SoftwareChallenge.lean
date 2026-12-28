@@ -3,6 +3,7 @@ module
 public meta import Lean.Elab.Term.TermElabM
 public import Lean.Parser.Command
 public meta import SoftwareChallenge.Basic
+public import SoftwareChallenge.Outside
 
 public section
 meta section
@@ -10,8 +11,6 @@ meta section
 open Lean Elab Term Meta
 
 namespace SoftwareChallenge
-
-attribute [instance high] List.decidableBAll
 
 elab "kill " headline:ident " (" hole:ident " := " wrong:term ")" : term => withoutExporting do
   let env ← getEnv
@@ -37,8 +36,8 @@ elab "kill " headline:ident " (" hole:ident " := " wrong:term ")" : term => with
     let others ← (variables.eraseIdx! index).foldrM (init := body) fun other body => do
       mkAppM ``Exists #[← mkLambdaFVars #[other] body]
     return mkNot (mkApp (← mkLambdaFVars #[variables[index]!] others) wrong)
-  let assumed := (worldsOf env type).foldr (init := rejected) fun world body =>
-    .forallE `world (.const world []) body .instImplicit
+  let assumed ← (outsidesOf env type).foldrM (init := rejected) fun outside body => do
+    return .forallE `possible (← mkAppM ``Outside.Possible #[.const outside []]) body .default
   return .mdata ((KVMap.empty.setName `kills headline.name).setName `replaces hole) assumed
 
 macro_rules
