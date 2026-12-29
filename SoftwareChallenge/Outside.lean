@@ -30,6 +30,12 @@ structure Law.Holds (law : Law Seen) (see : World → Seen) : Prop where
     ∀ input world, (∃ result after, law.allows input (see world) result after) →
       law.allows input (see world) (run (act input) world).1 (see (run (act input) world).2)
 
+unsafe def sharesAll (one other : α) : Bool :=
+  let (one, other) := ShareCommon.shareCommon' (one, other)
+  ptrEq one other
+
+@[implemented_by sharesAll] opaque isSame (one other : α) : Bool
+
 structure Outside (Seen : Type) where
   [same : BEq Seen]
   set : Seen → IO Unit
@@ -38,20 +44,28 @@ structure Outside (Seen : Type) where
 
 namespace Outside
 
+@[reducible] def starts (outside : Outside Seen) : List Seen := outside.laws.flatMap fun law => law.samples.map (·.2)
+
 def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) : IO Unit := do
   let _ := outside.same
-  let judge := fun (result : Except IO.Error law.Output) => do
-    unless law.allows sample.1 sample.2 result (← outside.look) do
-      let _ ← MonadExcept.ofExcept result
-      throw (.userError "it gives what the law does not allow")
   let act ← law.call
   outside.set sample.2
   unless (← outside.look) == sample.2 do throw (.userError "`look` does not see the state that `set` was given")
-  outside.set sample.2
-  let _ ← law.call
-  judge (← (act sample.1).toBaseIO)
-  outside.set sample.2
-  judge (← (act (← Runtime.deepCopy sample.1)).toBaseIO)
+  let judge := fun input => do
+    outside.set sample.2
+    let _ ← law.call
+    let result ← (act input).toBaseIO
+    let after ← outside.look
+    unless law.allows sample.1 sample.2 result after do
+      let _ ← MonadExcept.ofExcept result
+      throw (.userError "it gives what the law does not allow")
+    unless outside.starts.any (!law.allows sample.1 sample.2 result ·) do
+      throw (.userError "the law allows after it every state that a sample starts in")
+  let input ← Runtime.deepCopy sample.1
+  judge input
+  let kept := fun value => return isSame (← Runtime.deepCopy value) (← Runtime.deepCopy sample.1)
+  unless (← kept input) == (← kept sample.1) do throw (.userError "it changes an input that Lean still uses")
+  judge (← Runtime.deepCopy input)
 
 def checks (outside : Outside Seen) : List (List (IO Unit)) :=
   outside.laws.map fun law => law.samples.map (outside.agrees law)
@@ -192,16 +206,6 @@ theorem Ends.call {law : Law Seen} {act : law.Input → IO law.Output} (known : 
   Ends.get (get := Pure.pure ()) known (act := fun _ => act) same (next := fun _ => act input)
     fun _ acts => acts input before possible
 
-theorem Ends.value {law : Law Seen} {given : law.Input → law.Output} (known : law ∈ outside.laws)
-    (same : law.call = Pure.pure fun input => Pure.pure (given input)) (input : law.Input)
-    (possible : ∃ result after, law.allows input before result after) {action : IO β}
-    (rest : law.allows input before (.ok (given input)) before → outside.Ends action before allowed) :
-    outside.Ends action before allowed := by
-  intro see holds world seen
-  have allows := Ends.call known same input possible see holds world seen
-  rw [run_pure, seen] at allows
-  exact rest allows see holds world seen
-
 theorem Runs.pure {value : α} : outside.Runs (pure value) before value before := Ends.pure ⟨rfl, rfl⟩
 
 theorem Runs.then {action : IO α} {next : α → IO β} {value : α} (first : outside.Runs action before value between)
@@ -222,7 +226,7 @@ theorem Fails.catch {action : IO β} {handle : IO.Error → IO β} (fails : outs
 
 theorem Runs.meets {action : IO β} {result : β} (runs : outside.Runs action before result after)
     (ends : outside.Ends action before allowed) (possible : outside.Possible)
-    (start : before ∈ outside.laws.flatMap fun law => law.samples.map (·.2)) : allowed (.ok result) after := by
+    (start : before ∈ outside.starts) : allowed (.ok result) after := by
   obtain ⟨see, holds⟩ := possible
   obtain ⟨law, known, sampled⟩ := List.mem_flatMap.mp start
   obtain ⟨sample, member, same⟩ := List.mem_map.mp sampled

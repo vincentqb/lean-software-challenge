@@ -10,7 +10,7 @@ open SoftwareChallenge Outside
 
 def main (args : List String) : IO UInt32 := do
   let some (factor :: numbers) := args.mapM String.toNat? | return 2
-  IO.println (scale (.ofNat factor) ⟨numbers.toArray.map .ofNat⟩).data
+  IO.println (← scale (.ofNat factor) ⟨numbers.toArray.map .ofNat⟩).data
   return 0
 
 theorem mapM_toString (numbers : List Nat) : (numbers.map toString).mapM String.toNat? = some numbers := by
@@ -25,8 +25,8 @@ theorem main_scales (factor : Nat) (numbers : List Nat) (before : Shell) :
   rw [List.map_cons] at parsed
   unfold main
   rw [parsed]
-  refine Ends.value (law := scales) (by known) rfl (.ofNat factor, ⟨numbers.toArray.map .ofNat⟩)
-    ⟨.ok ⟨scaled (.ofNat factor) (numbers.toArray.map .ofNat)⟩, before, by simp⟩ fun same => ?_
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at same
-  rw [← same.1]
+  refine Ends.bind (.call (law := scales) (by known) rfl (.ofNat factor, ⟨numbers.toArray.map .ofNat⟩)
+    ⟨.ok ⟨scaled (.ofNat factor) (numbers.toArray.map .ofNat)⟩, before, by simp⟩) (fun _ _ same => ?_) (by simp)
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at same
+  rw [same.1, same.2]
   exact (Runs.println _).then Runs.pure

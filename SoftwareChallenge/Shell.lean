@@ -1,7 +1,7 @@
 module
 
 public import SoftwareChallenge.Outside
-public import Std.Data.ExtTreeMap.Basic
+public import Std.Data.ExtTreeSet.Basic
 import Std.Data.ExtTreeMap.Lemmas
 import all Init.System.IO
 
@@ -14,6 +14,7 @@ structure ShellAnd (Own : Type) where
   output : ByteArray := .empty
   errors : ByteArray := .empty
   files : Std.ExtTreeMap String ByteArray := {}
+  others : Std.ExtTreeSet String := {}
   own : Own := by exact default
   deriving BEq, ReflBEq, LawfulBEq
 
@@ -37,16 +38,21 @@ def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
   for (out, name, text) in [(← IO.getStdout, "../stdout", shell.output), (← IO.getStderr, "../stderr", shell.errors)] do
     IO.FS.writeBinFile name .empty
     out.write text
-  for file in ← System.FilePath.readDir "." do IO.FS.removeFile file.path
+  for file in ← System.FilePath.readDir "." do
+    if (← file.path.symlinkMetadata).type == .dir then IO.FS.removeDirAll file.path else IO.FS.removeFile file.path
   for (name, content) in shell.files.toList do IO.FS.writeBinFile name content
+  for name in shell.others.toList do IO.FS.createDir name
   setOwn shell.own
 
 def look (lookOwn : IO Own) : IO (ShellAnd Own) := do
   stay
   (← IO.getStdout).flush
-  let files ← (← System.FilePath.readDir ".").mapM fun file => return (file.fileName, ← IO.FS.readBinFile file.path)
+  let (files, others) ← (← System.FilePath.readDir ".").toList.partitionM fun file =>
+    return (← file.path.metadata.toBaseIO) matches .ok { type := .file, .. }
+  let files ← files.mapM fun file => return (file.fileName, ← IO.FS.readBinFile file.path)
   return { input := ← (← IO.getStdin).readBinToEnd, output := ← IO.FS.readBinFile "../stdout"
-           errors := ← IO.FS.readBinFile "../stderr", files := .ofList files.toList, own := ← lookOwn }
+           errors := ← IO.FS.readBinFile "../stderr", files := .ofList files
+           others := .ofList (others.map (·.fileName)), own := ← lookOwn }
 
 inductive Put where
   | text (text : String)
@@ -101,7 +107,7 @@ variable [BEq Own]
     | some content, .ok read => read == content
     | none, .error _ => !name.contains '/'
     | _, _ => false
-  samples := [("name", busy), ("other", busy), ("missing", busy)]
+  samples := [("name", busy), ("other", busy), ("missing", busy), ("folder", { others := .ofList ["folder"] })]
 
 end Shell
 
@@ -137,13 +143,12 @@ theorem Ends.stdout
   .writes law rest
 
 theorem Ends.stdin
-    (rest : ∀ input, (∀ count seen, count ≠ 0 → outside.Ends (input.read count) seen fun result after =>
+    (rest : ∀ input, (∀ count seen, count.toNat ≠ 0 → outside.Ends (input.read count) seen fun result after =>
       ∃ chunk, result = .ok chunk ∧ seen = { after with input := chunk ++ after.input } ∧
         (chunk.isEmpty → seen.input = .empty) ∧ chunk.size ≤ count.toNat) →
       outside.Ends (next input) before allowed)
     (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (IO.getStdin >>= next) before allowed := by
   refine .get law rfl fun input acts => rest input fun count seen some => ?_
-  have some : count.toNat ≠ 0 := fun none => some (USize.toNat_inj.mp none)
   refine .mono (acts count seen ⟨.ok (seen.input.extract 0 count.toNat),
     { seen with input := seen.input.extract count.toNat seen.input.size }, ?_⟩) fun
     | .ok chunk, after, fits => ⟨chunk, rfl, ?_⟩

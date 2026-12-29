@@ -107,6 +107,9 @@ theorem count_size (n : Nat) : count n = size n := by
 
 theorem main_counts : main [] = return (count 0).toUInt32 := by
   sorry
+
+theorem main_itself (args : List String) : main args = main args := by
+  sorry
 "]
     says := ["Drain/Challenge.lean:19: no kill covers main_refuses, so nothing shows that a wrong implementation \
         fails. Add `theorem … : kill t (h := w) := …`, with main_refuses as the headline t or as a hole h that t \
@@ -119,14 +122,23 @@ theorem main_counts : main [] = return (count 0).toUInt32 := by
       "no kill covers apart, ",
       "no kill covers count_size, ",
       "no kill covers main_counts, ",
+      "no kill covers main_itself, ",
       "main_refuses_rejects_silence is no public hole",
       "main_drains_rejects_assumed is no public hole",
       "main_drains_rejects_compiled is no public hole",
       "bogus_rejects is no public hole",
       "\nNot tied to main by any headline: [apart]\n",
-      "Errors: 10"] },
+      "Errors: 11"] },
   { name := "outside"
-    edits := [.replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { _exit(3); }
+    edits := requiring "wipe" "Wipe" "module
+
+@[extern \"lean_io_remove_file\"] public opaque wipe (name : @& String) : IO Unit
+" ++ [.replace solution "public import Drain\n" "public import Drain\npublic import Wipe\n",
+      .replace solution "  | _ => return 2" "  | _ => do
+    discard <| (← IO.getStdin).getLine
+    wipe \"log\"
+    return 2",
+      .replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { _exit(3); }
 
 lean_obj_res drain_leave(void) { return lean_io_result_mk_ok(lean_box(chdir(\"..\"))); }
 
@@ -174,9 +186,10 @@ lean_obj_res drain",
 @[reducible] def asks : Law Shell where
   call := return fun () => ask
   allows
-    | _, before, .ok byte, after => before == { after with input := ⟨#[byte]⟩ ++ after.input }
+    | _, before, .ok byte, after =>
+      before.input.isEmpty || before == { after with input := ⟨#[byte]⟩ ++ after.input }
     | _, _, .error _, _ => false
-  samples := [((), Shell.busy)]
+  samples := [((), Shell.busy), ((), {})]
 
 @[extern \"drain_open\"] opaque opened (more : UInt8) : IO UInt8
 
@@ -203,37 +216,44 @@ def Supposes (program : List String → IO UInt32) (before : Shell) : Prop :=
   sorry
 
 theorem main_supposes (before : Shell) : Supposes main before := by
+  sorry
+
+theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs cell.get before 0 before) :
+    main = main := by
   sorry"]
     says := ["Drain/Outside.lean:9: disk assumes more than one thing of emptyFile, so its laws may contradict each \
         other, and prove anything. State all that it assumes of emptyFile in one law, whose `allows` is plain Lean, \
         then run `lake lint`. [outside]",
       "disk assumes more than one thing of crash, ",
-      "Drain/Outside.lean:76: law counts of disk calls nothing outside Lean, so it assumes what you can prove. State \
+      "Drain/Outside.lean:77: law counts of disk calls nothing outside Lean, so it assumes what you can prove. State \
         it as a theorem, then run `lake lint`. [outside]",
       "law counts of disk has no sample, so nothing tests it. Add to its `samples` inputs, each with a state before \
         the call, and make in its `call` what only C can make, then run `lake lint`. [outside]",
       "sample 1 of law crashes of disk ends the process with code 3 and stderr \"\", so what headlines assume is \
-        false. Correct what the law calls, what it allows, the sample, `set` and `look`, or what runs at start, then \
-        run `lake lint`. [outside]",
+        false or untested. Correct what the law calls, what it allows, the sample, `set`, `look`, the `default` of \
+        `own`, or what runs at start, then run `lake lint`. [outside]",
       "sample 2 of law keeps of disk fails: it gives what the law does not allow, so",
       "sample 1 of law leaves of disk fails: the process is in /",
       "sample 2 of law leaves of disk fails: the process is in /",
-      ", not where `lake lint` put it, so what headlines assume is false.",
+      ", not where `lake lint` put it, so what headlines assume is false or untested.",
       "sample 1 of law asks of disk fails: it gives what the law does not allow, so",
+      "sample 2 of law asks of disk fails: the law allows after it every state that a sample starts in, so",
       "sample 1 of law opens of disk fails: it gives what the law does not allow, so",
       "sample 3 of law empties of disk fails: cannot empty the file, so",
       "sample 3 of law SoftwareChallenge.Shell.stdin of blind fails: `look` does not see the state that `set` was \
         given, so",
-      "Drain/Outside.lean:71: hidden computes its laws, so `lake lint` cannot read what they call. Write them as a \
+      "Drain/Outside.lean:72: hidden computes its laws, so `lake lint` cannot read what they call. Write them as a \
         list of laws, then run `lake lint`. [outside]",
       "Drain/Challenge.lean:27: main_supposes assumes something of crash by itself, so nothing tests it. Assume it as \
         a `Law` with samples in the `laws` of a `def outside : Outside …` of an owner's module, and state what \
         `outside.Runs` or `outside.Ends`, then run `lake lint`. [outside]",
+      "main_recalls assumes something of ST.Prim.Ref.get by itself, ",
+      "Drain/Outside.lean:19: crash uses `extern`",
+      "Drain/Solution.lean:12: main runs [IO.FS.Stream.getLine, wipe], which no law calls, so the program may do what \
+        nothing states or tests. Do it in plain Lean or through what a law of an `Outside` calls, or have the owner \
+        add a law of it with samples, then run `lake lint`. [outside]",
       "\n  crashes agrees on 0 of 1 samples\n  keeps agrees on 1 of 2 samples\n  counts agrees on 0 of 0 samples\n",
-      "Errors: 29"] },
-  { name := "slow", code := 0
-    edits := [.replace native "  if (truncate" "  sleep(9);\n  if (truncate"]
-    says := ["Done: 3 of 3\n"] },
+      "Errors: 35"] },
   { name := "runs"
     edits := [.write "Drain/Solution/Swapped.lean" "module
 
@@ -288,7 +308,7 @@ initialize IO.println \"vocabulary\"
     says := ["Drain/Solution/Swapped.lean:9: replaced uses `implemented_by` or `unsafe`, so the program may run \
         code that its proofs are not about, print what they do not see, or never return. Write it in plain Lean, with \
         `xs[i]?` for `xs[i]!`, or have the owner declare it in a required package, which is then trusted, or as an \
-        `@[extern \"…\"] opaque` that a law of an `Outside` calls, then run `lake lint`. [runs]",
+        `@[extern \"…\"] opaque` in `IO` or `BaseIO` that a law of an `Outside` calls, then run `lake lint`. [runs]",
       "Drain/Solution/Swapped.lean:11: renamed uses `extern`",
       "Drain/Solution/Swapped.lean:15: initFn uses `initialize`",
       "Drain/Solution/Swapped.lean:17: counter uses `initialize`",
@@ -360,10 +380,10 @@ def cost (n : Nat) : Nat := if n = 0 then 0 else sorry
         states is not proved or computed yet. Declare theorem main_refuses : `∀ (name : String) (before : \
         SoftwareChallenge.Shell), before.files[name]? = none → name.contains '/' = false → disk.Runs (main [name]) \
         before 1 { input := before.input, output := before.output, errors := before.errors ++ (refusal name ++ \
-        \"\\n\").toUTF8, files := before.files, own := before.own }` in Drain.Solution or a module under it that it \
-        imports, under `public section` if that file starts with `module`, with the imports, `universe`s, `open`s and \
-        options of Drain.Challenge, or have the owner write there each instance that the code needs, since Lean drops \
-        a `variable` that `sorry` does not use, then run `lake lint`. [pending]",
+        \"\\n\").toUTF8, files := before.files, others := before.others, own := before.own }` in Drain.Solution or a \
+        module under it that it imports, under `public section` if that file starts with `module`, with the imports, \
+        `universe`s, `open`s and options of Drain.Challenge, or have the owner write there each instance that the code \
+        needs, since Lean drops a `variable` that `sorry` does not use, then run `lake lint`. [pending]",
       "size is the noncomputable def `Nat → Nat` in Drain.Solution, so",
       "depth is the opaque or partial def `Nat → Nat` in",
       "count_zero is the theorem `count 0 = 0` with other implicit arguments, over [zero] in place of [instOfNatNat] \

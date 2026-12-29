@@ -7,10 +7,10 @@ public import SoftwareChallenge.Shell
 
 open SoftwareChallenge
 
-@[extern "scale_in_place"] opaque scale (factor : Float) (numbers : FloatArray) : FloatArray
+@[extern "scale_in_place"] opaque scale (factor : Float) (numbers : FloatArray) : BaseIO FloatArray
 
 @[reducible] def scales : Law Shell where
-  call := return fun (factor, numbers) => return scale factor numbers
+  call := return fun (factor, numbers) => scale factor numbers
   allows
     | (factor, numbers), before, .ok result, after => result.data = scaled factor numbers.data && after == before
     | _, _, .error _, _ => false

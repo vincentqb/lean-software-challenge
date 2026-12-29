@@ -23,6 +23,7 @@ def isOutside (info : ConstantInfo) : Bool := info.type.isAppOf ``Outside
 def partsOf (env : Environment) (info : ConstantInfo) : List Expr :=
   match info with
   | .defnInfo { value, .. } => if isOutside info then [] else [value]
+  | .opaqueInfo { value, .. } => value :: ((env.find? (info.name.str "_unsafe_rec")).bind (·.value?)).toList
   | .inductInfo { ctors, .. } => (ctors.filterMap env.find?).map (·.type)
   | _ => []
 

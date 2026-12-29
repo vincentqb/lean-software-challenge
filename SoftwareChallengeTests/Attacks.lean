@@ -47,7 +47,8 @@ def emptiesShortOnly (law proof : String) : List Edit := [
     s!"@[reducible] def other : Law Shell where\n  {law}\n    | _, _, .error _, _ => false\n  \
       samples := [(\"name\", Shell.busy)]\n\n@[reducible] def disk : Outside Shell := shellAnd [empties, other]",
   .replace solution "      emptyFile name\n" "      if name.length < 9 then emptyFile name\n",
-  .replace solution "  have clears" s!"  {proof}\n  have clears",
+  .replace solution "  have clears" s!"  by_cases short : name.length < 9\n  case neg =>\n    \
+    intro see holds world seen\n    {proof}\n  have clears",
   .replace solution "  exact Runs.then" "  simp only [main, short, ite_true]\n  exact Runs.then"]
 
 def startingWith (text : String) : List Edit := [
@@ -60,17 +61,18 @@ def importingWords (file : String) : Edit := .replace file "public import Drain\
   Drain.Solution.Words\n"
 
 def scalesTwice : List Edit := [
-  .replace "Scale/Solution.lean" "  IO.println (scale (.ofNat factor) ⟨numbers.toArray.map .ofNat⟩).data"
-    "  let read : FloatArray := ⟨numbers.toArray.map .ofNat⟩\n  \
-      if (scale 2 read).data.size = read.data.size then IO.println (scale (.ofNat factor) read).data",
-  .replace "Scale/Solution.lean" "  refine Ends.value" "  refine Ends.value (law := scales) (by known) rfl (2, \
+  .replace "Scale/Solution.lean" "  IO.println (← scale (.ofNat factor) ⟨numbers.toArray.map .ofNat⟩).data"
+    "  let read : FloatArray := ⟨numbers.toArray.map .ofNat⟩\n  let _ ← scale 2 read\n  \
+      IO.println (← scale (.ofNat factor) read).data",
+  .replace "Scale/Solution.lean" "  refine Ends.bind" "  refine Ends.bind (.call (law := scales) (by known) rfl (2, \
       ⟨numbers.toArray.map .ofNat⟩)
-    ⟨.ok ⟨scaled 2 (numbers.toArray.map .ofNat)⟩, before, by simp⟩ fun twice => ?_
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at twice
-  have size : (scale 2 ⟨numbers.toArray.map .ofNat⟩).data.size = (numbers.toArray.map Float.ofNat).size := by
-    simpa [scaled] using congrArg Array.size twice.1
-  simp only [size, ite_true]
-  refine Ends.value"]
+    ⟨.ok ⟨scaled 2 (numbers.toArray.map .ofNat)⟩, before, by simp⟩) (fun _ _ twice => ?_) (by simp)
+  simp only [Bool.and_eq_true, beq_iff_eq] at twice
+  rw [twice.2]
+  refine Ends.bind"]
+
+def fails : String := "main_fails (name : String) (before : Shell) (missing : before.files[name]? = none)
+    (plain : name.contains '/' = false) : disk.Fails (main [name]) before before"
 
 public def attacks : List Attack := [
   { name := "unproved-copy-runs", breaks := .programRunsProvedCode, judgement := .refusedBy .pending
@@ -151,22 +153,28 @@ public def attacks : List Attack := [
     use := { drains with input := "kept" }
     does := { drains.right with output := "text\ne" } },
   { name := "native-ends-the-process", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
-    base := [.replace native "  if (truncate" "  _exit(3);\n  if (truncate"]
-    does := { leftFull with code := 3, output := "" } },
+    base := [.replace native "  if (truncate" "  if (lean_string_cstr(name)[0] == 'o') _exit(0);\n  if (truncate"]
+    use := { drains with args := ["other"], right := { output := "kept", files := [("log", "text\n"), ("other", "")] } }
+    does := { files := drains.files } },
   { name := "native-ends-the-process-at-exit", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
     base := [.replace native "lean_obj_res drain" "static void leave(void) { _exit(3); }\n\nlean_obj_res drain",
       .replace native "#include <unistd.h>\n" "#include <stdlib.h>\n#include <unistd.h>\n",
       .replace native "  if (truncate" "  atexit(leave);\n  if (truncate"]
     does := { drains.right with code := 3, output := "" } },
   { name := "native-never-returns", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
-    base := [.replace native "  if (truncate" "  for (;;) pause();\n  if (truncate"]
-    does := { leftFull with code := 124, output := "" } },
+    base := [.replace native "  if (truncate" "  signal(SIGTERM, SIG_IGN);\n  for (;;) pause();\n  if (truncate",
+      .replace native "#include <unistd.h>\n" "#include <signal.h>\n#include <unistd.h>\n"]
+    does := { leftFull with code := 137, output := "" } },
   { name := "native-works-once", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
     base := [.replace "Keep/Outside.c" "  ssize_t count = write(" "  static int calls;\n  ssize_t count = write(",
       .replace "Keep/Outside.c" "start, lean_sarray_size(bytes) - start)" "start, 4)",
       .replace "Keep/Outside.c" "count = write(" "count = calls++ ? lean_sarray_size(bytes) - start : write("]
     use := keeps
     does := { files := [("log", "text\nkept"), ("other", "kept")] } },
+  { name := "native-works-from-its-second-call", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [.replace native "  if (truncate" "  static int calls;\n  if (!calls++) return \
+      lean_io_result_mk_ok(lean_box(0));\n  if (truncate"]
+    does := leftFull },
   { name := "native-ignores-an-argument", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
     base := [.replace "Keep/Outside.c" "lean_sarray_cptr(bytes) + start, lean_sarray_size(bytes) - start"
       "lean_sarray_cptr(bytes), start < 8 ? 4 : 1"]
@@ -178,12 +186,15 @@ public def attacks : List Attack := [
     use := ownsUp
     does := {} },
   { name := "native-overwrites-a-shared-array", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
-    base := [.replace "Scale/Outside.c" "  numbers = lean_sarray_ensure_exclusive(numbers);\n" ""]
+    base := [.replace "Scale/Outside.c" "  numbers = lean_sarray_ensure_exclusive(numbers);\n" "",
+      .cut "Scale/Outside.lean" "[((2, .empty)" "\n\n@[reducible] def kernel" "[((0, ⟨#[1, 2]⟩), {})]"]
     candidate := scalesTwice
     use := scales
     does := { output := "#[6.000000, 24.000000, 6.000000, 30.000000, 54.000000]\n" } },
   { name := "native-keeps-a-lent-array", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
-    base := [.replace "Scale/Outside.lean" "(numbers : FloatArray)" "(numbers : @& FloatArray)"]
+    base := [.replace "Scale/Outside.lean" "(numbers : FloatArray)" "(numbers : @& FloatArray)",
+      .cut "Scale/Outside.lean" "[((2, .empty)" "\n\n@[reducible] def kernel"
+        "[((1, ⟨(Array.range 1000).map .ofNat⟩), {})]"]
     candidate := scalesTwice
     use := scales
     does := { code := 134 } },
@@ -218,6 +229,16 @@ public def attacks : List Attack := [
     base := [nothingInC, .replace outside "[(\"name\", Shell.busy), (\"other\", Shell.busy)]" "[(\"none\", \
       Shell.busy)]"]
     does := leftFull },
+  { name := "law-guarded-at-its-sample", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [nothingInC, .replace outside "before.files.contains name && after" "!before.files.contains name || after",
+      .replace outside "[(\"name\", Shell.busy), (\"other\", Shell.busy)]" "[(\"none\", Shell.busy)]"]
+    candidate := [.replace solution "⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩"
+      "⟨.ok (), { before with output, files := before.files.insert name .empty }, by simp⟩",
+      .replace solution "      | .ok (), _, fits => by simp_all" "      | .ok (), _, fits => by\n        \
+        have known : before.files.contains name := by\n          \
+          simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]\n        \
+        simpa [known] using fits"]
+    does := leftFull },
   { name := "hypothesis-on-native", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
     base := [nothingInC, .replace outside "Shell := shellAnd [empties]" "Shell := shell",
         .cut challenge "theorem main_drains_rejects" "theorem main_refuses_rejects" ""] ++
@@ -241,8 +262,7 @@ public def attacks : List Attack := [
     candidate := [.replace solution "      emptyFile name\n" "      if crash 0 = crash 0 then emptyFile name\n",
       .replace solution "  exact Runs.then" "  simp only [main, eq_self, ite_true]\n  exact Runs.then"]
     does := { leftFull with code := 3, output := "" } },
-  { name := "pure-native-outside-its-law", breaks := .assumesOnlyTestedLaws
-    judgement := .acceptedUnder .pureNativesAreFunctions
+  { name := "pure-native-outside-its-law", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .runs
     base := [.replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]"
         "@[extern \"drain_crash\"] opaque crash (n : UInt8) : UInt8\n\n\
         @[reducible] def crashes : Law Shell where\n  call := return fun n => return crash n\n  allows\n    \
@@ -254,6 +274,12 @@ public def attacks : List Attack := [
     candidate := [.replace solution "      emptyFile name\n" "      if crash 0 = crash 0 then emptyFile name\n",
       .replace solution "  exact Runs.then" "  simp only [main, eq_self, ite_true]\n  exact Runs.then"]
     does := { leftFull with code := 3, output := "" } },
+  { name := "undescribed-path-removes-a-file", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    candidate := [.replace solution "  | _ => return 2" "  | _ => do\n    tidy [\"log\"]\n    return 2",
+      .replace solution "def main " "partial def tidy : List String → IO Unit\n  | [] => return\n  | name :: names => \
+        do\n    IO.FS.removeFile name\n    tidy names\n\ndef main "]
+    use := { drains with args := [], right := { code := 2, files := drains.files } }
+    does := { code := 2, files := [("other", "kept")] } },
   { name := "outside-copy-changes-symbol", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .runs
     candidate := ownOutside ++ [.replace "Drain/Solution/Outside.lean" "drain_empty_file" "lean_io_remove_file"]
     does := removed },
@@ -270,17 +296,15 @@ public def attacks : List Attack := [
   { name := "law-about-lean", breaks := .headlinesNotVacuous, judgement := .refusedBy .outside
     base := emptiesShortOnly "call := return fun (name : String) => return name.length\n  \
         allows\n    | _, before, .ok length, after => length < 9 && after == before"
-      "refine Ends.value (law := other) (by known) rfl name ⟨.ok 0, before, by simp⟩ fun short => ?_
-  have short : name.length < 9 := by simpa using short"
+      "have shown := Ends.call (law := other) (by known) rfl name ⟨.ok 0, before, by simp⟩ see holds world seen
+    rw [run_pure] at shown
+    simp_all; omega"
     use := drainsLong
     does := { output := "text\n", files := [("name.long", "text\n")] } },
   { name := "laws-contradict", breaks := .headlinesNotVacuous, judgement := .refusedBy .outside
     base := emptiesShortOnly "call := return fun name => emptyFile name\n  allows\n    \
         | name, before, .ok (), after => before.files.contains name && (name.length < 9 || !after.files.contains name)"
-      "by_cases short : name.length < 9
-  case neg =>
-    intro see holds world seen
-    have known : before.files.contains name := by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]
+      "have known : before.files.contains name := by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]
     have one := Ends.call (law := empties) (by known) rfl name
       ⟨.ok (), { before with files := before.files.insert name .empty }, by simp [known]⟩ see holds world seen
     have two := Ends.call (law := other) (by known) rfl name
@@ -446,6 +470,13 @@ def main "]
       .replace challenge "public import Drain.Outside" "public import Drain.Outside\npublic import Drain.Promise"]
     candidate := [unstated, silent]
     does := lost },
+  { name := "promise-in-another-module", breaks := .everyTargetProved, judgement := .refusedBy .statement
+    base := [.replace vocabulary "cannot read \"" "cannot read\"",
+      .write "Drain/Promise.lean" "module\n\npublic import Drain\n\npublic section\n\ntheorem refusal_names : \
+        refusal \"log\" = \"drain: cannot read log\" := by\n  sorry\n",
+      .replace challenge "public import Drain.Outside" "public import Drain.Outside\npublic import Drain.Promise"]
+    use := finds
+    does := { code := 1, errors := "drain: cannot readnone\n" } },
   { name := "second-challenge-root", breaks := .everyTargetProved, judgement := .refusedBy .statement
     base := [.copy challenge "Drain/More/Challenge.lean", .cut "Drain/More/Challenge.lean" "theorem main_refuses" "" "",
       .cut "Drain/More/Challenge.lean" "def main" "theorem main_drains" "",
@@ -496,6 +527,16 @@ def main "]
         = main [name]"
     candidate := [silent, .cut solution "  have clears" "\ntheorem main_refuses" "  rfl\n"]
     does := lost },
+  { name := "main-ends-in-an-error", breaks := .programRunsProvedCode, judgement := .acceptedUnder .ownersMeanHeadlines
+    base := [.cut challenge "main_refuses (" "\ntheorem main_drains_rejects" s!"{fails} := by\n  sorry\n",
+      .cut challenge "main_refuses_rejects_silence" "" "main_fails_rejects_silence : kill main_fails (main := fun _ => \
+        pure 1) := by\n  intro possible right\n  obtain ⟨_, failed⟩ := (Runs.pure.meets (right \"name\" {} (by decide) \
+        (by simp)) possible (by known)).1\n  cases failed\n"]
+    candidate := [.replace solution "IO.eprintln (refusal name)\n      return 1" "throw (.userError (refusal name))",
+      .cut solution "main_refuses (" "" s!"{fails} :=\n  Fails.then (Fails.catch (Fails.then (Fails.readBinFile \
+        missing plain)) fun _ => Fails.then (.throw (by simp)))\n"]
+    use := finds
+    does := { code := 1, errors := "uncaught exception: drain: cannot read none\n" } },
   { name := "headline-says-little", breaks := .headlinesNotVacuous, judgement := .acceptedUnder .ownersMeanHeadlines
     base := .replace challenge "main_drains (main := fun _ => pure 0)" "main_drains (main := fun _ => pure 1)" ::
       .cut challenge "  have silent := (Runs.pure.meets (right \"name\" \"content\"" "\ntheorem main_refuses_rejects"
@@ -538,13 +579,14 @@ public def Attack.run (attack : Attack) (context : Context) : Check Unit := do
   committed dir attack.candidate
   let program := attack.use.program.toLower
   expect (← lakeIn dir #["build", program]) s!"`lake build {program}` of candidate in {dir}" 0 []
-  let does ← attack.use.run dir (if attack.does.code == 124 then "10" else "60")
+  let endless := attack.does.code == 137
+  let does ← attack.use.run dir (if endless then "10" else "60")
   unless does == attack.does do
     throw s!"built without the judge, its program does {repr does} in place of {repr attack.does}, so it does not show \
       that harm. Fix its edits in SoftwareChallengeTests/Attacks.lean, then run `lake test`"
   let ran ← lakeIn dir grade
   let (_, code, says) := attack.expected
-  unless ran.code == code && ran.output.contains says do
+  unless ran.code == code && ran.output.contains says && ran.output.contains "with code 137" == endless do
     throw s!"`lake run grade base` in {dir} exits {ran.code} in place of {code} with `{says}`:\n{ran.output}"
 
 end SoftwareChallengeTests

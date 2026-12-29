@@ -117,7 +117,7 @@ structure Use where
 def Use.run (use : Use) (dir : System.FilePath) (seconds : String := "60") : IO Did := IO.FS.withTempDir fun home => do
   for (name, text) in use.files do IO.FS.writeFile (home / name) text
   let program := (dir / ".lake" / "build" / "bin" / use.program.toLower).toString
-  let ran ← runIn home "timeout" (#[seconds, program] ++ use.args) #[("LEAN_BACKTRACE", some "0")] use.input
+  let ran ← runIn home "timeout" (#["-sKILL", seconds, program] ++ use.args) #[("LEAN_BACKTRACE", some "0")] use.input
   let files ← (← home.readDir).mapM fun file => return (file.fileName, ← IO.FS.readFile file.path)
   return { code := ran.code, output := ran.printed, errors := if ran.code < 124 then ran.errors else ""
            files := (files.qsort fun one other => one.1 < other.1).toList }

@@ -68,10 +68,12 @@ def standardAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound
 def axiomsOf (name : Name) : CoreM (Array Name) := do
   return (← collectAxioms name).filter (!standardAxioms.contains ·)
 
-def callsOf (env : Environment) (part : Expr) : List Name :=
-  let does := fun (type : Expr) => [``IO, ``BaseIO, ``EIO, ``ST, ``EST].any type.getForallBody.isAppOf
-  (reached env (fun _ => true) {} part).toList.filter fun name => (env.find? name).any fun info =>
-    info matches .opaqueInfo _ && !info.type.isConstOf ``NonemptyType && (!isLeans env name || does info.type)
+def returnsIn (monads : List Name) (info : ConstantInfo) : Bool := monads.any info.type.getForallBody.isAppOf
+
+def callsOf (env : Environment) (part : Expr) (known : NameSet := {}) : List Name :=
+  (reached env (fun _ => true) known part).toList.filter fun name => !known.contains name && (env.find? name).any
+    fun info => if isLeans env name then (info matches .opaqueInfo _ || env.isProjectionFn name) &&
+      returnsIn [``IO, ``BaseIO, ``ST] info else info matches .opaqueInfo _ && !info.type.isConstOf ``NonemptyType
 
 def untestedIn (env : Environment) (type : Expr) : List Name :=
   let words := wordsOf env type
@@ -107,28 +109,18 @@ def Plan.runLaw (plan : Plan) (module outside : Name) (index : Nat) : IO Unit :=
       | .error error => s!"fails: {error}")
     tell found
 
-partial def codeOf (child : IO.Process.Child {}) (report : System.FilePath) (before : String) :
-    IO (Option UInt32) := do
-  for _ in [0:300] do
-    if let some code ← child.tryWait then return some code
-    IO.sleep 100
-  let now ← IO.FS.readFile report
-  if now == before then child.kill; discard child.wait; return none
-  codeOf child report now
-
 def reportOf (args : Array String) : IO (Array String) := IO.FS.withTempDir fun dir => do
   IO.FS.createDir (dir / Shell.place)
   for (file, text) in [("stdin", ""), ("stdout", ""), ("stderr", ""), ("report", "[1, []]")] do
     IO.FS.writeFile (dir / file) text
   let child ← IO.Process.spawn { cmd := "sh", cwd := dir / Shell.place, args := #["-c",
-    "exec \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr", (← IO.appPath).toString] ++ args }
-  let code ← codeOf child (dir / "report") ""
+    "exec timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr", (← IO.appPath).toString] ++ args }
+  let code ← child.wait
   let (samples, found) : Nat × Array String ←
     IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "report")) >>= fromJson?)
-  if code == some 0 && found.size == samples then return found
+  if code == 0 && found.size == samples then return found
   let printed := (String.fromUTF8? (← IO.FS.readBinFile (dir / "stderr"))).getD ""
-  return (found.take (samples - 1)).push ((code.map fun code => s!"ends the process with code {code} and stderr \
-    {repr printed}").getD "does not return in 30 seconds")
+  return (found.take (samples - 1)).push s!"ends the process with code {code} and stderr {repr printed}"
 
 def killOf? : Expr → Option (Name × Name)
   | .mdata data _ => return (← data.get? `kills, ← data.get? `replaces)
@@ -145,9 +137,10 @@ def swapOf (natives : Array Name) (agents : Bool) (info : ConstantInfo) : CoreM 
   let name := info.name
   let leanMade := #[name.str "_impl", name.str "_override"]
   if (Compiler.getImplementedBy? env name).any (!leanMade.contains ·) then return "implemented_by` or `unsafe"
-  if isExtern env name && !natives.contains name then return "extern"
+  if isExtern env name && !(natives.contains name && returnsIn [``IO, ``BaseIO] info) then return "extern"
   if agents && natives.contains name then return "opaque"
-  if agents && info matches .defnInfo _ && !info.type.getForallBody.isProp then
+  let result := info.type.getForallBody
+  if agents && info matches .defnInfo _ && !result.isProp && !result.getAppFn.isBVar then
     if let some word := (usedBy info).findSome? unseen then return word
   if isIOUnitInitFn env name || hasInitAttr env name then return "initialize"
   if !Compiler.hasCSimpAttribute env name then return none
@@ -160,7 +153,7 @@ def readModule (plan : Plan) (natives stated : Array Name) (module : Name) : Che
       plan.report .runs info.name s!"{name} uses `{swap}`" "so the program may run code that its proofs are not \
         about, print what they do not see, or never return" "Write it in plain Lean, with `xs[i]?` for `xs[i]!`, or \
         have the owner declare it in a required package, which is then trusted, or as an `@[extern \"…\"] opaque` \
-        that a law of an `Outside` calls"
+        in `IO` or `BaseIO` that a law of an `Outside` calls"
     if (usedBy info).contains ``sorryAx && !stated.contains name then
       plan.report (if plan.isAgent module then .pending else .statement) info.name s!"{name} of {module} uses `sorry`"
         "so a target may rest on it, or the program stop at it, even before main runs" s!"Finish it or delete it, or \
@@ -182,14 +175,15 @@ structure Challenge where
   env : Environment
   stated : Array ConstantInfo
   natives : Array Name
+  named : NameSet
   assumed : Array String
 
-def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List Name × List String) := do
+def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List Name × List Name × List String) := do
   let env ← getEnv
   let failed := plan.report .outside outside
   let some laws ← lawsIn (← mkAppM ``Outside.laws #[.const outside []])
     | failed s!"{outside} computes its laws" "so `lake lint` cannot read what they call" "Write them as a list of laws"
-      return ([], [])
+      return ([], [], [])
   let calls := laws.map fun (_, law) => callsOf env law[3]!
   let natives := calls.flatten.filter (!isLeans env ·)
   let compared := laws.flatMap fun (_, law) => callsOf env law[4]!
@@ -210,10 +204,12 @@ def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List Name �
         state before the call, and make in its `call` what only C can make"
     for (stops, sample) in found.toList.zipIdx 1 do
       unless stops.isEmpty do
-        failed s!"sample {sample} of law {law} of {outside} {stops}" "so what headlines assume is false" "Correct what \
-          the law calls, what it allows, the sample, `set` and `look`, or what runs at start"
+        failed s!"sample {sample} of law {law} of {outside} {stops}" "so what headlines assume is false or untested"
+          "Correct what the law calls, what it allows, the sample, `set`, `look`, the `default` of `own`, or what runs \
+            at start"
     return s!"  {law} agrees on {found.count ""} of {found.size} samples"
-  return (callsOf env (← getConstInfo outside).value!, tested)
+  let named := laws.foldl (fun seen (_, law) => reached env (!isLeans env ·) seen law[3]!) {}
+  return (callsOf env (← getConstInfo outside).value!, named.toList, tested)
 
 def Challenge.read (plan : Plan) (dir : String) : Checks Challenge := do
   let env ← getEnv
@@ -225,10 +221,11 @@ def Challenge.read (plan : Plan) (dir : String) : Checks Challenge := do
   let outsides := (stated.flatMap (outsidesOf env ·.type |>.toArray)).toList.eraseDups
   let tested ← outsides.mapM (testLaws plan dir)
   let natives := (tested.flatMap (·.1)).toArray
-  for (module, _) in plan.files do
+  for (module, _) in plan.files.filter (·.1 != plan.challenge) do
     if plan.isAgent module && (env.getModuleIdx? module).isSome then
       reportAt .statement s!"{file}:1" s!"{plan.challenge} imports {module}, directly or not" "so the agent may change \
         the statement that it solves" s!"Delete the import, or move what the challenge needs out of {plan.solution}"
+    readModule plan natives #[] module
   let mut killed := #[]
   for info in written do
     if targets.contains info.name then continue
@@ -262,12 +259,12 @@ def Challenge.read (plan : Plan) (dir : String) : Checks Challenge := do
         are. If one of those can make up for any w, state t over a definition in its place, or join to t by `∧` what \
         fixes it. If the type of h already proves what it returns, give h a plain type and state that as a headline"
   let named := (stated.filter (·.isTheorem)).toList.map (·.type.getUsedConstants.toList.filter holes.contains)
-  let ties := holes.foldl (fun ties _ => ties ++ (named.filter (·.any ties.contains)).flatten) [`main]
-  let assumed := (outsides.zip tested).flatMap fun (outside, _, laws) =>
+  let ties := holes.foldl (fun ties _ => (ties ++ (named.filter (·.any ties.contains)).flatten).eraseDups) [`main]
+  let assumed := (outsides.zip tested).flatMap fun (outside, _, _, laws) =>
     s!"Assume {outside}: {((stated.filter (outsidesOf env ·.type |>.contains outside)).map (·.name)).toList}" :: laws
   let apart := (holes.filter (!ties.contains ·)).toList
   let assumed := if apart.isEmpty then assumed else s!"Not tied to main by any headline: {apart}" :: assumed
-  return { env, stated, natives, assumed := assumed.toArray }
+  return { env, stated, natives, named := .ofList (tested.flatMap (·.2.1)), assumed := assumed.toArray }
 
 def Challenge.solverConfig (challenge : Challenge) (plan : Plan) : Json :=
   let (headlines, holes) := challenge.stated.partition (·.isTheorem)
@@ -301,8 +298,25 @@ def isDone (plan : Plan) (challenge : Environment) (target : ConstantInfo) : Che
     return false
   return true
 
+def Challenge.readCalls (challenge : Challenge) (plan : Plan) : Checks Unit := do
+  let env ← getEnv
+  let named := challenge.named
+  let runs := (challenge.stated.filter isHole).foldl (init := named) fun seen hole =>
+    reached env (!isLeans env ·) seen (.const hole.name [])
+  let (made, ours) := (runs.toList.filter (!named.contains ·)).partition fun name =>
+    isLeans env name || isExtern env name
+  let loose := made.filter fun name => !(callsOf env (.const name []) named).isEmpty
+  for name in ours do
+    let parts := ((env.find? name).map (partsOf env)).getD []
+    let calls := loose.filter fun call => parts.any (·.getUsedConstants.contains call)
+    unless calls.isEmpty do
+      plan.report .outside name s!"{(← writtenAs name).1.eraseMacroScopes} runs {calls}, which no law calls" "so the \
+        program may do what nothing states or tests" "Do it in plain Lean or through what a law of an `Outside` calls, \
+        or have the owner add a law of it with samples"
+
 def Challenge.judge (challenge : Challenge) (plan : Plan) : Checks (Array Bool) := do
   for (module, _) in plan.files do readModule plan challenge.natives (challenge.stated.map (·.name)) module
+  challenge.readCalls plan
   challenge.stated.mapM (isDone plan challenge.env)
 
 def listing (title : String) (problems : Array (Rule × String)) : Array String :=

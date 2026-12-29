@@ -120,7 +120,7 @@ theorem keep_ends (fails : Bool) (descriptor : UInt32) (name : String) (desk : D
     (.loop (fun _ seen => ∃ kept left, kept ++ left = desk.input ∧ seen = (desk.leaving left).add name kept)
       (fun _ seen => seen.input.size) ⟨.empty, desk.input, by simp, rfl⟩ fun _ seen ⟨kept, left, all, same⟩ => ?_)
     (fun _ _ fits => .pure fits) fun _ _ fits => by simpa using fits
-  refine .bind (reads 65536 seen (by simp [← USize.toNat_inj])) fun chunk after ⟨_, got, read, ended, small⟩ => ?_
+  refine .bind (reads 65536 seen (by simp)) fun chunk after ⟨_, got, read, ended, small⟩ => ?_
   cases got
   have rest : left = chunk ++ after.input := by simpa [same, Desk.add, Desk.leaving] using congrArg (·.input) read
   have now : after = (desk.leaving after.input).add name kept :=

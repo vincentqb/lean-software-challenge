@@ -4,7 +4,7 @@ public import SoftwareChallengeTests.Basic
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 937
+def lineBudget : Nat := 961
 
 def proseBudget : Nat := 19
 
@@ -42,6 +42,24 @@ public def importsRun (context : Context) : Check Unit := do
     let shaken ← lakeIn dir (#["shake", "--keep-implied"] ++ roots)
     unless shaken.code == 0 do
       throw s!"some imports are unused or missing:\n{shaken.output}Change them as printed, then run `lake test`"
+
+public def attributesRun (context : Context) : Check Unit := do
+  let file := context.dir "Attributes.lean"
+  IO.FS.writeFile file "import Lean
+
+run_meta
+  let env ← Lean.getEnv
+  let ofCompiler := fun name => (Lean.getAttributeImpl env name).toOption.any fun found =>
+    (env.getModuleIdxFor? found.ref).any fun index => (`Lean.Compiler).isPrefixOf env.header.moduleNames[index.toNat]!
+  IO.println (((Lean.getAttributeNames env).filter ofCompiler).map toString).mergeSort
+"
+  let known := ["always_inline", "builtin_init", "cpass", "csimp", "export", "extern", "implemented_by", "init",
+    "inline", "inline_if_reduce", "macro_inline", "never_extract", "noinline", "nospecialize", "specialize",
+    "tagged_return", "unbox", "weak_specialize"]
+  let ran ← lakeIn context.lsc #["env", "lean", file.toString]
+  unless ran.printed == s!"{known}\n" do
+    throw s!"the attributes of Lean's compiler are no longer {known}:\n{ran.output}For each new one that lets a \
+      program run other code than it proves, add a condition to `swapOf` and an attack, then run `lake test`"
 
 public structure Mutant where
   file : String

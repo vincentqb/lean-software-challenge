@@ -11,7 +11,7 @@ inductive Guarantee where
 
 inductive Claim where
   | baseIsOwners | toolsWork | dependenciesTrusted | agentsMeanWell
-  | lawsHoldBeyondSamples | pureNativesAreFunctions | ownersMeanHeadlines | programEnds | nothingPanics
+  | lawsHoldBeyondSamples | ownersMeanHeadlines | programEnds | nothingPanics
   deriving BEq, Repr
 
 inductive Rule where

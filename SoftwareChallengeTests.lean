@@ -19,10 +19,10 @@ def runAll (words : List String) (checks : Array (String × Check Unit)) : IO UI
 
 def checks : Array (String × (Context → Check Unit)) :=
   (fixtures.toArray.map fun fixture => (s!"message {fixture.name}", fixture.run)) ++
-  #[("coverage", coverageRun), ("plain", plainRun)] ++
+  #[("coverage", coverageRun), ("plain", plainRun), ("grade", gradeRun)] ++
   (programs.toArray.flatMap fun program => #[(s!"program {program.name}", program.run []),
     (s!"program {program.name} over other C", program.run program.otherNative)]) ++
-  (attacks.toArray.map fun attack => (attack.title, attack.run)).push ("grade", gradeRun)
+  attacks.toArray.map fun attack => (attack.title, attack.run)
 
 def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
   let root := lsc / ".lake" / "build" / "tests"
@@ -31,8 +31,8 @@ def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do
   copyTree lsc context.lsc
   let built ← lakeIn context.lsc library
   unless built.code == 0 do throw (.userError s!"`lake build` in {context.lsc} exited {built.code}:\n{built.output}")
-  let unchanged := fun words => runAll words (#[("source", sourceRun lsc), ("imports", importsRun context)] ++
-    checks.map fun (name, check) => (name, check context))
+  let unchanged := fun words => runAll words (#[("source", sourceRun lsc), ("imports", importsRun context),
+    ("attributes", attributesRun context)] ++ checks.map fun (name, check) => (name, check context))
   let "mutants" :: words := mode | unchanged mode
   unless (← unchanged []) == 0 do return 1
   runAll words ((← mutants lsc).toArray.map fun mutant =>

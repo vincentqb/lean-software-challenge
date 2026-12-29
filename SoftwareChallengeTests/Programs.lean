@@ -157,6 +157,10 @@ theorem ordered_empty : ordered #[] := by
   intro _ inside
   simp at inside
 
+theorem ended (action : IO Unit) (world : ST.Internal.Void IO.RealWorld) :
+    (match action world with | .ok _ _ => 1 | _ => 1) = 1 := by
+  split <;> rfl
+
 @[expose, simp] def five : Nat := 5
 
 @[simp ↓ high] theorem range_five : (List.range 5).length = five := by simp
@@ -198,29 +202,56 @@ lean_lib «Succ» where
     | _, _, .error _, _ => false
   samples := [(0, {}), (4294967295, Shell.busy)]
 
-@[extern \"drain_byte\"] opaque byte (bytes : @& ByteArray) (place : @& Nat) (inside : place < bytes.size) : UInt8
+@[extern \"drain_byte\"] opaque byte (bytes : @& ByteArray) (place : @& Nat) (inside : place < bytes.size) : \
+  BaseIO UInt8
 
 @[reducible] def bytes : Law Shell where
   Input := { it : ByteArray × Nat // it.2 < it.1.size }
-  call := return fun it => return byte it.val.1 it.val.2 it.property
+  call := return fun it => byte it.val.1 it.val.2 it.property
   allows
     | it, before, .ok found, after => found == it.val.1[it.val.2]'it.property && after == before
     | _, _, .error _, _ => false
   samples := [(⟨(⟨#[4, 2]⟩, 1), by decide⟩, {})]
 
+@[extern \"drain_link_up\"] opaque linkUp : IO Bool
+
+@[reducible] def links : Law Shell where
+  call := return fun () => linkUp
+  allows
+    | _, before, .ok made, after => !before.files.contains \"up\" && made == !before.others.contains \"up\" &&
+      after == { before with others := before.others.insert \"up\" }
+    | _, _, .error _, _ => false
+  samples := [((), Shell.busy), ((), { others := .ofList [\"up\"] })]
+
 @[extern \"drain_ready\"] opaque ready : IO Unit
+
+@[extern \"drain_apply\"] opaque applied (change : @& (UInt8 → UInt8)) (n : UInt8) : BaseIO UInt8
+
+@[reducible] def applies : Law Shell where
+  call := return fun ((change : UInt8 → UInt8), n) => applied change n
+  allows
+    | (change, n), before, .ok m, after => m == change n && after == before
+    | _, _, .error _, _ => false
+  samples := [((fun n => n + 1, 3), {})]
 
 opaque TokenPointed : NonemptyType
 
 def Token : Type := TokenPointed.type
 
-@[reducible] def disk : Outside Shell := shellAnd [empties, follows, bytes] (fun _ => ready)
+@[reducible] def disk : Outside Shell := shellAnd [empties, follows, bytes, links, applies] (fun _ => ready)
 
 structure Quiet (program : List String → IO UInt32) : Prop where
   keeps : ∀ before, disk.Ends (program []) before fun _ after => after = before",
   .replace native "lean_obj_res drain" "uint8_t drain_byte(b_lean_obj_arg bytes, b_lean_obj_arg place) {
   return lean_sarray_cptr(bytes)[lean_unbox(place)];
 }
+
+uint8_t drain_apply(b_lean_obj_arg change, uint8_t n) {
+  lean_inc(change);
+  return lean_unbox(lean_apply_1(change, lean_box(n)));
+}
+
+lean_obj_res drain_link_up(void) { return lean_io_result_mk_ok(lean_box(symlink(\"..\", \"up\") == 0)); }
 
 lean_obj_res drain_ready(void) { return lean_io_result_mk_ok(lean_box(0)); }
 
@@ -327,7 +358,8 @@ public def coverageRun (context : Context) : Check Unit := do
   let dir := context.dir "coverage"
   context.copy dir "Drain" coverage
   discard <| step dir lint 0 ["Done: 12 of 12\n", "\nAssume disk: [main_drains, main_quiet, main_refuses]\n",
-    "\n  follows agrees on 2 of 2 samples\n  bytes agrees on 1 of 1 samples\n",
+    "\n  follows agrees on 2 of 2 samples\n  bytes agrees on 1 of 1 samples\n  links agrees on 2 of 2 samples\n",
+    "\n  applies agrees on 1 of 1 samples\n",
     "\nTrusted: [software_challenge, succ]"]
   discard <| step dir comparator 0 ["Your solution is okay!"]
   discard <| step dir #["exe", "drain", "none"] 1 ["\ndrain: cannot read none\n"]
