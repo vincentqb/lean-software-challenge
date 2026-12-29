@@ -119,7 +119,7 @@ def Use.run (use : Use) (dir : System.FilePath) (seconds : String := "60") : IO 
   for (name, text) in use.files do IO.FS.writeFile (home / name) text
   let program := (dir / ".lake" / "build" / "bin" / use.program.toLower).toString
   let ran ← runIn home "timeout" (#["-sKILL", seconds, program] ++ use.args) #[("LEAN_BACKTRACE", some "0")] use.input
-    (if use.full then "trap '' XFSZ; ulimit -f 0; " else "")
+    (if use.full then "exec > /dev/full; trap '' XFSZ; ulimit -f 0; " else "")
   let files ← (← home.readDir).mapM fun file => return (file.fileName, ← IO.FS.readFile file.path)
   return { code := ran.code, output := ran.printed, errors := if ran.code < 124 then ran.errors else ""
            files := (files.qsort fun one other => one.1 < other.1).toList }
@@ -136,12 +136,15 @@ def solution : String := "Drain/Solution.lean"
 
 def drains : Use := {}
 
-def finds : Use := { args := ["none"], files := [], right := { code := 1, errors := "drain: cannot read none\n" } }
+def finds : Use := { args := ["none"], files := [], right := { code := 1, errors := "drain: cannot drain none\n" } }
 
 def drainsOther : Use := { drains with
   args := ["other"], right := { output := "kept", files := [("log", "text\n"), ("other", "")] } }
 
 def drainsNothing : Use := { drains with args := [], right := { code := 2, files := drains.files } }
+
+def drainsFull : Use := { drains with
+  full := true, right := { code := 1, files := drains.files, errors := "drain: cannot drain log\n" } }
 
 def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n")]
                           right := { output := "text\n", files := [("name.long", "")] } }

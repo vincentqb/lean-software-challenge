@@ -40,12 +40,13 @@ def holding (name : String) : Desk := { (Shell.busy : Shell) with own := .insert
 @[reducible] def opens (fails : Bool) : Law Desk where
   call := return fun (name : String) => openFile name
   allows
-    | name, before, .ok (.ok descriptor), after => isPlain name && name != "" && !before.own.contains descriptor &&
-      after == { before.add name .empty with own := before.own.insert descriptor name }
+    | name, before, .ok (.ok descriptor), after =>
+      isPlain name && !before.refuses name && !before.own.contains descriptor &&
+        after == { before.add name .empty with own := before.own.insert descriptor name }
     | name, before, .ok (.error _), after => isPlain name &&
-      (fails || name == "" || before.own != {}) && after == before
+      (fails || before.refuses name || before.own != {}) && after == before
     | _, _, .error _, _ => false
-  samples := [("name", Shell.busy), ("new", holding "name"), ("", Shell.busy)]
+  samples _ := [("name", Shell.busy), ("new", holding "name"), ("", Shell.busy), ("folder", Shell.busy)]
 
 @[reducible] def writes (fails : Bool) : Law Desk where
   call := return fun (descriptor, bytes, start) => writeFrom descriptor bytes start
@@ -56,7 +57,7 @@ def holding (name : String) : Desk := { (Shell.busy : Shell) with own := .insert
       | none => false
     | (descriptor, _), before, .ok (.error _), after => fails && before.own.contains descriptor && after == before
     | _, _, .error _, _ => false
-  samples := [((99, "kept".toUTF8, 0), holding "name"), ((99, "kept".toUTF8, 3), holding "other")] ++
+  samples _ := [((99, "kept".toUTF8, 0), holding "name"), ((99, "kept".toUTF8, 3), holding "other")] ++
     if fails then [((99, "kept".toUTF8, 0), holding "/dev/full")] else []
 
 @[reducible] def closes : Law Desk where
@@ -65,7 +66,7 @@ def holding (name : String) : Desk := { (Shell.busy : Shell) with own := .insert
     | descriptor, before, .ok (), after =>
       before.own.contains descriptor && after == { before with own := before.own.erase descriptor }
     | _, _, .error _, _ => false
-  samples := [(99, holding "name"), (99, holding "/dev/full")]
+  samples _ := [(99, holding "name"), (99, holding "/dev/full")]
 
 @[reducible] def desk (fails : Bool) : Outside Desk :=
   shellAnd [opens fails, writes fails, closes] setOpened opened

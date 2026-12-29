@@ -6,9 +6,9 @@ import SoftwareChallengeTests.Attacks
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 955
+def lineBudget : Nat := 993
 
-def proseBudget : Nat := 19
+def proseBudget : Nat := 25
 
 def filesIn (lsc : System.FilePath) (pattern : String) : IO (List String) := do
   let listed ← gitIn lsc #["ls-files", "--cached", "--others", "--exclude-standard", pattern]
@@ -60,14 +60,14 @@ public def contractRun (context : Context) : Check Unit := do
 import SoftwareChallenge.Contract
 
 run_meta
-  for parts in [``SoftwareChallenge.Package.Accepted, ``SoftwareChallenge.Package.Assumed] do
+  for parts in [``SoftwareChallenge.Package.Accepted, ``SoftwareChallenge.Package.Trusted] do
     for part in Lean.getStructureFields (← Lean.getEnv) parts do IO.println (parts ++ part)
 "
   let broken := attacks.map fun attack => match attack.judgement with
     | .refused condition _ => toString condition
     | .accepted assumption => toString assumption
   let unbroken := ((printed.splitOn "\n").filter (!·.isEmpty)).filter (!broken.contains ·)
-  unless unbroken == [toString ``SoftwareChallenge.Package.Assumed.nothingElseWrites] do
+  unless unbroken == [toString ``SoftwareChallenge.Package.Trusted.nothingElseWrites] do
     throw s!"no attack breaks {unbroken}. For each, add an attack that does harm without it, or delete it, then run \
       `lake test`"
 

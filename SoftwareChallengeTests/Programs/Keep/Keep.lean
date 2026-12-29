@@ -15,6 +15,8 @@ def add (desk : Desk) (name : String) (bytes : ByteArray) : Desk :=
 
 def leaving (desk : Desk) (input : ByteArray) : Desk := { desk with input }
 
+def refuses (desk : Desk) (name : String) : Bool := name == "" || desk.folders.contains name
+
 def saying (desk : Desk) (text : String) : Desk := { desk with errors := desk.errors ++ text.toUTF8 }
 
 end Desk
@@ -24,16 +26,17 @@ def refusal (name : String) : String := "keep: cannot keep all of it in " ++ nam
 def isPlain (name : String) : Bool :=
   ![".", ".."].contains name && !name.contains '/' && !name.contains '\x00' && name.utf8ByteSize < 256
 
-def keeps : Promise Desk where
+@[reducible] def keeps : Promise Desk where
   allows args before code after := before.own != {} || match args with
     | [name] =>
       if !isPlain name then code == 2 && after == before
-      else if name == "" then code == 1 && after == before.saying (refusal name)
+      else if before.refuses name then code == 1 && after == before.saying (refusal name)
       else code == 0 && after == (before.leaving .empty).add name before.input
     | _ => code == 2 && after == before
-  samples := [(["name"], Shell.busy), (["new"], Shell.busy), ([""], Shell.busy), (["."], Shell.busy)]
+  samples _ := [(["name"], Shell.busy), (["new"], Shell.busy), (["folder"], Shell.busy), ([""], Shell.busy),
+    (["."], Shell.busy)]
 
-def ownsUp : Promise Desk where
+@[reducible] def ownsUp : Promise Desk where
   allows args before code after := keeps.allows args before code after || match args with
     | [name] => isPlain name && code == 1 && (after == before.saying (refusal name) ||
       (List.range (before.input.size + 1)).any fun read => (List.range (read + 1)).any fun kept =>

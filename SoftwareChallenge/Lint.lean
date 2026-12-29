@@ -100,21 +100,26 @@ def Plan.checksOf (plan : Plan) (name : Name) : MetaM (List (List (String × IO 
   withOptions (·.setBool `interpreter.prefer_native true) do
     evalExpr (List (List (String × IO Unit))) (← inferType checks) checks (checkMeta := false)
 
+def shownIn (file : System.FilePath) : IO String := do
+  let text := (((String.fromUTF8? (← IO.FS.readBinFile file)).getD "").takeEnd 300).toString
+  return if text.isEmpty then "" else s!", with stderr {text.quote}"
+
 def Plan.runChecks (plan : Plan) (module name : Name) (index : Nat) : IO Unit := do
   loadDynlib plan.library
   let (checks, _) ← inModule module (plan.checksOf name)
   let (labels, checks) := checks[index]!.unzip
-  let report := (← IO.currentDir) / ".." / "report"
-  let tell := fun found => IO.FS.writeFile report (toJson (labels, found)).compress
+  let dir := (← IO.currentDir) / ".."
+  let tell := fun found => IO.FS.writeFile (dir / "report") (toJson (labels, found)).compress
   let mut found := #[]
   tell found
   for check in checks do
-    found := found.push (match ← check.toBaseIO with
-      | .ok () => ""
-      | .error error => s!"fails: {error}")
+    let stops ← match ← check.toBaseIO with
+      | .ok () => pure ""
+      | .error error => do pure s!"fails: {error}{← shownIn (dir / "stderr")}"
+    found := found.push stops
     tell found
 
-def reportOf (args : Array String) : IO (List (String × String)) := IO.FS.withTempDir fun dir => do
+def reportOf (args : Array String) : IO (List String × List String) := IO.FS.withTempDir fun dir => do
   IO.FS.createDir (dir / Shell.place)
   for (file, text) in [("stdin", ""), ("report", "[[\"start\"], []]")] do IO.FS.writeFile (dir / file) text
   let child ← IO.Process.spawn { cmd := "sh", cwd := dir / Shell.place, args := #["-c",
@@ -122,10 +127,9 @@ def reportOf (args : Array String) : IO (List (String × String)) := IO.FS.withT
   let code ← child.wait
   let (labels, found) : List String × List String ←
     IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "report")) >>= fromJson?)
-  if code == 0 && found.length == labels.length then return labels.zip found
-  let printed := (String.fromUTF8? (← IO.FS.readBinFile (dir / "stderr"))).getD ""
-  let found := found.take (labels.length - 1) ++ [s!"ends the process with code {code} and stderr {repr printed}"]
-  return labels.zip found
+  if code == 0 && found.length == labels.length then return (labels, found)
+  return (labels, found.take (labels.length - 1) ++ [s!"ends the process with code {code} (137 where all samples \
+    together take over 120 s){← shownIn (dir / "stderr")}"])
 
 def unseen : Name → Option String
   | ``Lean.Order.fix => "partial_fixpoint"
@@ -187,16 +191,17 @@ partial def callsIn (call : Expr) : MetaM (List Expr) := do
   | (``Bind.bind, #[_, _, _, _, opens, next]) => return (← callsIn (next.beta #[mkConst ``Unit.unit])) ++ [opens]
   | _ => return [call]
 
-def Plan.judgeRun (plan : Plan) (breaks name : Name) (what : String) (found : List (String × String)) (fix : String) :
-    Checks String := do
-  if found.isEmpty then
+def Plan.judgeRun (plan : Plan) (breaks name : Name) (what : String) (run : List String × List String)
+    (fix : String) : Checks String := do
+  let (labels, found) := run
+  if labels.isEmpty then
     plan.report breaks name s!"{what} has no sample" "so nothing tests it" "Add to its `samples` inputs, each with a \
       state before the call"
-  for (sample, stops) in found do
+  for (sample, stops) in labels.zip found do
     unless stops.isEmpty do
       plan.report breaks name s!"{sample} of {what} {stops}" "so what headlines say is false of the program or untested"
         s!"Correct {fix}"
-  return s!"  {what} holds at {(found.map (·.2)).count ""} of {found.length} samples"
+  return s!"  {what} holds at {found.count ""} of {labels.length} samples"
 
 def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List String) := do
   let env ← getEnv
@@ -213,7 +218,7 @@ def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List String
         contradict each other, and prove anything" s!"State all that it assumes of {native} in one law"
   let runs ← (List.range laws.length).mapM fun index =>
     IO.asTask (tryCatch (reportOf #[dir, toString (moduleOf env outside), toString outside, toString index])
-      fun error => return [("start", s!"stops `lake lint`: {error}")])
+      fun error => return (["start"], [s!"stops `lake lint`: {error}"]))
   (laws.zip runs).mapM fun ((law, parts), run) => do
     if (nativesOf env parts[3]!).isEmpty then
       failed s!"law {law} of {outside} calls nothing outside Lean" "so it assumes what you can prove" "State it as a \
@@ -301,8 +306,9 @@ def Challenge.judge (challenge : Challenge) (plan : Plan) (dir : String) : Check
   let done ← challenge.stated.mapM (isDone plan challenge.env)
   let tried ← challenge.stated.toList.filterMapM (tryMain plan dir)
   let runs := reached env (.const `main [])
-  let apart := (challenge.stated.filter fun info => isHole info && !runs.contains info.name).map (·.name)
-  return (done, tried ++ [s!"Not run by main: {apart.toList}"])
+  let natives := (← plan.files.flatMapM (declaredIn ·.1)).filter (isExtern env ·.name)
+  let apart := (challenge.stated.filter isHole ++ natives).filter (!runs.contains ·.name)
+  return (done, tried ++ [s!"Not run by main: {(apart.map (·.name)).toList}"])
 
 def listing (title : String) (problems : Array (Name × String)) : List String :=
   let lines := ((problems.map ("  " ++ ·.2)).qsort (· < ·)).eraseReps
@@ -320,7 +326,8 @@ public def _root_.main (args : List String) : IO UInt32 := do
   let ((done, tried), found) ← inModule plan.solution (challenge.judge plan dir)
   let (pending, errors) := (stated ++ found).partition (·.1 == ``Accepted.proved)
   IO.println ("\n".intercalate (listing "Errors" errors ++ listing "Pending" pending ++ [s!"Done: {done.count true} of \
-    {challenge.stated.size}"] ++ challenge.assumed ++ tried ++ [s!"Trusted: {plan.packages.toList}"]))
+    {challenge.stated.size}"] ++ challenge.assumed ++ tried ++ [s!"Trusted: {plan.packages.toList} and, of each run, \
+    SoftwareChallenge.Package.Trusted"]))
   return if !errors.isEmpty then 1 else if !pending.isEmpty then 2 else 0
 
 end SoftwareChallenge

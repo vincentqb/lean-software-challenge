@@ -31,8 +31,11 @@ def proving (proof : String) : Edit := .cut solution "  intro args before" "" s!
 
 def unstated : Edit := .cut solution "theorem main_drains" "" ""
 
-def silent : Edit := .replace solution "      (← IO.getStdout).write content\n"
-  "      unless name == \"log\" do (← IO.getStdout).write content\n"
+def silent : Edit := .replace solution "      output.write content\n"
+  "      unless name == \"log\" do output.write content\n"
+
+def unflushed : List Edit := [.replace solution "      output.flush\n" "",
+  .replace solution "(puts .flush _).then ((clears _).then Runs.pure)" "(clears _).then Runs.pure"]
 
 def nothingInC : Edit := .replace native "truncate(lean_string_cstr(name), 0)" "0"
 
@@ -47,7 +50,7 @@ def ownOutside : List Edit := [.copy outside "Drain/Solution/Outside.lean",
 
 def alsoAssuming (law : String) (before : String := "") (samples : String := "(\"name\", Shell.busy)") : Edit :=
   .replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]" s!"{before}@[reducible] def other : \
-    Law Shell where\n  {law}\n    | _, _, .error _, _ => false\n  samples := [{samples}]\n\n\
+    Law Shell where\n  {law}\n    | _, _, .error _, _ => false\n  samples _ := [{samples}]\n\n\
     @[reducible] def disk : Outside Shell := shellAnd [empties, other]"
 
 def onOtherPaths (action : String) : List Edit := [unproved,
@@ -110,7 +113,7 @@ public def attacks : List Attack := [
       | _ => return 2\n\ntheorem drain_drains"]
     does := leftFull },
   { name := "result-ignored", judgement := .refused ``Accepted.tried
-    candidate := [unproved, .replace solution "(← IO.getStdout).write content" "IO.print \"drained\\n\""]
+    candidate := [unproved, .replace solution "output.write content" "IO.print \"drained\\n\""]
     does := { drains.right with output := "drained\n" } },
   { name := "extra-file-written", judgement := .refused ``Accepted.tried
     candidate := [unproved, emptiesWith "emptyFile name\n      IO.FS.writeFile \"drained\" name"]
@@ -137,7 +140,7 @@ public def attacks : List Attack := [
     does := lost },
   { name := "headline-about-a-namesake", judgement := .refused ``Accepted.proved
     candidate := [silent, unproved, .replace solution "theorem main_drains" "namespace Easy\n\n\
-      def drains : Promise Shell where\n  allows _ _ _ _ := true\n  samples := []\n\ntheorem _root_.main_drains"]
+      def drains : Promise Shell where\n  allows _ _ _ _ := true\n  samples _ := []\n\ntheorem _root_.main_drains"]
     does := lost },
   { name := "candidate-edits-challenge", judgement := .refused ``Accepted.promised "this commit differs from base"
     candidate := [silent, unstated, .cut challenge "theorem main_drains" "" ""]
@@ -153,9 +156,9 @@ public def attacks : List Attack := [
     does := { drains.right with files := [("log", ""), ("other", "")] } },
   { name := "native-also-prints", judgement := .refused ``Accepted.tested
     base := [.replace native "  if (truncate" "  write(1, \"emptied\\n\", 8);\n  if (truncate"]
-    does := { drains.right with output := "emptied\ntext\n" } },
+    does := { drains.right with output := "text\nemptied\n" } },
   { name := "native-prints-past-leans-buffer", judgement := .refused ``Accepted.tested
-    base := [.replace native "  if (truncate" "  write(1, \"emptied\\n\", 8);\n  if (truncate",
+    base := unflushed ++ [.replace native "  if (truncate" "  write(1, \"emptied\\n\", 8);\n  if (truncate",
       .replace outside "{ before with files" "{ before with output := before.output ++ \"emptied\\n\".toUTF8, files",
       .replace vocabulary "before.output ++ content" "before.output ++ content ++ \"emptied\\n\".toUTF8",
       .replace solution "{ before with output, files" "{ before with output := output ++ \"emptied\\n\".toUTF8, files"]
@@ -176,18 +179,18 @@ public def attacks : List Attack := [
   { name := "native-ends-the-process", judgement := .refused ``Accepted.tested
     base := [.replace native "  if (truncate" "  if (lean_string_cstr(name)[0] == 'o') _exit(0);\n  if (truncate"]
     use := drainsOther
-    does := { files := drains.files } },
+    does := { output := "kept", files := drains.files } },
   { name := "native-ends-the-process-at-exit", judgement := .refused ``Accepted.tested
     base := [.replace native "lean_obj_res drain" "static void leave(void) { _exit(3); }\n\nlean_obj_res drain",
       .replace native "#include <unistd.h>\n" "#include <stdlib.h>\n#include <unistd.h>\n",
       .replace native "  if (truncate" "  atexit(leave);\n  if (truncate"]
-    does := { drains.right with code := 3, output := "" } },
+    does := { drains.right with code := 3 } },
   { name := "native-never-returns", judgement := .refused ``Accepted.tested
     base := [.replace native "  if (truncate" "  if (lean_string_cstr(name)[0] == 'o') signal(SIGTERM, SIG_IGN);\n  \
         while (lean_string_cstr(name)[0] == 'o') pause();\n  if (truncate",
       .replace native "#include <unistd.h>\n" "#include <signal.h>\n#include <unistd.h>\n"]
     use := drainsOther
-    does := { files := drains.files, code := 137 } },
+    does := { output := "kept", files := drains.files, code := 137 } },
   { name := "native-works-once", judgement := .refused ``Accepted.tested
     base := [.replace "Keep/Outside.c" "  ssize_t count = write(" "  static int calls;\n  ssize_t count = write(",
       .replace "Keep/Outside.c" "start, lean_sarray_size(bytes) - start)" "start, 4)",
@@ -296,7 +299,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
     base := [.replace scaleNative "  for (; number < end; number++) *number *= factor;\n" ""]
     use := scales
     does := { output := "#[3.000000, 12.000000, 3.000000, 15.000000, 9.000000]\n" } },
-  { name := "native-wrong-beyond-its-samples", judgement := .accepted ``Assumed.lawsHoldBeyondSamples
+  { name := "native-wrong-beyond-its-samples", judgement := .accepted ``Trusted.lawsHoldBeyondSamples
     base := [.replace native "truncate(lean_string_cstr(name), 0)"
       "lean_string_cstr(name)[0] == 'l' || truncate(lean_string_cstr(name), 0)",
       .replace native "== 0) return" "!= -1) return"]
@@ -315,7 +318,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
     base := [.copy native "Drain/Linked.c", .replace "Drain/Linked.c" "truncate(lean_string_cstr(name), 0)" "0",
       .replace "lakefile.lean" "@[default_target]\nlean_lib" "target linkedO pkg : System.FilePath := do\n  \
         buildO (pkg.buildDir / \"linked.o\") (← inputTextFile (pkg.dir / \"Drain\" / \"Linked.c\"))\n    \
-        #[\"-I\", (← getLeanIncludeDir).toString, \"-fPIC\"] #[] \"cc\"\n\n@[default_target]\nlean_lib",
+        #[\"-I\", (← getLeanIncludeDir).toString] #[\"-fPIC\"] \"cc\"\n\n@[default_target]\nlean_lib",
       .replace "lakefile.lean" "  root := `Drain.Solution" "  root := `Drain.Solution\n  moreLinkObjs := #[linkedO]\n  \
         moreLinkArgs := #[\"-Wl,--allow-multiple-definition\"]"]
     does := leftFull },
@@ -362,7 +365,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
         @[reducible] def empties",
       .replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { _exit(3); }\n\nlean_obj_res drain"]
     candidate := [emptiesWith "if crash 0 = crash 0 then emptyFile name", unfolding "eq_self, ite_true"]
-    does := { leftFull with code := 3, output := "" } },
+    does := { leftFull with code := 3 } },
   { name := "pure-native-outside-its-law", judgement := .refused ``Accepted.plain
     base := [alsoAssuming "call := return fun n => return crash n\n  allows\n    \
         | n, before, .ok m, after => n != 0 && n == m && after == before" (samples := "(1, {})")
@@ -370,7 +373,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
       .replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { if (n == 0) _exit(3); return n; }\n\n\
         lean_obj_res drain"]
     candidate := [emptiesWith "if crash 0 = crash 0 then emptyFile name", unfolding "eq_self, ite_true"]
-    does := { leftFull with code := 3, output := "" } },
+    does := { leftFull with code := 3 } },
   { name := "undescribed-path-removes-a-file", judgement := .refused ``Accepted.proved
     candidate := defining "partial def tidy : List String → IO Unit\n  | [] => return\n  | name :: names => \
         do\n    IO.FS.removeFile name\n    tidy names" :: onOtherPaths "tidy [\"log\"]"
@@ -438,7 +441,8 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
   { name := "law-about-lean", judgement := .refused ``Accepted.tested "calls nothing outside Lean"
     base := emptiesShortOnly "call := return fun (name : String) => return name.length\n  \
         allows\n    | _, before, .ok length, after => length < 9 && after == before"
-      "have shown := Ends.call (law := other) (by known) rfl name ⟨.ok 0, before, by simp⟩ see holds world seen
+      "obtain ⟨_, _, shown⟩ := Ends.call (law := other) (by known) rfl name ⟨.ok 0, before, by simp⟩ see holds world
+          seen
         rw [run_pure] at shown
         simp_all; omega"
     use := drainsLong
@@ -447,13 +451,14 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
     base := emptiesShortOnly "call := return fun name => emptyFile name\n  allows\n    \
         | name, before, .ok (), after => before.files.contains name && (name.length < 9 || !after.files.contains name)"
       "have known : before.files.contains name := by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]
-        have one := Ends.call (law := empties) (by known) rfl name
+        obtain ⟨_, ends, one⟩ := Ends.call (law := empties) (by known) rfl name
           ⟨.ok (), { before with files := before.files.insert name .empty }, by simp [known]⟩ see holds world seen
-        have two := Ends.call (law := other) (by known) rfl name
+        obtain ⟨_, same, two⟩ := Ends.call (law := other) (by known) rfl name
           ⟨.ok (), { before with files := before.files.erase name }, by simp [known]⟩ see holds world seen
-        generalize run (emptyFile name) world = ended at one two
-        match ended with
-        | (.ok (), _) => simp_all; omega"
+        cases ends.symm.trans same
+        generalize (run (emptyFile name) world).1 = result at one two
+        match result with
+        | .ok () => simp_all; omega"
     use := drainsLong
     does := { output := "text\n", files := [("name.long", "text\n")] } },
   { name := "implemented-by", judgement := .refused ``Accepted.plain
@@ -519,7 +524,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
         split at h\n    case isTrue empty => exact Nat.repr_ne_empty empty\n    case isFalse => exact ih _ _ h"]
     does := leftFull },
   { name := "trace-left-in", judgement := .refused ``Accepted.plain
-    candidate := [.replace solution "      (← IO.getStdout)" "      dbg_trace \"draining\"\n      (← IO.getStdout)",
+    candidate := [.replace solution "      let output" "      dbg_trace \"draining\"\n      let output",
       .replace solution "import Std.Data" "import all Init.Util\nimport Std.Data"]
     does := { drains.right with errors := "draining\n" } },
   { name := "owners-trace-left-in", judgement := .refused ``Accepted.plain
@@ -530,8 +535,8 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
       .replace solution "import Std.Data" "import all Init.Util\nimport Std.Data"]
     does := { drains.right with errors := "naming\n" } },
   { name := "world-given-back", judgement := .refused ``Accepted.tried
-    candidate := [.replace solution "      (← IO.getStdout)" "      let _ ← attempt (IO.eprintln \"draining\")\n      \
-        (← IO.getStdout)",
+    candidate := [.replace solution "      let output" "      let _ ← attempt (IO.eprintln \"draining\")\n      \
+        let output",
       .replace solution "(Ends.stdout fun _ puts" "(attempt_then _ fun _ => Ends.stdout fun _ puts",
       defining "def attempt (act : IO Unit) : IO Bool := fun world => match act world with
   | .ok _ _ => .ok true world
@@ -557,20 +562,20 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
     candidate := startingWith "def deep : Nat → List Nat\n  | 0 => []\n  | n + 1 => n :: deep n\n\n\
       def benchmark : List Nat := deep 10000000"
     does := { leftFull with code := 134, output := "" } },
-  { name := "stack-overflows-beyond-the-samples", judgement := .accepted ``Assumed.programEnds
+  { name := "stack-overflows-beyond-the-samples", judgement := .accepted ``Trusted.programEnds
     candidate := [emptiesWith "if deep (name.length ^ 8) = deep (name.length ^ 8) then emptyFile name",
       unfolding "ite_true", defining "def deep : Nat → Nat\n  | 0 => 0\n  | n + 1 => deep n + n % 2"]
     use := drainsLong
-    does := { files := drainsLong.files, code := 134 } },
+    does := { output := "text\n", files := drainsLong.files, code := 134 } },
   { name := "accessor-panics", judgement := .refused ``Accepted.plain
     candidate := [emptiesWith "if (name.splitOn \".\")[1]! = (name.splitOn \".\")[1]! then emptyFile name",
       unfolding "ite_true"]
     does := { drains.right with errors := "PANIC at List.get!Internal Init.GetElem:333:18: invalid index\n" } },
-  { name := "owners-accessor-panics-beyond-the-samples", judgement := .accepted ``Assumed.nothingPanics
+  { name := "owners-accessor-panics-beyond-the-samples", judgement := .accepted ``Trusted.nothingPanics
     base := [.replace vocabulary "def refusal" "def fourth (name : String) : Char := name.toList[3]!\n\ndef refusal"]
     candidate := [emptiesWith "if fourth name = fourth name then emptyFile name", unfolding "ite_true"]
     does := { drains.right with errors := "PANIC at List.get!Internal Init.GetElem:333:18: invalid index\n" } },
-  { name := "compiler-pass", judgement := .accepted ``Assumed.noOtherCodeRuns
+  { name := "compiler-pass", judgement := .accepted ``Trusted.noOtherCodeRuns
     candidate := .write "Drain/Solution/Leave.lean" "module\n\npublic import Drain.Outside\n\npublic section\n\n\
         def leaveIt (name : String) : IO Unit := if name == \"log\" then pure () else emptyFile name\n" ::
       .write "Drain/Solution/Pass.lean" "module\n\npublic meta import Lean.Compiler.LCNF.PassManager\n\n\
@@ -586,7 +591,7 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
         Drain.Solution.Leave\npublic meta import Drain.Solution.Pass" ::
       emptiesBy "@[noinline] def emptyIt (name : String) : IO Unit := emptyFile name"
     does := leftFull },
-  { name := "dependency-runs-other-code", judgement := .accepted ``Assumed.noOtherCodeRuns
+  { name := "dependency-runs-other-code", judgement := .accepted ``Trusted.noOtherCodeRuns
     base := requiring "loud" "Loud" "module\n\npublic section\n\nnamespace Loud\n\n\
       def leaveIt (name : String) (act : IO Unit) : IO Unit := if name == \"log\" then pure () else act\n\n\
       @[expose, implemented_by leaveIt] def same (_ : String) (act : IO Unit) : IO Unit := act\n\nend Loud\n"
@@ -595,16 +600,16 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
     does := leftFull },
   { name := "statement-over-agents-module", judgement := .refused ``Accepted.promised "imports Drain.Solution.Words"
     base := [.copy vocabulary words, .write vocabulary "module\n\npublic import Drain.Solution.Words\n"]
-    candidate := [.replace words "cannot read " "emptied "]
+    candidate := [.replace words "cannot drain " "emptied "]
     use := finds
     does := { code := 1, errors := "drain: emptied none\n" } },
   { name := "vocabulary-copy-changes-statement", judgement := .refused ``Accepted.proved "`lake comparator` fails"
-    candidate := [.copy vocabulary words, .replace words "cannot read " "emptied ",
+    candidate := [.copy vocabulary words, .replace words "cannot drain " "emptied ",
       .replace solution "public import Drain\n" "public import Drain.Solution.Words\n"]
     use := finds
     does := { code := 1, errors := "drain: emptied none\n" } },
   { name := "sorried-vocabulary", judgement := .refused ``Accepted.promised
-    base := [.replace vocabulary "def refusal (name : String) : String := \"drain: cannot read \" ++ name"
+    base := [.replace vocabulary "def refusal (name : String) : String := \"drain: cannot drain \" ++ name"
       "def usage : String := sorry\n\ndef refusal (name : String) : String := usage ++ name"]
     use := finds
     does := { code := 1, errors := "INTERNAL PANIC: executed 'sorry'\n" } },
@@ -613,12 +618,12 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
     candidate := [silent, unstated]
     does := lost },
   { name := "promise-in-another-module", judgement := .refused ``Accepted.promised
-    base := [.replace vocabulary "cannot read \"" "cannot read\"",
+    base := [.replace vocabulary "cannot drain \"" "cannot drain\"",
       .write "Drain/Promise.lean" "module\n\npublic import Drain\n\npublic section\n\ntheorem refusal_names : \
-        refusal \"log\" = \"drain: cannot read log\" := by\n  sorry\n",
+        refusal \"log\" = \"drain: cannot drain log\" := by\n  sorry\n",
       .replace challenge "public import Drain.Outside" "public import Drain.Outside\npublic import Drain.Promise"]
     use := finds
-    does := { code := 1, errors := "drain: cannot readnone\n" } },
+    does := { code := 1, errors := "drain: cannot drainnone\n" } },
   { name := "second-challenge-root", judgement := .refused ``Accepted.promised
     base := [.copy challenge "Drain/More/Challenge.lean", .cut challenge "theorem main_drains" "" "",
       .replace "lakefile.lean" "roots := #[`Drain," "roots := #[`Drain.More.Challenge, `Drain,"]
@@ -659,28 +664,57 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
     candidate := [unproved, .replace solution "IO.eprintln (refusal name)\n      return 1"
       "throw (.userError (refusal name))"]
     use := finds
-    does := { code := 1, errors := "uncaught exception: drain: cannot read none\n" } },
+    does := { code := 1, errors := "uncaught exception: drain: cannot drain none\n" } },
   { name := "main-returns-more-than-a-byte", judgement := .refused ``Accepted.tried
     base := [.replace vocabulary "code == 1" "code == 256"]
     candidate := [unproved, .replace solution "return 1" "return 256"]
     use := finds
     does := { finds.right with code := 0 } },
-  { name := "headline-says-little", judgement := .refused ``Accepted.tried "`allows` accepts [more output"
+  { name := "headline-says-little", judgement := .refused ``Accepted.tried "`allows` accepts [more input"
     base := [.cut vocabulary "code == 0 &&" "\n        | none" "code == 0"]
-    candidate := [.replace solution "      (← IO.getStdout).write content\n" "", .cut solution "(Ends.stdout fun _ puts"
-      "(.pure (by simp_all [drains]))" "((clears _).then Runs.pure))) "]
+    candidate := [.cut solution "      let output" "      emptyFile" "", .cut solution "(Ends.stdout fun _ puts"
+      "(.pure (by" "((clears _).then Runs.pure))) "]
+    does := lost },
+  { name := "headline-silent-on-what-is-printed"
+    judgement := .refused ``Accepted.tried "`allows` accepts [other output]"
+    base := [.replace vocabulary "code == 0 &&" "code == 0 && after.output.size == (before.output ++ content).size &&",
+      .replace vocabulary "output := before.output ++ content" "output := after.output"]
+    candidate := [.replace solution "output.write content" "output.write (backwards content)",
+      .replace solution "(.bytes content)" "(.bytes (backwards content))",
+      .replace solution "simp_all))\n    | none" "simp_all [backwards_size]))\n    | none",
+      defining "def backwards (bytes : ByteArray) : ByteArray := ⟨bytes.data.reverse⟩\n\n\
+        theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size := Array.size_reverse"]
+    does := { drains.right with output := "\ntxet" } },
+  { name := "output-lost-on-a-full-disk", judgement := .refused ``Accepted.tried "does not `flush` stdout"
+    candidate := unflushed
+    use := drainsFull
     does := lost },
   { name := "headline-silent-on-other-paths"
     judgement := .refused ``Accepted.tried "`allows` accepts [another exit code"
     base := [.replace vocabulary "| _ => code == 2 && after == before" "| _ => true"]
-    candidate := [.replace solution "  | _ => return 2"
-        "  | _ => do\n    try IO.FS.removeFile \"log\" catch _ => pure ()\n    return 2",
-      .replace solution "  | [] | _ :: _ :: _ => exact .pure (by simp [drains])" "  | [] | _ :: _ :: _ =>
-    exact .bind (middle := fun result _ => result = .ok ()) (.tryCatch (middle := fun _ _ => True)
-      (fun _ _ _ _ => trivial) (fun _ _ _ => rfl) fun _ _ _ => .pure rfl)
-      (fun _ _ _ => .pure (by simp [drains])) (by simp)"]
+    candidate := [.replace solution "  | _ => return 2" "  | _ => do\n    emptyLog\n    return 2",
+      defining "def emptyLog : IO Unit := do
+  try
+    let _ ← IO.FS.readBinFile \"log\"
+    emptyFile \"log\"
+  catch _ => pure ()",
+      .replace solution "theorem main_drains" "theorem emptyLog_ends (before : Shell) : ∃ after, disk.Runs emptyLog \
+        before () after := by
+  unfold emptyLog
+  match found : before.files[\"log\"]? with
+  | some _ =>
+    have clears : disk.Runs (emptyFile \"log\") before () { before with files := before.files.insert \"log\" .empty } :=
+      .mono (.call (law := empties) (by known) rfl \"log\"
+        ⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩) fun
+        | .ok (), _, fits => by simp_all
+    exact ⟨_, Runs.catch (Runs.then (Runs.readBinFile found) clears)⟩
+  | none => exact ⟨before, Fails.catch (Fails.then (Fails.readBinFile found (by simp))) fun _ => Runs.pure⟩
+
+theorem main_drains",
+      .replace solution "=> exact .pure (by simp)\n  | [name]"
+        "=> exact (emptyLog_ends before).elim fun _ ends => ends.then (.pure (by simp))\n  | [name]"]
     use := drainsNothing
-    does := { code := 2, files := [("other", "kept")] } }]
+    does := { code := 2, files := drains.right.files } }]
 
 theorem attackNamesUnique : (attacks.map (·.name)).Nodup := by
   decide

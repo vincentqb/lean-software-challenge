@@ -16,6 +16,6 @@ def readAll (names : List String) : IO (List ByteArray) := do
     | names, before, .ok contents, after => names.mapM (before.files[·]?) == some contents && after == before
     | names, before, .error _, after => names.mapM (before.files[·]?) == none && !names.any (·.contains '/') &&
       after == before
-  samples := [(["name", "missing"], Shell.busy), ((List.replicate 1000 ["name", "other"]).flatten, Shell.busy)]
+  samples _ := [(["name", "missing"], Shell.busy), ((List.replicate 1000 ["name", "other"]).flatten, Shell.busy)]
 
 @[reducible] def disk : Outside Shell := shellAnd [readsAll]

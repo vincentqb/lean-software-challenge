@@ -6,19 +6,18 @@ public section
 
 namespace SoftwareChallenge
 
-theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen} {see : World → Seen}
-    (accepted : package.Accepted) (assumed : package.Assumed see) (args : List String) (world : World) :
-    ∃ ended, package.ends args world = some ended ∧
-      package.promise.allows args (see world) ended.code (see ended.after) := by
-  obtain ⟨ended, ran⟩ := Option.ne_none_iff_exists'.mp (assumed.programEnds args world)
-  have holds := assumed.lawsHoldBeyondSamples accepted
-  have keeps := accepted.proved _ accepted.promised args (see world) see holds world rfl
-  refine ⟨ended, ran, ?_⟩
+theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen} {see : World → Option Seen}
+    {args : List String} {world : World} {before : Seen} {ended : Ended} (accepted : package.Accepted)
+    (trusted : package.Trusted see args world ended) (seen : see world = some before) :
+    ∃ after, see ended.after = some after ∧ package.promise.allows args before ended.code after := by
+  obtain ⟨after, sees, keeps⟩ := accepted.proved _ accepted.promised args before see
+    (trusted.lawsHoldBeyondSamples accepted) world seen
   match model : run (package.main args) world with
-  | (.ok code, after) =>
-    obtain ⟨same, seen⟩ := assumed.noOtherCodeRuns accepted args world ended code after ran
-      (assumed.nothingPanics args world ended ran) (assumed.nothingElseWrites args world ended ran) model
-    simpa [model, same, seen] using keeps
-  | (.error error, after) => simp [model] at keeps
+  | (.ok code, last) =>
+    obtain ⟨same, ends⟩ := trusted.noOtherCodeRuns accepted trusted.programEnds trusted.nothingPanics
+      trusted.nothingElseWrites code last model
+    rw [model] at sees keeps
+    exact ⟨after, ends ▸ sees, same ▸ keeps⟩
+  | (.error error, _) => simp [model] at keeps
 
 end SoftwareChallenge

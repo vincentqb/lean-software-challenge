@@ -6,9 +6,9 @@ public import SoftwareChallenge.Shell
 
 open SoftwareChallenge
 
-def refusal (name : String) : String := "drain: cannot read " ++ name
+def refusal (name : String) : String := "drain: cannot drain " ++ name
 
-def drains : Promise Shell where
+@[reducible] def drains : Promise Shell where
   allows args before code after :=
     match args with
     | [name] =>
@@ -18,4 +18,4 @@ def drains : Promise Shell where
           after == { before with output := before.output ++ content, files := before.files.insert name .empty }
         | none => code == 1 && after == { before with errors := before.errors ++ (refusal name ++ "\n").toUTF8 }
     | _ => code == 2 && after == before
-  samples := [(["name"], Shell.busy), (["missing"], Shell.busy), (["./name"], Shell.busy)]
+  samples _ := [(["name"], Shell.busy), (["missing"], Shell.busy), (["folder"], Shell.busy), (["./name"], Shell.busy)]

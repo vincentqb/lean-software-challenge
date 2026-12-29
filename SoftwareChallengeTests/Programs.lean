@@ -11,7 +11,7 @@ public structure Program where
   otherCode : List Edit
 
 public def programs : List Program := [
-  { name := "Drain", headlines := 2, uses := [drains, finds, drainsNothing]
+  { name := "Drain", headlines := 2, uses := [drains, finds, drainsNothing, drainsFull]
     otherCode := [.replace native "truncate(lean_string_cstr(name), 0) == 0"
       "close(open(lean_string_cstr(name), O_WRONLY | O_TRUNC)) == 0",
       .replace native "#include <lean/lean.h>\n" "#include <fcntl.h>\n#include <lean/lean.h>\n"] },
@@ -50,9 +50,9 @@ open SoftwareChallenge
 
 def double (n : Nat) : Nat := n + n
 
-def greets : Promise Shell where
+@[reducible] def greets : Promise Shell where
   allows _ before code after := code == 0 && after == { before with output := before.output ++ \"42\\n\".toUTF8 }
-  samples := [([], {})]
+  samples _ := [([], {})]
 ",
   .write "Plain/Challenge.lean" "import Plain.Owned
 
@@ -96,6 +96,7 @@ def greet (n : Nat) : IO Unit := IO.println (double n)
 
 def main (_ : List String) : IO UInt32 := do
   greet 21
+  (← IO.getStdout).flush
   return 0
 
 theorem greet_prints (n : Nat) (before : Shell) : shell.Runs (greet n) before ()
@@ -103,7 +104,8 @@ theorem greet_prints (n : Nat) (before : Shell) : shell.Runs (greet n) before ()
   Runs.println _
 
 theorem main_greets : shell.Keeps greets main :=
-  fun _ before => (greet_prints 21 before).then (.pure (by simp [greets]; decide))
+  fun _ before => (greet_prints 21 before).then (Ends.stdout fun _ puts =>
+    (puts .flush _).then (.pure (by simp; decide)))
 
 theorem double_even (n : Nat) : double n % 2 = 0 := by
   unfold double
@@ -129,7 +131,7 @@ public def plainRun (context : Context) : Check Unit := do
     .copy (context.lsc / "lean-toolchain").toString "lean-toolchain"] do edit.apply dir
   discard <| step dir lint 0 []
   let clean ← step dir lint 0 ["Done: 8 of 8\nAssume SoftwareChallenge.shell: [main_greets, greet_prints]\n  \
-    law SoftwareChallenge.Shell.stdin of SoftwareChallenge.shell holds at 3 of 3 samples\n",
+    law SoftwareChallenge.Shell.stdin of SoftwareChallenge.shell holds at 5 of 5 samples\n",
     "\n  promise greets holds at 2 of 2 samples\nNot run by main: [twice]\n"]
   unless clean.startsWith "Done: " do throw s!"a clean `lake lint` prints {clean}, where nothing may precede `Done: `"
   discard <| step dir comparator 0 ["Your solution is okay!"]
@@ -220,9 +222,9 @@ lean_lib «Succ» where
   allows
     | n, before, .ok m, after => m == n + 1 && after == before
     | _, _, .error _, _ => false
-  samples := []
+  samples _ := []
 
-@[reducible] def follows : Law Shell := { nexts with samples := [(0, {}), (4294967295, Shell.busy)] }
+@[reducible] def follows : Law Shell := { nexts with samples _ := [(0, {}), (4294967295, Shell.busy)] }
 
 @[extern \"drain_byte\"] opaque byte (bytes : @& ByteArray) (place : @& Nat) (inside : place < bytes.size) : \
   BaseIO UInt8
@@ -233,17 +235,17 @@ lean_lib «Succ» where
   allows
     | it, before, .ok found, after => it.val.1[it.val.2]? == some found && after == before
     | _, _, .error _, _ => false
-  samples := [(⟨(\"*\".toUTF8.push 2, 1), by decide⟩, {})]
+  samples _ := [(⟨(\"*\".toUTF8.push 2, 1), by decide⟩, {})]
 
 @[extern \"drain_link_up\"] opaque linkUp (_ : Unit) : IO Bool
 
 @[reducible] def links : Law Shell where
   call := return fun () => linkUp ()
   allows
-    | _, before, .ok made, after => !before.files.contains \"up\" && made == !before.others.contains \"up\" &&
-      after == { before with others := before.others.insert \"up\" }
+    | _, before, .ok made, after => !before.files.contains \"up\" && made == !before.folders.contains \"up\" &&
+      after == { before with folders := before.folders.insert \"up\" }
     | _, _, .error _, _ => false
-  samples := [((), Shell.busy), ((), { others := .ofList [\"up\"] })]
+  samples _ := [((), Shell.busy), ((), { folders := .ofList [\"up\"] })]
 
 @[extern \"drain_open\"] opaque openCounter : IO UInt32
 
@@ -258,7 +260,7 @@ lean_lib «Succ» where
   allows
     | (n : UInt32), before, .ok m, after => m == right n && after == before
     | _, _, .error _, _ => false
-  samples := [(5, {})]
+  samples _ := [(5, {})]
 
 @[extern \"drain_ready\"] opaque ready : IO Unit
 
@@ -271,7 +273,7 @@ lean_lib «Succ» where
   allows
     | (change, n), before, .ok m, after => m == change n && after == before
     | _, _, .error _, _ => false
-  samples := [((fun n => n + 1, 3), {})]
+  samples _ := [((fun n => n + 1, 3), {})]
 
 opaque TokenPointed : NonemptyType
 
@@ -320,14 +322,14 @@ def fast (n : Nat) : Nat := n
   | succ n ih => simp [slow, ih, fast]
 
 def refusal",
-  .cut vocabulary "samples := [" "" "samples := [([\"name\"], Shell.busy)]
+  .cut vocabulary "samples _ := [" "" "samples _ := [([\"name\"], Shell.busy)]
 
 def Drained (args : List String) (before : Shell) (code : UInt32) (after : Shell) : Prop :=
   ∃ way, way = drains ∧ way.allows args before code after
 
 def drainsSo [∀ args before code after, Decidable (Drained args before code after)] : Promise Shell where
   allows args before code after := decide (Drained args before code after)
-  samples := [([\"missing\"], Shell.busy)]
+  samples _ := [([\"missing\"], Shell.busy)]
 ",
   .write "Drain/Solution/Helpers.lean" helpers,
   .replace solution "public import Drain\n" "public import Drain\nimport Drain.Solution.Helpers\n",
@@ -395,10 +397,10 @@ theorem allowed_plain (name : String) (plain : name.contains '/' = false) : allo
 
 theorem main_drains",
   .replace solution "  | [] | _ :: _ :: _ => exact" "  | [] => exact .mono (main_quiet_runs before) fun
-    | .ok _, _, ends => by simp_all [drains]
+    | .ok _, _, ends => by simp_all
     | .error _, _, ends => by simp_all
   | _ :: _ :: _ => exact",
-  .replace solution "(.pure (by simp_all [drains, toString]))" "(.pure (by simp_all [drains, toString]))
+  .replace solution "(.pure (by simp_all [toString]))" "(.pure (by simp_all [toString]))
 
 instance decided (args : List String) (before : Shell) (code : UInt32) (after : Shell) :
     Decidable (Drained args before code after) :=
@@ -417,8 +419,9 @@ public def coverageRun (context : Context) : Check Unit := do
       disk holds at 1 of 1 samples\n  law counts of disk holds at 1 of 1 samples\n  law links of disk holds at 2 of 2 \
       samples\n  law applies of disk holds at 1 of 1 samples\n",
     "\n  promise drains holds at 3 of 3 samples\n  promise drainsSo holds at 3 of 3 samples\n",
-    "\nNot run by main: [labelOf, rest, half, allowed, decided]\nTrusted: [software_challenge, succ]"]
+    "\nNot run by main: [labelOf, rest, half, allowed, decided, byte, linkUp, applied, ready, unused]\nTrusted: \
+      [software_challenge, succ] and, of each run, SoftwareChallenge.Package.Trusted\n"]
   discard <| step dir comparator 0 ["Your solution is okay!"]
-  discard <| step dir #["exe", "drain", "none"] 1 ["\ndrain: cannot read none\n"]
+  discard <| step dir #["exe", "drain", "none"] 1 ["\ndrain: cannot drain none\n"]
 
 end SoftwareChallengeTests

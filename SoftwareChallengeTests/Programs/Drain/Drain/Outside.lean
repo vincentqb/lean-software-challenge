@@ -14,6 +14,6 @@ open SoftwareChallenge
     | name, before, .ok (), after =>
       before.files.contains name && after == { before with files := before.files.insert name .empty }
     | _, _, .error _, _ => false
-  samples := [("name", Shell.busy), ("other", Shell.busy)]
+  samples _ := [("name", Shell.busy), ("other", Shell.busy)]
 
 @[reducible] def disk : Outside Shell := shellAnd [empties]

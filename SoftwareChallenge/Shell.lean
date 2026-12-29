@@ -14,7 +14,7 @@ structure ShellAnd (Own : Type) where
   output : ByteArray := .empty
   errors : ByteArray := .empty
   files : Std.ExtTreeMap String ByteArray := {}
-  others : Std.ExtTreeSet String := {}
+  folders : Std.ExtTreeSet String := {}
   own : Own := by exact default
   deriving BEq, ReflBEq, LawfulBEq
 
@@ -41,18 +41,17 @@ def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
   for file in ← System.FilePath.readDir "." do
     if (← file.path.symlinkMetadata).type == .dir then IO.FS.removeDirAll file.path else IO.FS.removeFile file.path
   for (name, content) in shell.files.toList do IO.FS.writeBinFile name content
-  for name in shell.others.toList do IO.FS.createDir name
+  for name in shell.folders.toList do IO.FS.createDir name
   setOwn shell.own
 
 def look (lookOwn : IO Own) : IO (ShellAnd Own) := do
   stay
   (← IO.getStdout).flush
-  let (files, others) ← (← System.FilePath.readDir ".").toList.partitionM fun file =>
-    return (← file.path.metadata.toBaseIO) matches .ok { type := .file, .. }
+  let (folders, files) ← (← System.FilePath.readDir ".").toList.partitionM (·.path.isDir)
   let files ← files.mapM fun file => return (file.fileName, ← IO.FS.readBinFile file.path)
   return { input := ← (← IO.getStdin).readBinToEnd, output := ← IO.FS.readBinFile "../stdout"
            errors := ← IO.FS.readBinFile "../stderr", files := .ofList files
-           others := .ofList (others.map (·.fileName)), own := ← lookOwn }
+           folders := .ofList (folders.map (·.fileName)), own := ← lookOwn }
 
 inductive Put where
   | text (text : String)
@@ -69,6 +68,14 @@ def Put.to (stream : IO.FS.Stream) : Put → IO Unit
   | .bytes it => stream.write it
   | .flush => stream.flush
 
+inductive Get where
+  | part (count : USize)
+  | all
+
+def Get.from (stream : IO.FS.Stream) : Get → IO ByteArray
+  | .part count => stream.read count
+  | .all => stream.readBinToEnd
+
 variable [Inhabited Own]
 
 def busy : ShellAnd Own where
@@ -76,6 +83,10 @@ def busy : ShellAnd Own where
   output := "output".toUTF8
   errors := "errors".toUTF8
   files := .ofList [("name", "content".toUTF8), ("other", ⟨#[0, 255]⟩)]
+  folders := .ofList ["folder"]
+
+def other (text : ByteArray) : ByteArray :=
+  (text.extract 0 (text.size - 1)).push ((text[text.size - 1]?.getD 0) + 1)
 
 variable [BEq Own]
 
@@ -85,7 +96,7 @@ variable [BEq Own]
   allows
     | put, before, .ok (), after => after == add before put.content
     | _, _, .error _, _ => false
-  samples := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
+  samples _ := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
 
 @[reducible] def stdout : Law (ShellAnd Own) :=
   writes IO.getStdout fun before text => { before with output := before.output ++ text }
@@ -94,12 +105,14 @@ variable [BEq Own]
   writes IO.getStderr fun before text => { before with errors := before.errors ++ text }
 
 @[reducible] def stdin : Law (ShellAnd Own) where
-  call := return (← IO.getStdin).read
+  call := return (← IO.getStdin) |> Get.from
   allows
-    | count, before, .ok chunk, after => count != 0 && before == { after with input := chunk ++ after.input } &&
-      (!chunk.isEmpty || before.input.isEmpty) && chunk.size ≤ count.toNat
+    | get, before, .ok chunk, after => before == { after with input := chunk ++ after.input } && match get with
+      | .part count => count != 0 && (!chunk.isEmpty || before.input.isEmpty) && chunk.size ≤ count.toNat
+      | .all => after.input == .empty
     | _, _, .error _, _ => false
-  samples := [(1, {}), (5, busy), (65536, busy)]
+  samples _ := [(.part 1, {}), (.part 5, busy), (.part 65536, busy), (.all, busy),
+    (.all, { input := ⟨(Array.range 200000).map (·.toUInt8)⟩ })]
 
 @[reducible] def readBinFile : Law (ShellAnd Own) where
   call := return fun (name : String) => IO.FS.readBinFile name
@@ -107,7 +120,7 @@ variable [BEq Own]
     | some content, .ok read => read == content
     | none, .error _ => !name.contains '/'
     | _, _ => false
-  samples := [("name", busy), ("other", busy), ("missing", busy), ("folder", { others := .ofList ["folder"] })]
+  samples _ := [("name", busy), ("other", busy), ("missing", busy), ("folder", busy)]
 
 end Shell
 
@@ -115,7 +128,9 @@ end Shell
     (set : Own → IO Unit := fun _ => return) (look : IO Own := return default) : Outside (ShellAnd Own) where
   set := Shell.set set
   look := Shell.look look
-  near after := [("more output", { after with output := after.output.push 10 }),
+  near after := [("more input", { after with input := after.input.push 10 }),
+    ("more output", { after with output := after.output.push 10 }),
+    ("other output", { after with output := Shell.other after.output }),
     ("more errors", { after with errors := after.errors.push 10 }),
     ("one more file", { after with files := after.files.insert "one more file" .empty })]
   laws := Shell.stdin :: Shell.stdout :: Shell.stderr :: Shell.readBinFile :: laws
@@ -124,7 +139,7 @@ end Shell
 
 macro "known" : tactic => `(tactic| first
   | ((repeat first | exact List.Mem.head _ | apply List.Mem.tail); done)
-  | fail "the `Outside` has no such law. Have the owner add it to its `laws`")
+  | fail "this `Outside` has no such law. Name the `Outside` where the goal shows `?`, or have the owner add the law")
 
 namespace Outside
 
@@ -149,14 +164,19 @@ theorem Ends.stdin
     (rest : ∀ input, (∀ count seen, count.toNat ≠ 0 → outside.Ends (input.read count) seen fun result after =>
       ∃ chunk, result = .ok chunk ∧ seen = { after with input := chunk ++ after.input } ∧
         (chunk.isEmpty → seen.input = .empty) ∧ chunk.size ≤ count.toNat) →
+      (∀ seen, outside.Runs input.readBinToEnd seen seen.input { seen with input := .empty }) →
       outside.Ends (next input) before allowed)
     (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (IO.getStdin >>= next) before allowed := by
-  refine .get law rfl fun input acts => rest input fun count seen some => ?_
-  refine .mono (acts law rfl count seen ⟨.ok (seen.input.extract 0 count.toNat),
-    { seen with input := seen.input.extract count.toNat seen.input.size }, ?_⟩) fun
-    | .ok chunk, after, fits => ⟨chunk, rfl, ?_⟩
-  · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
-  · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Decidable.imp_iff_not_or, and_assoc] using fits
+  refine .get law rfl fun input acts => rest input (fun count seen some => ?_) fun seen => ?_
+  · refine .mono (acts law rfl (.part count) seen ⟨.ok (seen.input.extract 0 count.toNat),
+      { seen with input := seen.input.extract count.toNat seen.input.size }, ?_⟩) fun
+      | .ok chunk, after, fits => ⟨chunk, rfl, ?_⟩
+    · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
+    · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Decidable.imp_iff_not_or, and_assoc] using fits
+  · refine .mono (acts law rfl .all seen ⟨.ok seen.input, { seen with input := .empty }, by simp⟩) fun
+      | .ok text, after, fits => ?_
+    simp only [Bool.and_eq_true, beq_iff_eq] at fits
+    exact ⟨by rw [fits.1, fits.2, ByteArray.append_empty], by rw [fits.1, ← fits.2]⟩
 
 theorem Runs.readBinFile {name : String} {content : ByteArray} (found : before.files[name]? = some content)
     (law : Shell.readBinFile ∈ outside.laws := by known) :

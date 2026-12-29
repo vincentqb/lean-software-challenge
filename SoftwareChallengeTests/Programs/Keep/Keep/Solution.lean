@@ -115,7 +115,7 @@ theorem keep_ends (fails : Bool) (descriptor : UInt32) (name : String) (desk : D
     (Desk.desk fails).Ends (keep descriptor) (desk.add name .empty) fun result after =>
       ∃ kept lost left, kept ++ lost ++ left = desk.input ∧ after = (desk.leaving left).add name kept ∧
         (result = .ok () ∧ lost = .empty ∧ left = .empty ∨ fails ∧ ∃ error, result = .error error) := by
-  refine .stdin fun input reads => .bind (middle := fun result after =>
+  refine .stdin fun input reads _ => .bind (middle := fun result after =>
       ∃ kept lost left, kept ++ lost ++ left = desk.input ∧ after = (desk.leaving left).add name kept ∧
         (result = .ok () ∧ lost = .empty ∧ left = .empty ∨ fails ∧ ∃ error, result = .error error))
     (.loop (fun _ seen => ∃ kept left, kept ++ left = desk.input ∧ seen = (desk.leaving left).add name kept)
@@ -150,23 +150,23 @@ theorem keep_ends (fails : Bool) (descriptor : UInt32) (name : String) (desk : D
 
 theorem main_ends (fails : Bool) (name : String) (before : Desk) (plain : isPlain name) :
     (Desk.desk fails).Ends (main [name]) before fun result after =>
-      result = .ok 0 ∧ name ≠ "" ∧ after = (before.leaving .empty).add name before.input ∨
-      result = .ok 1 ∧ ((fails ∨ name = "" ∨ before.own ≠ {}) ∧ after = before.saying (refusal name) ∨
+      result = .ok 0 ∧ before.refuses name = false ∧ after = (before.leaving .empty).add name before.input ∨
+      result = .ok 1 ∧ ((fails ∨ before.refuses name ∨ before.own ≠ {}) ∧ after = before.saying (refusal name) ∨
         fails ∧ ∃ kept lost left, kept ++ lost ++ left = before.input ∧
           after = ((before.leaving left).add name kept).saying (refusal name)) := by
   have refuses (seen : Desk) : (Desk.desk fails).Runs (refuse name) seen 1 (seen.saying (refusal name)) :=
     (Runs.eprint _).then Runs.pure
   simp only [main, plain, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   refine .bind (.call (law := Desk.opens fails) (by known) rfl name ?_) (fun opened after fits => ?_) (by simp)
-  · by_cases closed : name ≠ "" ∧ before.own = {}
+  · by_cases closed : before.refuses name = false ∧ before.own = {}
     · exact ⟨.ok (.ok 0), _, by simp [plain, closed]; rfl⟩
-    · exact ⟨.ok (.error 0), before, by by_cases name = "" <;> simp_all⟩
+    · exact ⟨.ok (.error 0), before, by cases refused : before.refuses name <;> simp_all⟩
   match opened with
   | .error _ =>
     simp only [plain, Bool.true_and, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, or_assoc] at fits
     exact .mono (refuses after) fun _ _ ⟨same, seen⟩ => .inr ⟨same, .inl ⟨fits.1, fits.2 ▸ seen⟩⟩
   | .ok descriptor =>
-    simp only [plain, Bool.true_and, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, bne_iff_ne] at fits
+    simp only [plain, Bool.true_and, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at fits
     let desk : Desk := { before with own := before.own.insert descriptor name }
     have known : desk.own[descriptor]? = some name := Std.ExtTreeMap.getElem?_insert_self
     obtain ⟨⟨named, free⟩, same⟩ := fits
@@ -201,36 +201,36 @@ theorem main_ends (fails : Bool) (name : String) (before : Desk) (plain : isPlai
 theorem main_keeps : healthy.Keeps keeps main := by
   intro args before
   match args with
-  | [] | _ :: _ :: _ => exact .pure (by simp [keeps])
+  | [] | _ :: _ :: _ => exact .pure (by simp)
   | [name] =>
     by_cases plain : isPlain name
     case neg =>
       simp only [main, plain, Bool.not_false, ↓reduceIte]
-      exact .pure (by simp [keeps, plain])
+      exact .pure (by simp)
     exact .mono (main_ends false name before plain) fun _ _ ends => by
       obtain ⟨rfl, named, rfl⟩ | ⟨rfl, why, rfl⟩ := by simpa using ends
-      · simp [keeps, plain, named]
-      · by_cases closed : before.own = {} <;> simp_all [keeps]
+      · simp [plain, named]
+      · by_cases closed : before.own = {} <;> simp_all
 
 theorem main_owns_up : faulty.Keeps ownsUp main := by
   intro args before
   match args with
-  | [] | _ :: _ :: _ => exact .pure (by simp [ownsUp, keeps])
+  | [] | _ :: _ :: _ => exact .pure (by simp)
   | [name] =>
     by_cases plain : isPlain name
     case neg =>
       simp only [main, plain, Bool.not_false, ↓reduceIte]
-      exact .pure (by simp [ownsUp, keeps, plain])
+      exact .pure (by simp)
     exact .mono (main_ends true name before plain) fun _ _ ends => by
       obtain ⟨rfl, named, rfl⟩ | ⟨rfl, ⟨_, rfl⟩ | ⟨_, kept, lost, left, all, rfl⟩⟩ := ends
-      · simp [ownsUp, keeps, plain, named]
-      · simp [ownsUp, plain]
+      · simp [plain, named]
+      · simp [plain]
       · have cut : before.input.extract (kept ++ lost).size before.input.size = left ∧
             before.input.extract 0 kept.size = kept := by
           rw [← all]
           exact ⟨ByteArray.extract_append_eq_right rfl (by simp),
             by rw [ByteArray.append_assoc, ByteArray.extract_append_eq_left rfl]⟩
-        simp only [ownsUp, plain, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq]
+        simp only [plain, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, List.mem_range, beq_iff_eq]
         refine .inr ⟨⟨trivial, rfl⟩, .inr ⟨(kept ++ lost).size, ?_, kept.size, ?_, by rw [cut.1, cut.2]⟩⟩
         · simp [← all]
           omega

@@ -84,33 +84,33 @@ lean_obj_res drain",
   allows
     | n, before, .ok m, after => n == m && after == before
     | _, _, .error _, _ => false
-  samples := [(1, {})]
+  samples _ := [(1, {})]
 
 @[reducible] def keeps : Law Shell where
   call := return fun name => emptyFile name
   allows _ before _ after := after == before
-  samples := [(\"missing\", Shell.busy), (\"name\", Shell.busy)]
+  samples _ := [(\"missing\", Shell.busy), (\"name\", Shell.busy)]
 
 @[reducible] def counts : Law Shell where
   call := return fun (name : String) => return name.length
   allows
     | name, _, .ok n, _ => n == name.length
     | _, _, .error _, _ => false
-  samples := []
+  samples _ := []
 
 @[extern \"drain_leave\"] opaque leave : IO Unit
 
 @[reducible] def leaves : Law Shell where
   call := return fun () => leave
   allows _ before _ after := after == before
-  samples := [((), {}), ((), {})]
+  samples _ := [((), {}), ((), {})]
 
 @[extern \"drain_ruin\"] opaque ruin : IO Unit
 
 @[reducible] def ruins : Law Shell where
   call := return fun () => ruin
   allows _ before _ after := after == before
-  samples := [((), {})]
+  samples _ := [((), {})]
 
 @[extern \"drain_ask\"] opaque ask : IO UInt8
 
@@ -120,7 +120,7 @@ lean_obj_res drain",
     | _, before, .ok byte, after =>
       before.input.isEmpty || before == { after with input := ⟨#[byte]⟩ ++ after.input }
     | _, _, .error _, _ => false
-  samples := [((), Shell.busy), ((), {})]
+  samples _ := [((), Shell.busy), ((), {})]
 
 @[extern \"drain_open\"] opaque opened (more : UInt8) : IO UInt8
 
@@ -131,7 +131,7 @@ lean_obj_res drain",
   allows
     | _, before, .ok usable, after => usable && after == before
     | _, _, .error _, _ => false
-  samples := [((), {})]
+  samples _ := [((), {})]
 
 @[extern \"drain_ready\"] opaque ready : IO Unit
 
@@ -161,21 +161,21 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
         run `lake lint`. [tested]",
       "law counts of disk has no sample, so nothing tests it. Add to its `samples` inputs, each with a state before \
         the call, then run `lake lint`. [tested]",
-      "sample 1 of law crashes of disk ends the process with code 3 and stderr \"\", so what headlines say is false of \
-        the program or untested. Correct what the law calls or opens first, what it allows, the sample, `set`, \
-        `look`, the `default` of `own`, or what runs at start, or import Drain.Outside in Drain.Solution, then run \
-        `lake lint`. [tested]",
-      "sample 2 of law keeps of disk fails: it gives what `allows` refuses, so",
+      "sample 1 of law crashes of disk ends the process with code 3 (137 where all samples together take over 120 s), \
+        so what headlines say is false of the program or untested. Correct what the law calls or opens first, what it \
+        allows, the sample, `set`, `look`, the `default` of `own`, or what runs at start, or import Drain.Outside in \
+        Drain.Solution, then run `lake lint`. [tested]",
+      "sample 2 of law keeps of disk fails: it returns and leaves what `allows` refuses, with stderr \"errors\", so",
       "sample 1 of law leaves of disk fails: the process is in /",
       "sample 2 of law leaves of disk fails: the process is in /",
       ", not where `lake lint` put it, so what headlines say is false of the program or untested.",
       "start of law ruins of disk stops `lake lint`: no such file or directory",
-      "sample 1 of law asks of disk fails: it gives what `allows` refuses, so",
+      "sample 1 of law asks of disk fails: it returns and leaves what `allows` refuses, with",
       "sample 2 of law asks of disk fails: `allows` accepts anything after it, so",
-      "sample 1 of law opens of disk fails: it gives what `allows` refuses, so",
-      "sample 3 of law empties of disk fails: cannot empty the file, so",
+      "sample 1 of law opens of disk fails: it returns and leaves what `allows` refuses, so",
+      "sample 3 of law empties of disk fails: it throws `cannot empty the file` and leaves what `allows` refuses, with",
       "sample 3 of law SoftwareChallenge.Shell.stdin of blind fails: `look` does not see the state that `set` was \
-        given, or `call` changes it before its input, so",
+        given, or `call` changes it before its input, with",
       "hidden computes its laws, so `lake lint` cannot read what they call. Write them as a list of laws, then run \
         `lake lint`. [tested]",
       "main_supposes assumes something of crash by itself, so nothing tests it. Assume it as a `Law` with samples in \
@@ -186,18 +186,18 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
   { name := "tried"
     edits := [declaring "def silent : Promise Shell where
   allows _ _ _ _ := true
-  samples := []
+  samples _ := []
 
-def shrugs : Promise Shell := { silent with samples := [([], {})] }
+def shrugs : Promise Shell := { silent with samples _ := [([], {})] }
 
 def mumbles : Promise Shell where
   allows _ _ code _ := code == 2
-  samples := [([], {})]
-  leaves := [\"more output\", \"one more file\"]
+  samples _ := [([], {})]
+  leaves _ _ := [\"more output\", \"other output\", \"one more file\"]
 
 def denies : Promise Shell where
   allows _ before code after := code == 3 && after == before
-  samples := [([\"-n\", \"name\"], {})]"] ++ [challenge, solution].map fun file => .replace file "theorem main_drains"
+  samples _ := [([\"-n\", \"name\"], {})]"] ++ [challenge, solution].map fun file => .replace file "theorem main_drains"
       "theorem main_silent : disk.Keeps silent main := by
   sorry
 
@@ -215,18 +215,18 @@ def spare (n : Nat) : Nat := sorry
 theorem main_drains"
     says := ["promise silent has no sample, so nothing tests it. Add to its `samples` inputs, each with a state before \
         the call, then run `lake lint`. [tried]",
-      "sample 1 with arguments [] of promise shrugs fails: `allows` accepts [another exit code, more output, more \
-        errors, one more file] too, which `leaves` does not name, so what headlines say is false of the program or \
-        untested. Correct main, or have the owner say in the promise exactly how main ends, or correct the law or the \
-        C that main relies on, then run `lake lint`. [tried]",
+      "sample 1 with arguments [] of promise shrugs fails: `allows` accepts [another exit code, more input, more \
+        output, other output, more errors, one more file] too, which `leaves` does not name, so what headlines say is \
+        false of the program or untested. Correct main, or have the owner say in the promise exactly how main ends, or \
+        correct the law or the C that main relies on, then run `lake lint`. [tried]",
       "sample 1 with arguments [more] of promise shrugs fails: ",
-      "sample 1 with arguments [] of promise mumbles fails: `allows` accepts [more errors] too, ",
+      "sample 1 with arguments [] of promise mumbles fails: `allows` accepts [more input, more errors] too, ",
       "sample 1 with arguments [-n, name] of promise denies fails: it ends with code 2 and leaves what `allows` \
         refuses, so",
       "sample 1 with arguments [name] of promise denies fails: it ends with code 1 and",
       "sample 1 with arguments [-n, name, more] of promise denies fails: it ends with code 2 and",
       "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 2 samples\n",
-      "\n  promise drains holds at 9 of 9 samples\n", "\nNot run by main: [spare]\n", "Errors: 8\n"] },
+      "\n  promise drains holds at 12 of 12 samples\n", "\nNot run by main: [spare]\n", "Errors: 8\n"] },
   { name := "plain"
     edits := [.write "Drain/Solution/Swapped.lean" "module
 
@@ -358,7 +358,8 @@ def cost (n : Nat) : Nat := if n = 0 then 0 else sorry
       "Pending: 7\n", "\nDone: 2 of 8\n"] },
   { name := "law-not-in-the-outside"
     edits := [.replace outside "shellAnd [empties]" "shellAnd []"]
-    says := ["the `Outside` has no such law. Have the owner add it to its `laws`"] },
+    says := ["this `Outside` has no such law. Name the `Outside` where the goal shows `?`, or have the owner add the \
+      law"] },
   { name := "program-does-not-link"
     edits := [.replace "lakefile.lean" "root := `Drain.Solution" "root := `Drain.Solution\n  moreLinkArgs := \
       #[\"-lnowhere\"]"]
@@ -435,7 +436,7 @@ public def gradeRun (context : Context) : Check Unit := do
   for args in [#["commit", "-q", "-a", "-m", "header"], #["checkout", "-q", "candidate"]] do discard <| gitIn repo args
   discard <| step dir grade 1 ["refused: this commit differs from base in\npackage/Drain/empty.h\nwhile"]
   discard <| gitIn repo #["merge", "-q", "base"]
-  discard <| step dir grade 1 ["sample 1 of law empties of disk fails: it gives what `allows` refuses",
+  discard <| step dir grade 1 ["sample 1 of law empties of disk fails: it returns and leaves what `allows` refuses",
     "refused: `lake lint` fails, as printed above. Fix each problem as it says, commit, then run `lake run grade \
       base`."]
 

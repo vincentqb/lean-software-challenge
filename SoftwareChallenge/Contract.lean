@@ -32,14 +32,15 @@ structure Accepted (package : Package Seen) : Prop where
   tested : Outside.Passes package.outside.checks
   tried : Outside.Passes (package.outside.trials package.promise package.program)
 
-structure Assumed (package : Package Seen) (see : World → Seen) : Prop where
+structure Trusted (package : Package Seen) (see : World → Option Seen) (args : List String) (world : World)
+    (ended : Ended) : Prop where
   lawsHoldBeyondSamples : package.Accepted → package.outside.Holds see
-  programEnds : ∀ args world, package.ends args world ≠ none
-  nothingPanics : ∀ args world ended, package.ends args world = some ended → ended.panicked = false
-  nothingElseWrites : ∀ args world ended, package.ends args world = some ended → ended.disturbed = false
-  noOtherCodeRuns : package.Accepted → ∀ args world ended code after,
-    package.ends args world = some ended → ended.panicked = false → ended.disturbed = false →
-      run (package.main args) world = (.ok code, after) → ended.code = code % 256 ∧ ended.after = after
+  programEnds : package.ends args world = some ended
+  nothingPanics : ended.panicked = false
+  nothingElseWrites : ended.disturbed = false
+  noOtherCodeRuns : package.Accepted → package.ends args world = some ended → ended.panicked = false →
+    ended.disturbed = false → ∀ code after, run (package.main args) world = (.ok code, after) →
+      ended.code = code % 256 ∧ ended.after = after
 
 end Package
 

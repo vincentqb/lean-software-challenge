@@ -13,7 +13,9 @@ def main : List String → IO UInt32
     if name.contains '/' then return 2
     try
       let content ← IO.FS.readBinFile name
-      (← IO.getStdout).write content
+      let output ← IO.getStdout
+      output.write content
+      output.flush
       emptyFile name
       return 0
     catch _ =>
@@ -24,12 +26,12 @@ def main : List String → IO UInt32
 theorem main_drains : disk.Keeps drains main := by
   intro args before
   match args with
-  | [] | _ :: _ :: _ => exact .pure (by simp [drains])
+  | [] | _ :: _ :: _ => exact .pure (by simp)
   | [name] =>
     unfold main
     by_cases folder : name.contains '/'
     · simp only [folder, ↓reduceIte]
-      exact .pure (by simp_all [drains])
+      exact .pure (by simp_all)
     simp only [folder, Bool.false_eq_true, ↓reduceIte]
     match found : before.files[name]? with
     | some content =>
@@ -39,7 +41,7 @@ theorem main_drains : disk.Keeps drains main := by
           ⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩) fun
           | .ok (), _, fits => by simp_all
       exact Runs.then (Runs.catch (Runs.then (Runs.readBinFile found) (Ends.stdout fun _ puts =>
-        (puts (.bytes content) before).then ((clears _).then Runs.pure)))) (.pure (by simp_all [drains]))
+        (puts (.bytes content) before).then ((puts .flush _).then ((clears _).then Runs.pure))))) (.pure (by simp_all))
     | none =>
       exact Runs.then (Fails.catch (Fails.then (Fails.readBinFile found (by simpa using folder)))
-        fun _ => (Runs.eprintln _).then Runs.pure) (.pure (by simp_all [drains, toString]))
+        fun _ => (Runs.eprintln _).then Runs.pure) (.pure (by simp_all [toString]))
