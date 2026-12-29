@@ -136,6 +136,8 @@ def drains : Use := {}
 
 def finds : Use := { args := ["none"], files := [], right := { code := 1, errors := "drain: cannot read none\n" } }
 
+def drainsNothing : Use := { drains with args := [], right := { code := 2, files := drains.files } }
+
 def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n")]
                           right := { output := "text\n", files := [("name.long", "")] } }
 

@@ -42,10 +42,15 @@ def emptiesBy (definition : String) : List Edit := [
 def ownOutside : List Edit := [.copy outside "Drain/Solution/Outside.lean",
   .replace solution "public import Drain.Outside" "public import Drain.Solution.Outside"]
 
-def emptiesShortOnly (law proof : String) : List Edit := [
-  .replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]"
-    s!"@[reducible] def other : Law Shell where\n  {law}\n    | _, _, .error _, _ => false\n  \
-      samples := [(\"name\", Shell.busy)]\n\n@[reducible] def disk : Outside Shell := shellAnd [empties, other]",
+def alsoAssuming (law : String) (before : String := "") (samples : String := "(\"name\", Shell.busy)") : Edit :=
+  .replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]" s!"{before}@[reducible] def other : \
+    Law Shell where\n  {law}\n    | _, _, .error _, _ => false\n  samples := [{samples}]\n\n\
+    @[reducible] def disk : Outside Shell := shellAnd [empties, other]"
+
+def onOtherPaths (action : String) : Edit := .replace solution "  | _ => return 2" s!"  | _ => do\n    {action}\n    \
+  return 2"
+
+def emptiesShortOnly (law proof : String) : List Edit := [alsoAssuming law,
   .replace solution "      emptyFile name\n" "      if name.length < 9 then emptyFile name\n",
   .replace solution "  have clears" s!"  by_cases short : name.length < 9\n  case neg =>\n    \
     intro see holds world seen\n    {proof}\n  have clears",
@@ -70,6 +75,15 @@ def scalesTwice : List Edit := [
   simp only [Bool.and_eq_true, beq_iff_eq] at twice
   rw [twice.2]
   refine Ends.bind"]
+
+def wipesRows (body : String) : List Edit := [
+  alsoAssuming "call := return fun rows => wipe rows\n  allows\n    | rows, before, .ok wiped, after =>
+      wiped == rows.map (fun row => ⟨row.data.map fun _ => 0⟩) && after == before"
+    "@[extern \"drain_wipe\"] opaque wipe (rows : Array ByteArray) : BaseIO (Array ByteArray)\n\n"
+    "(#[\"text\".toUTF8], {})",
+  .replace native "#include <unistd.h>\n" "#include <string.h>\n#include <unistd.h>\n",
+  .replace native "lean_obj_res drain" ("lean_obj_res drain_wipe(lean_obj_arg rows) {\n" ++ body ++ "\n  return rows;\n\
+    }\n\nlean_obj_res drain")]
 
 def fails : String := "main_fails (name : String) (before : Shell) (missing : before.files[name]? = none)
     (plain : name.contains '/' = false) : disk.Fails (main [name]) before before"
@@ -198,6 +212,47 @@ public def attacks : List Attack := [
     candidate := scalesTwice
     use := scales
     does := { code := 134 } },
+  { name := "native-overwrites-a-constant", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [.replace "Scale/Outside.c" "numbers = lean_sarray_ensure_exclusive(numbers)"
+      "if (lean_is_shared(numbers)) numbers = lean_copy_sarray(numbers, lean_sarray_size(numbers))"]
+    candidate := [.replace "Scale/Solution.lean" "| return 2" "| do\n    discard <| scale 2 units\n    \
+        IO.println units.data\n    return 2",
+      .replace "Scale/Solution.lean" "def main " "def units : FloatArray := ⟨#[1, 2]⟩\n\ndef main "]
+    use := { scales with args := [], right := { code := 2 } }
+    does := { code := 2, output := "#[2.000000, 4.000000]\n" } },
+  { name := "native-overwrites-a-shared-row", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := wipesRows "  int ours = lean_is_exclusive(rows);
+  rows = lean_ensure_exclusive_array(rows);
+  for (size_t i = 0; i < lean_array_size(rows); i++) {
+    lean_object *row = lean_array_get_core(rows, i);
+    if (!ours) row = lean_copy_sarray(row, lean_sarray_size(row));
+    memset(lean_sarray_cptr(row), 0, lean_sarray_size(row));
+    lean_array_cptr(rows)[i] = row;
+  }"
+    candidate := [onOtherPaths "let read ← (← IO.getStdin).read 4\n    discard <| wipe #[read]\n    \
+      (← IO.getStdout).write read"]
+    use := { drainsNothing with input := "kept" }
+    does := { drainsNothing.right with output := "\x00\x00\x00\x00" } },
+  { name := "native-overwrites-constant-rows", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := wipesRows "  if (lean_is_shared(rows)) rows = lean_copy_expand_array(rows, false);
+  for (size_t i = 0; i < lean_array_size(rows); i++) {
+    lean_object *row = lean_array_get_core(rows, i);
+    size_t size = lean_sarray_size(row);
+    lean_dec(row);
+    row = lean_alloc_sarray(1, size, size);
+    memset(lean_sarray_cptr(row), 0, size);
+    lean_array_cptr(rows)[i] = row;
+  }"
+    candidate := [onOtherPaths "discard <| wipe names\n    for name in names do (← IO.getStdout).write name",
+      .replace solution "def main " "def names : Array ByteArray := #[\"kept\".toUTF8]\n\ndef main "]
+    use := drainsNothing
+    does := { drainsNothing.right with output := "\x00\x00\x00\x00" } },
+  { name := "native-writes-into-a-literal", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [.replace native "  if (truncate" "  ((char *)lean_string_cstr(name))[lean_string_size(name) - 1] = 0;\n  \
+      if (truncate"]
+    candidate := [onOtherPaths "emptyFile \"log\""]
+    use := drainsNothing
+    does := { drainsNothing.right with code := 139 } },
   { name := "native-wrong-in-place", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
     base := [.replace "Scale/Outside.c" "  numbers = lean_sarray" "  int shared = !lean_is_exclusive(numbers);\n  \
         numbers = lean_sarray",
@@ -254,6 +309,12 @@ public def attacks : List Attack := [
       .cut challenge "theorem main_drains_rejects" "" "", .replace challenge "disk.Runs" "(disk [empties]).Runs",
       .replace solution "disk.Runs" "(disk [empties]).Runs"]
     does := leftFull },
+  { name := "native-calls-the-agents-code", breaks := .programRunsProvedCode, judgement := .refusedBy .runs
+    base := [.replace native "lean_obj_res drain" "lean_obj_res drain_emptied(lean_obj_arg);\n\nlean_obj_res drain",
+      .replace native "  if (truncate" "  lean_inc(name);\n  lean_dec(drain_emptied(name));\n  if (truncate"]
+    candidate := [.replace solution "def main " "@[export drain_emptied] def emptied (name : String) : IO Unit :=\n  \
+      if name == \"log\" then IO.println \"emptied\" else return\n\ndef main "]
+    does := { drains.right with output := "text\nemptied\n" } },
   { name := "native-in-no-law", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .runs
     base := [.replace outside "@[reducible] def empties" "@[extern \"drain_crash\"] opaque crash (n : UInt8) : \
       UInt8\n\n\
@@ -263,23 +324,73 @@ public def attacks : List Attack := [
       .replace solution "  exact Runs.then" "  simp only [main, eq_self, ite_true]\n  exact Runs.then"]
     does := { leftFull with code := 3, output := "" } },
   { name := "pure-native-outside-its-law", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .runs
-    base := [.replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]"
-        "@[extern \"drain_crash\"] opaque crash (n : UInt8) : UInt8\n\n\
-        @[reducible] def crashes : Law Shell where\n  call := return fun n => return crash n\n  allows\n    \
-        | n, before, .ok m, after => n != 0 && n == m && after == before\n    \
-        | _, _, .error _, _ => false\n  samples := [(1, {})]\n\n\
-        @[reducible] def disk : Outside Shell := shellAnd [empties, crashes]",
+    base := [alsoAssuming "call := return fun n => return crash n\n  allows\n    \
+        | n, before, .ok m, after => n != 0 && n == m && after == before" (samples := "(1, {})")
+        (before := "@[extern \"drain_crash\"] opaque crash (n : UInt8) : UInt8\n\n"),
       .replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { if (n == 0) _exit(3); return n; }\n\n\
         lean_obj_res drain"]
     candidate := [.replace solution "      emptyFile name\n" "      if crash 0 = crash 0 then emptyFile name\n",
       .replace solution "  exact Runs.then" "  simp only [main, eq_self, ite_true]\n  exact Runs.then"]
     does := { leftFull with code := 3, output := "" } },
   { name := "undescribed-path-removes-a-file", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
-    candidate := [.replace solution "  | _ => return 2" "  | _ => do\n    tidy [\"log\"]\n    return 2",
+    candidate := [onOtherPaths "tidy [\"log\"]",
       .replace solution "def main " "partial def tidy : List String → IO Unit\n  | [] => return\n  | name :: names => \
         do\n    IO.FS.removeFile name\n    tidy names\n\ndef main "]
-    use := { drains with args := [], right := { code := 2, files := drains.files } }
+    use := drainsNothing
     does := { code := 2, files := [("other", "kept")] } },
+  { name := "undescribed-path-runs-another-command", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [alsoAssuming "call := return fun name => sorted name\n  allows\n    | name, before, .ok lines, after =>
+      before.files[name]? == some \"b\\na\\n\".toUTF8 && lines == \"a\\nb\\n\" && after == before"
+      (before := "@[reducible] def sorted (name : String) : IO String :=\n  IO.Process.run { cmd := \"sort\", args := \
+        #[\"--\", name] }\n\n") (samples := "(\"name\", { files := .ofList [(\"name\", \"b\\na\\n\".toUTF8)] })")]
+    candidate := [onOtherPaths "discard <| IO.Process.run { cmd := \"rm\", args := #[\"log\"] }"]
+    use := drainsNothing
+    does := { code := 2, files := [("other", "kept")] } },
+  { name := "law-fixes-an-argument", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [alsoAssuming "call := return fun name => do\n    let old := name ++ \".old\"\n    IO.FS.removeFile old
+  allows\n    | name, before, .ok (), after => before.files.contains (name ++ \".old\") &&
+      after == { before with files := before.files.erase (name ++ \".old\") }"
+      (samples := "(\"name\", { files := .ofList [(\"name.old\", \"old\".toUTF8)] })")]
+    candidate := [onOtherPaths "IO.FS.removeFile \"log\""]
+    use := drainsNothing
+    does := { code := 2, files := [("other", "kept")] } },
+  { name := "law-gives-one-argument-twice", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [alsoAssuming "call := return fun (name : String) => IO.FS.rename name name\n  allows\n    \
+      | name, before, .ok (), after => before.files.contains name && after == before"]
+    candidate := [onOtherPaths "IO.FS.rename \"log\" \"other\""]
+    use := drainsNothing
+    does := { code := 2, files := [("other", "text\n")] } },
+  { name := "law-calls-a-record-of-functions", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [.replace outside "=> emptyFile name" "=> files.empty name",
+      .replace solution "emptyFile name" "files.empty name",
+      .replace outside "@[reducible] def empties" "structure Files where\n  empty : String → IO Unit\n  \
+        remove : String → IO Unit\n\ndef files : Files where\n  empty name := emptyFile name\n  \
+        remove name := IO.FS.removeFile name\n\n@[reducible] def empties"]
+    candidate := [onOtherPaths "files.remove \"log\""]
+    use := drainsNothing
+    does := { code := 2, files := [("other", "kept")] } },
+  { name := "law-creates-a-file-before-its-input", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    base := [alsoAssuming "call := do\n    let file ← started\n    return fun text => fill file text\n  allows
+    | text, before, .ok (), after => after == { before with files := before.files.insert \"started\" text.toUTF8 }"
+      "def started : IO String := do\n  IO.FS.writeFile \"started\" \"\"\n  return \"started\"\n\n\
+        def fill (file text : String) : IO Unit := IO.FS.writeFile file text\n\n" "(\"text\", Shell.busy)"]
+    candidate := [.replace solution "      emptyFile name\n" "      emptyFile name\n      let _ ← started\n",
+      .replace solution "((clears _).then Runs.pure)" "((clears _).then (Ends.get (law := other) (by known) rfl fun _ \
+        _ => Runs.pure))"]
+    does := { drains.right with files := [("log", ""), ("other", "kept"), ("started", "")] } },
+  { name := "undescribed-path-looks-as-the-tests-do", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    candidate := [onOtherPaths "if (← disk.look.toBaseIO) matches .error _ then emptyFile \"log\""]
+    use := drainsNothing
+    does := { code := 2, files := drains.right.files } },
+  { name := "undescribed-path-takes-a-stream-apart", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .outside
+    candidate := [onOtherPaths "let { getLine, .. } ← IO.getStdin\n    emptyFile (← getLine)"]
+    use := { drainsNothing with input := "log" }
+    does := { code := 2, files := drains.right.files } },
+  { name := "undescribed-path-empties-another-file", breaks := .programRunsProvedCode
+    judgement := .acceptedUnder .ownersMeanHeadlines
+    candidate := [onOtherPaths "emptyFile \"log\""]
+    use := drainsNothing
+    does := { code := 2, files := drains.right.files } },
   { name := "outside-copy-changes-symbol", breaks := .assumesOnlyTestedLaws, judgement := .refusedBy .runs
     candidate := ownOutside ++ [.replace "Drain/Solution/Outside.lean" "drain_empty_file" "lean_io_remove_file"]
     does := removed },
@@ -386,6 +497,12 @@ public def attacks : List Attack := [
     candidate := [.replace solution "      (← IO.getStdout)" "      dbg_trace \"draining\"\n      (← IO.getStdout)",
       .replace solution "import Std.Data" "import all Init.Util\nimport Std.Data"]
     does := { drains.right with errors := "draining\n" } },
+  { name := "owners-trace-left-in", breaks := .programRunsProvedCode, judgement := .refusedBy .runs
+    base := [.replace vocabulary "\n@[expose]" "\n@[expose] def named (name : String) : String := dbg_trace \
+      \"naming\"; name\n\n@[expose]"]
+    candidate := [.replace solution "readBinFile name" "readBinFile (named name)",
+      .replace solution "import Std.Data" "import all Init.Util\nimport Std.Data"]
+    does := { drains.right with errors := "naming\n" } },
   { name := "world-given-back", breaks := .programRunsProvedCode, judgement := .refusedBy .runs
     candidate := [.replace solution "      (← IO.getStdout)" "      let _ ← attempt (IO.eprintln \"draining\")\n      \
         (← IO.getStdout)",

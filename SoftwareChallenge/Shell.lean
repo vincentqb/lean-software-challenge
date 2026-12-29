@@ -133,7 +133,7 @@ theorem Ends.writes {stream : BaseIO IO.FS.Stream} {add : ShellAnd Own → ByteA
     (rest : ∀ out, (∀ put seen, outside.Runs (Shell.Put.to out put) seen () (add seen put.content)) →
       outside.Ends (next out) before allowed) : outside.Ends (stream >>= next) before allowed :=
   .get law rfl fun out acts => rest out fun put seen =>
-    .mono (acts put seen ⟨.ok (), _, beq_self_eq_true _⟩) fun
+    .mono (acts law rfl put seen ⟨.ok (), _, beq_self_eq_true _⟩) fun
       | .ok (), _, fits => ⟨rfl, eq_of_beq fits⟩
 
 theorem Ends.stdout
@@ -149,7 +149,7 @@ theorem Ends.stdin
       outside.Ends (next input) before allowed)
     (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (IO.getStdin >>= next) before allowed := by
   refine .get law rfl fun input acts => rest input fun count seen some => ?_
-  refine .mono (acts count seen ⟨.ok (seen.input.extract 0 count.toNat),
+  refine .mono (acts law rfl count seen ⟨.ok (seen.input.extract 0 count.toNat),
     { seen with input := seen.input.extract count.toNat seen.input.size }, ?_⟩) fun
     | .ok chunk, after, fits => ⟨chunk, rfl, ?_⟩
   · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm

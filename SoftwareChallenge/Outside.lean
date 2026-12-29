@@ -30,11 +30,9 @@ structure Law.Holds (law : Law Seen) (see : World → Seen) : Prop where
     ∀ input world, (∃ result after, law.allows input (see world) result after) →
       law.allows input (see world) (run (act input) world).1 (see (run (act input) world).2)
 
-unsafe def sharesAll (one other : α) : Bool :=
+def isSame (one other : α) : Bool := unsafe
   let (one, other) := ShareCommon.shareCommon' (one, other)
   ptrEq one other
-
-@[implemented_by sharesAll] opaque isSame (one other : α) : Bool
 
 structure Outside (Seen : Type) where
   [same : BEq Seen]
@@ -46,26 +44,34 @@ namespace Outside
 
 @[reducible] def starts (outside : Outside Seen) : List Seen := outside.laws.flatMap fun law => law.samples.map (·.2)
 
+def judge (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) (act : law.Input → IO law.Output)
+    (input : law.Input) : IO Unit := do
+  outside.set sample.2
+  let _ ← law.call
+  let result ← (act input).toBaseIO
+  let after ← outside.look
+  unless law.allows sample.1 sample.2 result after do
+    let _ ← MonadExcept.ofExcept result
+    throw (.userError "it gives what the law does not allow")
+  unless outside.starts.any (!law.allows sample.1 sample.2 result ·) do
+    throw (.userError "the law allows after it every state in which a sample starts (`shellAnd` has many)")
+
 def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) : IO Unit := do
   let _ := outside.same
   let act ← law.call
   outside.set sample.2
-  unless (← outside.look) == sample.2 do throw (.userError "`look` does not see the state that `set` was given")
-  let judge := fun input => do
-    outside.set sample.2
-    let _ ← law.call
-    let result ← (act input).toBaseIO
-    let after ← outside.look
-    unless law.allows sample.1 sample.2 result after do
-      let _ ← MonadExcept.ofExcept result
-      throw (.userError "it gives what the law does not allow")
-    unless outside.starts.any (!law.allows sample.1 sample.2 result ·) do
-      throw (.userError "the law allows after it every state that a sample starts in")
-  let input ← Runtime.deepCopy sample.1
+  let _ ← law.call
+  unless (← outside.look) == sample.2 do
+    throw (.userError "`look` does not see the state that `set` was given, or `call` changes it before its input")
+  let (judge, new) := (outside.judge law sample act, Runtime.deepCopy sample.1)
+  let (input, other, last) := (← new, ← new, ← new)
+  judge sample.1
+  judge (ShareCommon.shareCommon' sample.1)
+  let now ← new
   judge input
-  let kept := fun value => return isSame (← Runtime.deepCopy value) (← Runtime.deepCopy sample.1)
-  unless (← kept input) == (← kept sample.1) do throw (.userError "it changes an input that Lean still uses")
-  judge (← Runtime.deepCopy input)
+  unless isSame (input, now) (other, other) == isSame (last, last) (other, other) do
+    throw (.userError "it changes or frees an input that Lean still uses")
+  judge last
 
 def checks (outside : Outside Seen) : List (List (IO Unit)) :=
   outside.laws.map fun law => law.samples.map (outside.agrees law)
@@ -174,13 +180,17 @@ theorem Ends.loop {body : β → IO (ForInStep β)} (invariant : β → Seen →
 
 theorem Ends.get {law : Law Seen} (known : law ∈ outside.laws) {get : IO γ} {act : γ → law.Input → IO law.Output}
     (same : law.call = get >>= fun value => Pure.pure (act value)) {next : γ → IO β}
-    (rest : ∀ value, (∀ input seen, (∃ result after, law.allows input seen result after) →
+    (rest : ∀ value, (∀ {law : Law Seen} {act : γ → law.Input → IO law.Output}, law ∈ outside.laws →
+      law.call = (get >>= fun value => Pure.pure (act value)) → ∀ input seen,
+      (∃ result after, law.allows input seen result after) →
       outside.Ends (act value input) seen fun result after => law.allows input seen result after) →
       outside.Ends (next value) before allowed) : outside.Ends (get >>= next) before allowed := by
-  have found : ∀ see, outside.Holds see → ∀ start, ∃ value world, run get start = (.ok value, world) ∧
+  have found : ∀ {law : Law Seen} {act : γ → law.Input → IO law.Output}, law ∈ outside.laws →
+      law.call = (get >>= fun value => Pure.pure (act value)) → ∀ see, outside.Holds see → ∀ start,
+      ∃ value world, run get start = (.ok value, world) ∧
       see world = see start ∧ ∀ input world, (∃ result after, law.allows input (see world) result after) →
         law.allows input (see world) (run (act value input) world).1 (see (run (act value input) world).2) := by
-    intro see holds start
+    intro law act known same see holds start
     obtain ⟨found, world, got, seen, acts⟩ := (holds law known).acts start
     rw [same, run_bind] at got
     match e : run get start with
@@ -191,10 +201,10 @@ theorem Ends.get {law : Law Seen} (known : law ∈ outside.laws) {get : IO γ} {
       exact ⟨value, middle, rfl, seen, acts⟩
     | (.error error, middle) => rw [e] at got; simp at got
   intro see holds start seen
-  obtain ⟨value, world, got, same, _⟩ := found see holds start
+  obtain ⟨value, world, got, kept, _⟩ := found known same see holds start
   rw [run_bind, got]
-  refine rest value (fun input now possible see holds world seen => ?_) see holds world (same.trans seen)
-  obtain ⟨other, _, again, _, acts⟩ := found see holds start
+  refine rest value (fun known same input now possible see holds world seen => ?_) see holds world (kept.trans seen)
+  obtain ⟨other, _, again, _, acts⟩ := found known same see holds start
   cases (Prod.mk.inj (got.symm.trans again)).1
   subst seen
   exact acts input world possible
@@ -204,7 +214,7 @@ theorem Ends.call {law : Law Seen} {act : law.Input → IO law.Output} (known : 
     (possible : ∃ result after, law.allows input before result after) :
     outside.Ends (act input) before fun result after => law.allows input before result after :=
   Ends.get (get := Pure.pure ()) known (act := fun _ => act) same (next := fun _ => act input)
-    fun _ acts => acts input before possible
+    fun _ acts => acts (act := fun _ => act) known same input before possible
 
 theorem Runs.pure {value : α} : outside.Runs (pure value) before value before := Ends.pure ⟨rfl, rfl⟩
 
