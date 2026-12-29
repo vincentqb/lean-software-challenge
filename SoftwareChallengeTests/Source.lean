@@ -1,10 +1,12 @@
 module
 
 public import SoftwareChallengeTests.Basic
+import SoftwareChallenge.Contract
+import SoftwareChallengeTests.Attacks
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 1009
+def lineBudget : Nat := 955
 
 def proseBudget : Nat := 19
 
@@ -43,9 +45,34 @@ public def importsRun (context : Context) : Check Unit := do
     unless shaken.code == 0 do
       throw s!"some imports are unused or missing:\n{shaken.output}Change them as printed, then run `lake test`"
 
+def printedBy (context : Context) (name text : String) : Check String := do
+  let file := context.dir s!"{name}.lean"
+  IO.FS.writeFile file text
+  return (← lakeIn context.lsc #["env", "lean", file.toString]).output
+
+public def contractRun (context : Context) : Check Unit := do
+  let config := context.dir "contract.json"
+  IO.FS.writeFile config "{\"challenge_module\": \"SoftwareChallenge.Challenge\", \"solution_module\": \
+    \"SoftwareChallenge.Solution\", \"theorem_names\": [\"SoftwareChallenge.accepted_program_keeps_its_promise\"], \
+    \"definition_names\": [], \"permitted_axioms\": [\"propext\", \"Classical.choice\", \"Quot.sound\"]}"
+  discard <| step context.lsc #["comparator", "--config", config.toString] 0 ["Your solution is okay!"]
+  let printed ← printedBy context "Contract" "import Lean
+import SoftwareChallenge.Contract
+
+run_meta
+  for parts in [``SoftwareChallenge.Package.Accepted, ``SoftwareChallenge.Package.Assumed] do
+    for part in Lean.getStructureFields (← Lean.getEnv) parts do IO.println (parts ++ part)
+"
+  let broken := attacks.map fun attack => match attack.judgement with
+    | .refused condition _ => toString condition
+    | .accepted assumption => toString assumption
+  let unbroken := ((printed.splitOn "\n").filter (!·.isEmpty)).filter (!broken.contains ·)
+  unless unbroken == [toString ``SoftwareChallenge.Package.Assumed.nothingElseWrites] do
+    throw s!"no attack breaks {unbroken}. For each, add an attack that does harm without it, or delete it, then run \
+      `lake test`"
+
 public def attributesRun (context : Context) : Check Unit := do
-  let file := context.dir "Attributes.lean"
-  IO.FS.writeFile file "import Lean
+  let printed ← printedBy context "Attributes" "import Lean
 
 run_meta
   let env ← Lean.getEnv
@@ -56,9 +83,8 @@ run_meta
   let known := ["always_inline", "builtin_init", "cpass", "csimp", "export", "extern", "implemented_by", "init",
     "inline", "inline_if_reduce", "macro_inline", "never_extract", "noinline", "nospecialize", "specialize",
     "tagged_return", "unbox", "weak_specialize"]
-  let ran ← lakeIn context.lsc #["env", "lean", file.toString]
-  unless ran.printed == s!"{known}\n" do
-    throw s!"the attributes of Lean's compiler are no longer {known}:\n{ran.output}For each new one that lets a \
+  unless printed == s!"{known}\n" do
+    throw s!"the attributes of Lean's compiler are no longer {known}:\n{printed}For each new one that lets a \
       program run other code than it proves, add a condition to `swapOf` and an attack, then run `lake test`"
 
 public structure Mutant where

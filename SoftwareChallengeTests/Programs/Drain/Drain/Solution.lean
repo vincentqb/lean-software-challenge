@@ -9,7 +9,8 @@ public section
 open SoftwareChallenge Outside
 
 def main : List String → IO UInt32
-  | [name] =>
+  | [name] => do
+    if name.contains '/' then return 2
     try
       let content ← IO.FS.readBinFile name
       (← IO.getStdout).write content
@@ -20,20 +21,25 @@ def main : List String → IO UInt32
       return 1
   | _ => return 2
 
-theorem main_drains (name : String) (content : ByteArray) (before : Shell)
-    (found : before.files[name]? = some content) :
-    disk.Runs (main [name]) before 0
-      { before with output := before.output ++ content, files := before.files.insert name .empty } := by
-  have clears (output : ByteArray) : disk.Runs (emptyFile name) { before with output } ()
-      { before with output, files := before.files.insert name .empty } :=
-    .mono (.call (law := empties) (by known) rfl name
-      ⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩) fun
-      | .ok (), _, fits => by simp_all
-  exact Runs.then (Runs.catch (Runs.then (Runs.readBinFile found) (Ends.stdout fun _ puts =>
-    (puts (.bytes content) before).then ((clears _).then Runs.pure)))) Runs.pure
-
-theorem main_refuses (name : String) (before : Shell) (missing : before.files[name]? = none)
-    (plain : name.contains '/' = false) :
-    disk.Runs (main [name]) before 1 { before with errors := before.errors ++ (refusal name ++ "\n").toUTF8 } :=
-  Runs.then (Fails.catch (Fails.then (Fails.readBinFile missing plain))
-    fun _ => (Runs.eprintln _).then Runs.pure) Runs.pure
+theorem main_drains : disk.Keeps drains main := by
+  intro args before
+  match args with
+  | [] | _ :: _ :: _ => exact .pure (by simp [drains])
+  | [name] =>
+    unfold main
+    by_cases folder : name.contains '/'
+    · simp only [folder, ↓reduceIte]
+      exact .pure (by simp_all [drains])
+    simp only [folder, Bool.false_eq_true, ↓reduceIte]
+    match found : before.files[name]? with
+    | some content =>
+      have clears (output : ByteArray) : disk.Runs (emptyFile name) { before with output } ()
+          { before with output, files := before.files.insert name .empty } :=
+        .mono (.call (law := empties) (by known) rfl name
+          ⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩) fun
+          | .ok (), _, fits => by simp_all
+      exact Runs.then (Runs.catch (Runs.then (Runs.readBinFile found) (Ends.stdout fun _ puts =>
+        (puts (.bytes content) before).then ((clears _).then Runs.pure)))) (.pure (by simp_all [drains]))
+    | none =>
+      exact Runs.then (Fails.catch (Fails.then (Fails.readBinFile found (by simpa using folder)))
+        fun _ => (Runs.eprintln _).then Runs.pure) (.pure (by simp_all [drains, toString]))

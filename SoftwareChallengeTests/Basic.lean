@@ -15,13 +15,13 @@ def childEnv : Array (String × Option String) :=
   #["LEAN_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
 
 def runIn (dir : System.FilePath) (cmd : String) (args : Array String) (env : Array (String × Option String) := #[])
-    (input : String := "") : IO Ran := do
-  let out ← IO.Process.output { cmd := "sh", args := #["-c", "ulimit -c 0; exec \"$0\" \"$@\"", cmd] ++ args
+    (input limits : String := "") : IO Ran := do
+  let out ← IO.Process.output { cmd := "sh", args := #["-c", s!"ulimit -c 0; {limits}exec \"$0\" \"$@\"", cmd] ++ args
                                 cwd := dir, env := childEnv ++ env } input
   return { code := out.exitCode, printed := out.stdout, errors := out.stderr }
 
 def lakeIn (dir : System.FilePath) (args : Array String) (env : Array (String × Option String) := #[]) : IO Ran := do
-  runIn dir "timeout" (#["300", (← IO.getEnv "LAKE").getD "lake"] ++ args) env
+  runIn dir "timeout" (#["400", (← IO.getEnv "LAKE").getD "lake"] ++ args) env
 
 def library : Array String := #["build", "SoftwareChallenge:static", "software_challenge_lint"]
 
@@ -111,6 +111,7 @@ structure Use where
   args : List String := ["log"]
   input : String := ""
   files : List (String × String) := [("log", "text\n"), ("other", "kept")]
+  full : Bool := false
   right : Did := { output := "text\n", files := [("log", ""), ("other", "kept")] }
   deriving BEq
 
@@ -118,6 +119,7 @@ def Use.run (use : Use) (dir : System.FilePath) (seconds : String := "60") : IO 
   for (name, text) in use.files do IO.FS.writeFile (home / name) text
   let program := (dir / ".lake" / "build" / "bin" / use.program.toLower).toString
   let ran ← runIn home "timeout" (#["-sKILL", seconds, program] ++ use.args) #[("LEAN_BACKTRACE", some "0")] use.input
+    (if use.full then "trap '' XFSZ; ulimit -f 0; " else "")
   let files ← (← home.readDir).mapM fun file => return (file.fileName, ← IO.FS.readFile file.path)
   return { code := ran.code, output := ran.printed, errors := if ran.code < 124 then ran.errors else ""
            files := (files.qsort fun one other => one.1 < other.1).toList }
@@ -136,6 +138,9 @@ def drains : Use := {}
 
 def finds : Use := { args := ["none"], files := [], right := { code := 1, errors := "drain: cannot read none\n" } }
 
+def drainsOther : Use := { drains with
+  args := ["other"], right := { output := "kept", files := [("log", "text\n"), ("other", "")] } }
+
 def drainsNothing : Use := { drains with args := [], right := { code := 2, files := drains.files } }
 
 def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n")]
@@ -144,11 +149,14 @@ def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n
 def keeps : Use := { program := "Keep", input := "kept text"
                      right := { files := [("log", "text\nkept text"), ("other", "kept")] } }
 
-def ownsUp : Use := { program := "Keep", args := ["/dev/full"], input := "kept text", files := []
-                      right := { code := 1, errors := "keep: cannot keep all of it in /dev/full\n" } }
+def ownsUp : Use := { keeps with
+  full := true, right := { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in log\n" } }
 
 def scales : Use := { program := "Scale", args := ["3", "1", "4", "1", "5", "9"], files := []
                       right := { output := "#[3.000000, 12.000000, 3.000000, 15.000000, 27.000000]\n" } }
+
+def joins : Use := { program := "Join", args := ["log", "other"]
+                     right := { output := "text\nkept", files := keeps.files } }
 
 def requiring (name module text : String) : List Edit := [
   .replace "lakefile.lean" "require software_challenge from git"

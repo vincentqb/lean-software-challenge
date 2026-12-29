@@ -19,9 +19,9 @@ def runAll (words : List String) (checks : Array (String × Check Unit)) : IO UI
 
 def checks : Array (String × (Context → Check Unit)) :=
   (fixtures.toArray.map fun fixture => (s!"message {fixture.name}", fixture.run)) ++
-  #[("coverage", coverageRun), ("plain", plainRun), ("grade", gradeRun)] ++
+  #[("contract", contractRun), ("coverage", coverageRun), ("plain", plainRun), ("grade", gradeRun)] ++
   (programs.toArray.flatMap fun program => #[(s!"program {program.name}", program.run []),
-    (s!"program {program.name} over other C", program.run program.otherNative)]) ++
+    (s!"program {program.name} over other code", program.run program.otherCode)]) ++
   attacks.toArray.map fun attack => (attack.title, attack.run)
 
 def run (lsc : System.FilePath) (mode : List String) : IO UInt32 := do

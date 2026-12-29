@@ -37,25 +37,25 @@ theorem holding_law_is_judged_so (faithful : Faithful outside see) (holds : law.
       law.allows input (see world) (run (act input) world).1 (see (run (act input) world).2))
     (possible : ∃ result after, law.allows sample.1 sample.2 result after)
     (tells : ∀ result after, law.allows sample.1 sample.2 result after →
-      ∃ other ∈ outside.starts, law.allows sample.1 sample.2 result other = false)
+      ∃ other ∈ outside.near after, law.allows sample.1 sample.2 result other.2 = false)
     (world : World) : (run (outside.judge law sample act sample.1) world).1 = .ok () := by
   obtain ⟨ready, set, seen⟩ := faithful.sets sample.2 world
-  obtain ⟨_, start, opens, still, _⟩ := holds.acts ready
+  obtain ⟨_, start, opens, still, _⟩ := holds ready
   obtain ⟨_, look⟩ := faithful.looks (run (act sample.1) start).2
   have fits := acts sample.1 start (by rw [still, seen]; exact possible)
   rw [still, seen] at fits
   unfold judge
-  generalize outside.starts = starts at tells ⊢
+  generalize outside.near = near at tells ⊢
   simp [run_bind, set, opens, run_toBaseIO, look, fits, tells _ _ fits, run_pure, -bind_pure_comp]
 
 theorem holding_law_passes (faithful : Faithful outside see) (holds : law.Holds see)
     (possible : ∃ result after, law.allows sample.1 sample.2 result after)
     (tells : ∀ result after, law.allows sample.1 sample.2 result after →
-      ∃ other ∈ outside.starts, law.allows sample.1 sample.2 result other = false)
+      ∃ other ∈ outside.near after, law.allows sample.1 sample.2 result other.2 = false)
     (world : World) : (run (outside.agrees law sample) world).1 = .ok () := by
-  obtain ⟨act, called, call, _, acts⟩ := holds.acts world
+  obtain ⟨act, called, call, _, acts⟩ := holds world
   obtain ⟨ready, set, seen⟩ := faithful.sets sample.2 called
-  obtain ⟨_, opened, opens, shut, _⟩ := holds.acts ready
+  obtain ⟨_, opened, opens, shut, _⟩ := holds ready
   obtain ⟨looked, look⟩ := faithful.looks opened
   have passes := holding_law_is_judged_so faithful holds acts possible tells
   simp [agrees, Runtime.deepCopy, ShareCommon.shareCommon', run_bind, call, set, opens, look, shut, seen,
@@ -94,6 +94,13 @@ theorem passing_law_holds_at_its_sample (faithful : Faithful outside see) (world
         match first : run (outside.judge law sample act sample.1) looked with
         | (.error _, _) => simp [agrees, Runtime.deepCopy, run_bind, call, set, opens, look, same, first] at passes
         | (.ok (), _) => exact ⟨act, (judged_law_holds faithful looked (by rw [first])).imp fun _ holds => ⟨rfl, holds⟩⟩
+
+theorem nothing_is_proved_of_an_undescribed_call {allowed : Except IO.Error α → Seen → Prop} (holds : outside.Holds see)
+    (start : World) (proved : ∀ action : IO α, outside.Ends action (see start) allowed) (result : Except IO.Error α)
+    (after : World) : allowed result (see after) := by
+  cases result with
+  | ok value => exact proved (fun _ => .ok value after) see holds start rfl
+  | error error => exact proved (fun _ => .error error after) see holds start rfl
 
 theorem readBinFile_promises_nothing_of_a_path (before after : Shell) (result : Except IO.Error ByteArray)
     (missing : before.files["folder/name"]? = none) :

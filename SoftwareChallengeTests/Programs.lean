@@ -1,26 +1,29 @@
 module
 
 public import SoftwareChallengeTests.Basic
-import SoftwareChallengeTests.Attacks
 
 namespace SoftwareChallengeTests
 
 public structure Program where
   name : String
   headlines : Nat
-  uses : List Use
-  otherNative : List Edit
+  uses : List Use := []
+  otherCode : List Edit
 
 public def programs : List Program := [
-  { name := "Drain", headlines := 3, uses := [drainsNothing]
-    otherNative := [.replace native "truncate(lean_string_cstr(name), 0) == 0"
+  { name := "Drain", headlines := 2, uses := [drains, finds, drainsNothing]
+    otherCode := [.replace native "truncate(lean_string_cstr(name), 0) == 0"
       "close(open(lean_string_cstr(name), O_WRONLY | O_TRUNC)) == 0",
       .replace native "#include <lean/lean.h>\n" "#include <fcntl.h>\n#include <lean/lean.h>\n"] },
-  { name := "Keep", headlines := 3, uses := [ownsUp, { keeps with args := [""], right :=
+  { name := "Join", headlines := 2, uses := [joins, { joins with args := ["log", "none"], right :=
+      { code := 1, files := joins.files } }]
+    otherCode := [.cut "Join/Outside.lean" "  let tasks ←" "@[reducible] def readsAll"
+      "  names.mapM fun (name : String) => IO.FS.readBinFile name\n\n"] },
+  { name := "Keep", headlines := 3, uses := [keeps, ownsUp, { keeps with args := [""], right :=
       { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in \n" } }]
-    otherNative := [.replace "Keep/Outside.c" "lean_sarray_size(bytes) - start)" "1)"] },
-  { name := "Scale", headlines := 2, uses := [{ scales with args := ["3", "one"], right := { code := 2 } }]
-    otherNative := [.cut "Scale/Outside.c" "  for (; end - number >= 4" "  for (; number < end" ""] }]
+    otherCode := [.replace "Keep/Outside.c" "lean_sarray_size(bytes) - start)" "1)"] },
+  { name := "Scale", headlines := 2, uses := [scales, { scales with args := ["3", "one"], right := { code := 2 } }]
+    otherCode := [.cut "Scale/Outside.c" "  for (; end - number >= 4" "  for (; number < end" ""] }]
 
 public def Program.run (program : Program) (edits : List Edit) (context : Context) : Check Unit := do
   let dir := context.dir s!"{program.name}-{edits.length}"
@@ -31,7 +34,7 @@ public def Program.run (program : Program) (edits : List Edit) (context : Contex
   discard <| step dir #["build"] 0 [] cached
   IO.FS.removeDirAll (dir / ".lake" / "build")
   discard <| step dir lint 0 ["Done: "] cached
-  for use in ((attacks.map (·.use)).filter (·.program == program.name)).eraseDups ++ program.uses do
+  for use in program.uses do
     let did ← use.run dir
     unless did == use.right do throw s!"{program.name} {use.args} of {dir} does {repr did} in place of {repr use.right}"
 
@@ -41,61 +44,66 @@ def plain : List Edit := [
     require software_challenge from git \"https://github.com/vincentqb/lean-software-challenge\" @ \"main\"\n\n\
     lean_lib «Plain» where\n  roots := #[`Plain.Owned, `Plain.Challenge]\n\nlean_exe «plain» where\n  \
     root := `Plain.Solution\n",
-  .write "Plain/Owned.lean" "def double (n : Nat) : Nat := n + n\n",
-  .write "Plain/Challenge.lean" "import Plain.Owned\nimport SoftwareChallenge\nimport SoftwareChallenge.Shell\n
+  .write "Plain/Owned.lean" "import SoftwareChallenge.Shell
+
+open SoftwareChallenge
+
+def double (n : Nat) : Nat := n + n
+
+def greets : Promise Shell where
+  allows _ before code after := code == 0 && after == { before with output := before.output ++ \"42\\n\".toUTF8 }
+  samples := [([], {})]
+",
+  .write "Plain/Challenge.lean" "import Plain.Owned
+
 open SoftwareChallenge Outside
 
 universe u
 
 def greet (n : Nat) : IO Unit := sorry
 
-def main : IO Unit := sorry
+def main (args : List String) : IO UInt32 := sorry
 
-theorem main_greets : main = (do IO.sleep 1; greet 21) := by
+theorem main_greets : shell.Keeps greets main := by
   sorry
 
 theorem greet_prints (n : Nat) (before : Shell) : shell.Runs (greet n) before ()
     { before with output := before.output ++ (toString (double n) ++ \"\\n\").toUTF8 } := by
   sorry
 
-theorem greet_prints_rejects_silence : kill greet_prints (greet := fun _ => pure ()) := by
-  intro possible right
-  have silent := (Runs.pure.meets (right 0 {}) possible (by known)).2
-  exact absurd (congrArg (·.output.size) silent) (by decide)
-
 theorem double_even (n : Nat) : double n % 2 = 0 := by
   sorry
 
-theorem double_even_rejects_one : kill double_even (double := fun _ => 1) := by
-  intro even
-  exact absurd (even 0) (by decide)
-
 def twice {α : Type u} (xs : List α) : List α := sorry
 
-theorem twice_length {α : Type u} (xs : List α) : (twice xs).length = 2 * xs.length := by
+def few : Nat := 2
+
+theorem twice_length {α : Type u} (xs : List α) : (twice xs).length = few * xs.length := by
   sorry
 
-theorem twice_length_rejects_identity : kill twice_length (twice := id) := by
-  intro double
-  exact absurd (double [0]) (by decide)
+theorem twice_starts (xs : List Nat) : match xs with
+    | [] => twice xs = []
+    | x :: _ => (twice xs).head? = some x := by
+  sorry
 ",
-  .write "Plain/Solution.lean" "import Plain.Owned\nimport SoftwareChallenge.Shell\n
+  .write "Plain/Solution.lean" "import Plain.Owned
+
 open SoftwareChallenge Outside
 
 universe u
 
 def greet (n : Nat) : IO Unit := IO.println (double n)
 
-def main : IO Unit := do
-  IO.sleep 1
+def main (_ : List String) : IO UInt32 := do
   greet 21
-
-theorem main_greets : main = (do IO.sleep 1; greet 21) := by
-  rfl
+  return 0
 
 theorem greet_prints (n : Nat) (before : Shell) : shell.Runs (greet n) before ()
     { before with output := before.output ++ (toString (double n) ++ \"\\n\").toUTF8 } :=
   Runs.println _
+
+theorem main_greets : shell.Keeps greets main :=
+  fun _ before => (greet_prints 21 before).then (.pure (by simp [greets]; decide))
 
 theorem double_even (n : Nat) : double n % 2 = 0 := by
   unfold double
@@ -103,9 +111,16 @@ theorem double_even (n : Nat) : double n % 2 = 0 := by
 
 def twice {α : Type u} (xs : List α) : List α := xs ++ xs
 
-theorem twice_length {α : Type u} (xs : List α) : (twice xs).length = 2 * xs.length := by
-  simp only [twice, List.length_append]
+def few : Nat := 2
+
+theorem twice_length {α : Type u} (xs : List α) : (twice xs).length = few * xs.length := by
+  simp only [twice, few, List.length_append]
   omega
+
+theorem twice_starts (xs : List Nat) : match xs with
+    | [] => twice xs = []
+    | x :: _ => (twice xs).head? = some x := by
+  cases xs <;> simp [twice]
 "]
 
 public def plainRun (context : Context) : Check Unit := do
@@ -113,8 +128,9 @@ public def plainRun (context : Context) : Check Unit := do
   for edit in plain ++ [.write "lake-manifest.json" (manifest context.lsc),
     .copy (context.lsc / "lean-toolchain").toString "lean-toolchain"] do edit.apply dir
   discard <| step dir lint 0 []
-  let clean ← step dir lint 0 ["Done: 7 of 7\nNot tied to main by any headline: [twice]\nAssume \
-    SoftwareChallenge.shell: [greet_prints]\n  SoftwareChallenge.Shell.stdin agrees on 3 of 3 samples\n"]
+  let clean ← step dir lint 0 ["Done: 8 of 8\nAssume SoftwareChallenge.shell: [main_greets, greet_prints]\n  \
+    law SoftwareChallenge.Shell.stdin of SoftwareChallenge.shell holds at 3 of 3 samples\n",
+    "\n  promise greets holds at 2 of 2 samples\nNot run by main: [twice]\n"]
   unless clean.startsWith "Done: " do throw s!"a clean `lake lint` prints {clean}, where nothing may precede `Done: `"
   discard <| step dir comparator 0 ["Your solution is okay!"]
   discard <| step dir #["exe", "plain"] 0 ["42\n"]
@@ -198,8 +214,8 @@ lean_lib «Succ» where
   .write "succ/next.c" "#include <stdint.h>\n\n__attribute__((visibility(\"default\"))) uint32_t succ_next(uint32_t n) \
     { return n + 1; }\n",
   .replace outside "public import SoftwareChallenge.Shell" "public import SoftwareChallenge.Shell\npublic import Succ",
-  .replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]" "@[reducible] def nexts : Law Shell \
-    where
+  .replace outside "@[reducible] def disk : Outside Shell := shellAnd [empties]" "@[reducible] def nexts :
+    Law Shell where
   call := return fun n => return next n
   allows
     | n, before, .ok m, after => m == n + 1 && after == before
@@ -286,8 +302,7 @@ lean_obj_res drain_link_up(b_lean_obj_arg unit) { return lean_io_result_mk_ok(le
 lean_obj_res drain_ready(void) { return lean_io_result_mk_ok(lean_box(0)); }
 
 lean_obj_res drain",
-  .replace vocabulary "\n@[expose]" "
-@[expose] def must! (n : Nat) : Nat := n
+  .replace vocabulary "def refusal" "def must! (n : Nat) : Nat := n
 
 def halts (n : Nat) : Option Nat := if n ≤ 1 then some n else halts (if n % 2 = 0 then n / 2 else 3 * n + 1)
 partial_fixpoint
@@ -304,27 +319,31 @@ def fast (n : Nat) : Nat := n
   | zero => rfl
   | succ n ih => simp [slow, ih, fast]
 
-@[expose]",
+def refusal",
+  .cut vocabulary "samples := [" "" "samples := [([\"name\"], Shell.busy)]
+
+def Drained (args : List String) (before : Shell) (code : UInt32) (after : Shell) : Prop :=
+  ∃ way, way = drains ∧ way.allows args before code after
+
+def drainsSo [∀ args before code after, Decidable (Drained args before code after)] : Promise Shell where
+  allows args before code after := decide (Drained args before code after)
+  samples := [([\"missing\"], Shell.busy)]
+",
   .write "Drain/Solution/Helpers.lean" helpers,
   .replace solution "public import Drain\n" "public import Drain\nimport Drain.Solution.Helpers\n",
   .replace solution "  | _ => return 2" "  | [] => do
     let counter ← openCounter
     let same ← take counter (← add counter (must! limit).toUInt32)
-    return if Helpers.everything 0 = same.toNat then 1 else 2
-  | _ => do
-    let count ← IO.mkRef 0
-    count.set (← (← IO.getStdin).readToEnd).length
-    \
-      return (← count.get).toUInt32",
-  .replace challenge "theorem main_drains_rejects" "theorem main_quiet : Quiet main := by
+    return same - (must! limit).toUInt32 + 2
+  | _ => return 2",
+  .replace challenge "theorem main_drains" "instance decided (args : List String) (before : Shell) (code : UInt32)
+    (after : Shell) : Decidable (Drained args before code after) := sorry
+
+theorem main_drains_so : disk.Keeps drainsSo main := by
   sorry
 
-theorem main_quiet_rejects_greeting : kill main_quiet (main := fun _ => do IO.print \"hello\"; return 0) := by
-  intro possible right
-  have greets : disk.Runs (do IO.print \"hello\"; return (0 : UInt32)) {} 0 { output := .empty ++ \"hello\".toUTF8 } :=
-    (Runs.print \"hello\").then Runs.pure
-  have same : _ = ({} : Shell) := greets.meets (right.keeps {}) possible (by known)
-  exact absurd (congrArg (·.output.size) same) (by decide)
+theorem main_quiet : Quiet main := by
+  sorry
 
 def half (n : Nat) : Nat := sorry
 
@@ -333,50 +352,28 @@ def rest (n : Nat) : Nat := sorry
 theorem half_rest (n : Nat) : half n + rest n = n ∧ half n ≤ rest n := by
   sorry
 
-theorem half_rest_rejects_all : kill half_rest (half := fun n => n) := by
-  intro ⟨rest, right⟩
-  have : 1 + rest 1 = 1 ∧ 1 ≤ rest 1 := right 1
-  omega
-
-theorem half_rest_rejects_none : kill half_rest (rest := fun _ => 0) := by
-  intro ⟨half, right⟩
-  have : half 1 = 1 ∧ half 1 ≤ 0 := right 1
-  omega
-
 def labelOf (token : Token) : String := sorry
 
 theorem labelOf_plain (token : Token) : labelOf token = \"token\" := by
   sorry
-
-theorem labelOf_plain_rejects_empty : kill labelOf_plain (labelOf := fun _ => \"\") := by
-  intro right
-  exact absurd (right (Classical.choice TokenPointed.property)) (by decide)
 
 def allowed (name : String) : Prop := sorry
 
 theorem allowed_plain (name : String) (plain : name.contains '/' = false) : allowed name := by
   sorry
 
-theorem allowed_plain_rejects_nothing : kill allowed_plain (allowed := fun _ => False) := by
-  intro right
-  exact right \"\" (by simp)
+theorem main_drains",
+  .replace solution "theorem main_drains" "theorem main_quiet_runs (before : Shell) :
+    disk.Runs (main []) before 2 before := by
+  refine .get (law := counts add (· + 7)) (by known) rfl fun counter acts => ?_
+  refine .bind (acts (law := counts add (· + 7)) (by known) rfl _ before ⟨.ok _, before, by simp; rfl⟩)
+    (fun _ _ added => ?_) (by simp)
+  refine .bind (acts (law := counts take (· - 7)) (by known) rfl _ _ ⟨.ok _, _, by simp; exact ⟨rfl, rfl⟩⟩)
+    (fun _ _ taken => .pure ?_) (by simp)
+  simp_all
 
-theorem plain_allowed (name : String) (granted : allowed name) : name.contains '/' = false := by
-  sorry
-
-theorem plain_allowed_rejects_anything : kill plain_allowed (allowed := fun _ => True) := by
-  intro right
-  exact absurd (right \"/\" trivial) (by simp)
-
-theorem main_drains_rejects",
-  .replace solution "theorem main_refuses" "theorem main_quiet : Quiet main where
-  keeps before := by
-    refine .get (law := counts add (· + 7)) (by known) rfl fun counter acts => ?_
-    refine .bind (acts (law := counts add (· + 7)) (by known) rfl _ before ⟨.ok _, before, by simp; rfl⟩)
-      (fun _ _ added => ?_) (by simp)
-    refine .bind (acts (law := counts take (· - 7)) (by known) rfl _ _ ⟨.ok _, _, by simp; exact ⟨rfl, rfl⟩⟩)
-      (fun _ _ taken => .pure ?_) (by simp)
-    simp_all
+theorem main_quiet : Quiet main where
+  keeps before := .mono (main_quiet_runs before) fun _ _ ends => ends.2
 
 def half (n : Nat) : Nat := n / 2
 
@@ -396,19 +393,31 @@ theorem labelOf_plain (token : Token) : labelOf token = \"token\" := by
 theorem allowed_plain (name : String) (plain : name.contains '/' = false) : allowed name :=
   plain
 
-theorem plain_allowed (name : String) (granted : allowed name) : name.contains '/' = false :=
-  granted
+theorem main_drains",
+  .replace solution "  | [] | _ :: _ :: _ => exact" "  | [] => exact .mono (main_quiet_runs before) fun
+    | .ok _, _, ends => by simp_all [drains]
+    | .error _, _, ends => by simp_all
+  | _ :: _ :: _ => exact",
+  .replace solution "(.pure (by simp_all [drains, toString]))" "(.pure (by simp_all [drains, toString]))
 
-theorem main_refuses"]
+instance decided (args : List String) (before : Shell) (code : UInt32) (after : Shell) :
+    Decidable (Drained args before code after) :=
+  decidable_of_iff (drains.allows args before code after)
+    ⟨fun fits => ⟨_, rfl, fits⟩, fun ⟨_, same, fits⟩ => same ▸ fits⟩
+
+theorem main_drains_so : disk.Keeps drainsSo main :=
+  fun args before => .mono (main_drains args before) fun
+    | .ok _, _, ends => decide_eq_true ⟨_, rfl, ends⟩"]
 
 public def coverageRun (context : Context) : Check Unit := do
   let dir := context.dir "coverage"
   context.copy dir "Drain" coverage
-  discard <| step dir lint 0 ["Done: 12 of 12\n", "\nAssume disk: [main_drains, main_quiet, main_refuses]\n",
-    "\n  follows agrees on 2 of 2 samples\n  bytes agrees on 1 of 1 samples\n  counts agrees on 1 of 1 samples\n  \
-      counts agrees on 1 of 1 samples\n  links agrees on 2 of 2 samples\n",
-    "\n  applies agrees on 1 of 1 samples\n",
-    "\nTrusted: [software_challenge, succ]"]
+  discard <| step dir lint 0 ["Done: 12 of 12\n", "\nAssume disk: [main_drains, main_quiet, main_drains_so]\n",
+    "\n  law follows of disk holds at 2 of 2 samples\n  law bytes of disk holds at 1 of 1 samples\n  law counts of \
+      disk holds at 1 of 1 samples\n  law counts of disk holds at 1 of 1 samples\n  law links of disk holds at 2 of 2 \
+      samples\n  law applies of disk holds at 1 of 1 samples\n",
+    "\n  promise drains holds at 3 of 3 samples\n  promise drainsSo holds at 3 of 3 samples\n",
+    "\nNot run by main: [labelOf, rest, half, allowed, decided]\nTrusted: [software_challenge, succ]"]
   discard <| step dir comparator 0 ["Your solution is okay!"]
   discard <| step dir #["exe", "drain", "none"] 1 ["\ndrain: cannot read none\n"]
 

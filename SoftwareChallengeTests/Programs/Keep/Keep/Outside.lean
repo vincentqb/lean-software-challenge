@@ -1,7 +1,6 @@
 module
 
 public import Keep
-public import SoftwareChallenge.Shell
 
 @[expose] public section
 
@@ -14,16 +13,7 @@ open SoftwareChallenge
 
 @[extern "keep_close"] opaque close (descriptor : UInt32) : IO Unit
 
-abbrev Desk := ShellAnd (Std.ExtTreeMap UInt32 String)
-
 namespace Desk
-
-def add (desk : Desk) (name : String) (bytes : ByteArray) : Desk :=
-  { desk with files := desk.files.insert name (desk.files.getD name .empty ++ bytes) }
-
-def leaving (desk : Desk) (input : ByteArray) : Desk := { desk with input }
-
-def saying (desk : Desk) (text : String) : Desk := { desk with errors := desk.errors ++ text.toUTF8 }
 
 partial def openAs (wanted : UInt32) (name : String) : IO Unit := do
   let .ok descriptor ← openFile name | throw (.userError s!"cannot open {name}")
@@ -52,7 +42,8 @@ def holding (name : String) : Desk := { (Shell.busy : Shell) with own := .insert
   allows
     | name, before, .ok (.ok descriptor), after => isPlain name && name != "" && !before.own.contains descriptor &&
       after == { before.add name .empty with own := before.own.insert descriptor name }
-    | name, before, .ok (.error _), after => isPlain name && (fails || name == "") && after == before
+    | name, before, .ok (.error _), after => isPlain name &&
+      (fails || name == "" || before.own != {}) && after == before
     | _, _, .error _, _ => false
   samples := [("name", Shell.busy), ("new", holding "name"), ("", Shell.busy)]
 

@@ -59,7 +59,7 @@ inductive Put where
   | bytes (bytes : ByteArray)
   | flush
 
-def Put.content : Put → ByteArray
+@[simp] def Put.content : Put → ByteArray
   | .text it => it.toUTF8
   | .bytes it => it
   | .flush => .empty
@@ -115,13 +115,16 @@ end Shell
     (set : Own → IO Unit := fun _ => return) (look : IO Own := return default) : Outside (ShellAnd Own) where
   set := Shell.set set
   look := Shell.look look
+  near after := [("more output", { after with output := after.output.push 10 }),
+    ("more errors", { after with errors := after.errors.push 10 }),
+    ("one more file", { after with files := after.files.insert "one more file" .empty })]
   laws := Shell.stdin :: Shell.stdout :: Shell.stderr :: Shell.readBinFile :: laws
 
 @[reducible] def shell : Outside Shell := shellAnd []
 
 macro "known" : tactic => `(tactic| first
   | ((repeat first | exact List.Mem.head _ | apply List.Mem.tail); done)
-  | fail "the `Outside` has no such law, or no sample of its laws starts in this state. Add one to its `laws`")
+  | fail "the `Outside` has no such law. Have the owner add it to its `laws`")
 
 namespace Outside
 

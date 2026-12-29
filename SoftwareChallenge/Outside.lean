@@ -24,9 +24,13 @@ structure Law (Seen : Type) where
   allows : Input → Seen → Except IO.Error Output → Seen → Bool
   samples : List (Input × Seen)
 
-structure Law.Holds (law : Law Seen) (see : World → Seen) : Prop where
-  starts : ∀ sample ∈ law.samples, ∃ world, see world = sample.2
-  acts : ∀ start, ∃ act world, run law.call start = (.ok act, world) ∧ see world = see start ∧
+structure Promise (Seen : Type) where
+  allows : List String → Seen → UInt32 → Seen → Bool
+  samples : List (List String × Seen)
+  leaves : List String := []
+
+def Law.Holds (law : Law Seen) (see : World → Seen) : Prop :=
+  ∀ start, ∃ act world, run law.call start = (.ok act, world) ∧ see world = see start ∧
     ∀ input world, (∃ result after, law.allows input (see world) result after) →
       law.allows input (see world) (run (act input) world).1 (see (run (act input) world).2)
 
@@ -38,11 +42,10 @@ structure Outside (Seen : Type) where
   [same : BEq Seen]
   set : Seen → IO Unit
   look : IO Seen
+  near : Seen → List (String × Seen)
   laws : List (Law Seen)
 
 namespace Outside
-
-@[reducible] def starts (outside : Outside Seen) : List Seen := outside.laws.flatMap fun law => law.samples.map (·.2)
 
 def judge (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) (act : law.Input → IO law.Output)
     (input : law.Input) : IO Unit := do
@@ -52,9 +55,9 @@ def judge (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen)
   let after ← outside.look
   unless law.allows sample.1 sample.2 result after do
     let _ ← MonadExcept.ofExcept result
-    throw (.userError "it gives what the law does not allow")
-  unless outside.starts.any (!law.allows sample.1 sample.2 result ·) do
-    throw (.userError "the law allows after it every state in which a sample starts (`shellAnd` has many)")
+    throw (.userError "it gives what `allows` refuses")
+  unless (outside.near after).any (!law.allows sample.1 sample.2 result ·.2) do
+    throw (.userError "`allows` accepts anything after it")
 
 def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) : IO Unit := do
   let _ := outside.same
@@ -73,15 +76,41 @@ def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen
     throw (.userError "it changes or frees an input that Lean still uses")
   judge last
 
-def checks (outside : Outside Seen) : List (List (IO Unit)) :=
-  outside.laws.map fun law => law.samples.map (outside.agrees law)
-
 def Holds (outside : Outside Seen) (see : World → Seen) : Prop := ∀ law ∈ outside.laws, law.Holds see
-
-def Possible (outside : Outside Seen) : Prop := ∃ see, outside.Holds see
 
 def Ends (outside : Outside Seen) (action : IO α) (before : Seen) (allowed : Except IO.Error α → Seen → Prop) : Prop :=
   ∀ see, outside.Holds see → ∀ world, see world = before → allowed (run action world).1 (see (run action world).2)
+
+def Keeps (outside : Outside Seen) (promise : Promise Seen) (main : List String → IO UInt32) : Prop :=
+  ∀ args before, outside.Ends (main args) before fun
+    | .ok code, after => promise.allows args before (code % 256) after
+    | .error _, _ => False
+
+def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (args : List String) (before : Seen) :
+    IO Unit := do
+  outside.set before
+  (← IO.getStdin).flush
+  (← IO.getStdout).flush
+  let code ← (← IO.Process.spawn { cmd := program, args := args.toArray }).wait
+  let after ← outside.look
+  unless promise.allows args before code after do
+    throw (.userError s!"it ends with code {code} and leaves what `allows` refuses")
+  let near := ("another exit code", code + 1, after) :: (outside.near after).map fun (what, seen) => (what, code, seen)
+  let left := (near.filter fun (_, code, seen) => promise.allows args before code seen).map (·.1)
+  let left := left.filter (!promise.leaves.contains ·)
+  unless left.isEmpty do throw (.userError s!"`allows` accepts {left} too, which `leaves` does not name")
+
+def checks (outside : Outside Seen) : List (List (String × IO Unit)) :=
+  outside.laws.map fun law => law.samples.zipIdx 1 |>.map fun (sample, number) =>
+    (s!"sample {number}", outside.agrees law sample)
+
+def trials (outside : Outside Seen) (promise : Promise Seen) (program : String) : List (List (String × IO Unit)) :=
+  [promise.samples.zipIdx 1 |>.flatMap fun ((args, before), number) =>
+    [args, args.drop 1, args ++ ["more"]].eraseDups.map fun args =>
+      (s!"sample {number} with arguments {args}", outside.trial promise program args before)]
+
+def Passes (checks : List (List (String × IO Unit))) : Prop :=
+  ∀ check ∈ checks.flatten, ∃ world, (run check.2 world).1 = .ok ()
 
 def Runs (outside : Outside Seen) (action : IO α) (before : Seen) (result : α) (after : Seen) : Prop :=
   outside.Ends action before fun ended seen => ended = .ok result ∧ seen = after
@@ -191,7 +220,7 @@ theorem Ends.get {law : Law Seen} (known : law ∈ outside.laws) {get : IO γ} {
       see world = see start ∧ ∀ input world, (∃ result after, law.allows input (see world) result after) →
         law.allows input (see world) (run (act value input) world).1 (see (run (act value input) world).2) := by
     intro law act known same see holds start
-    obtain ⟨found, world, got, seen, acts⟩ := (holds law known).acts start
+    obtain ⟨found, world, got, seen, acts⟩ := holds law known start
     rw [same, run_bind] at got
     match e : run get start with
     | (.ok value, middle) =>
@@ -233,16 +262,6 @@ theorem Fails.catch {action : IO β} {handle : IO.Error → IO β} (fails : outs
     (rest : ∀ error, outside.Ends (handle error) between allowed) :
     outside.Ends (tryCatch action handle) before allowed :=
   Ends.tryCatch fails (by simp) fun error _ ⟨_, same⟩ => same ▸ rest error
-
-theorem Runs.meets {action : IO β} {result : β} (runs : outside.Runs action before result after)
-    (ends : outside.Ends action before allowed) (possible : outside.Possible)
-    (start : before ∈ outside.starts) : allowed (.ok result) after := by
-  obtain ⟨see, holds⟩ := possible
-  obtain ⟨law, known, sampled⟩ := List.mem_flatMap.mp start
-  obtain ⟨sample, member, same⟩ := List.mem_map.mp sampled
-  obtain ⟨world, seen⟩ := (holds law known).starts sample member
-  obtain ⟨got, now⟩ := runs see holds world (seen.trans same)
-  exact got ▸ now ▸ ends see holds world (seen.trans same)
 
 end Outside
 
