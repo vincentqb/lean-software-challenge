@@ -26,11 +26,11 @@ variable {Own : Type}
 
 def place : String := "files-of-lake-lint"
 
-def stay : IO Unit := do
+private def stay : IO Unit := do
   let here ← IO.currentDir
   unless here.fileName == some place do throw (.userError s!"the process is in {here}, not where `lake lint` put it")
 
-def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
+@[no_expose] def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
   stay
   discard <| (← IO.getStdin).readBinToEnd
   (← IO.getStdout).flush
@@ -46,7 +46,7 @@ def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
   for name in shell.folders.toList do IO.FS.createDir name
   setOwn shell.own
 
-def look (lookOwn : IO Own) : IO (ShellAnd Own) := do
+@[no_expose] def look (lookOwn : IO Own) : IO (ShellAnd Own) := do
   stay
   (← IO.getStdout).flush
   let (folders, files) ← (← System.FilePath.readDir ".").toList.partitionM (·.path.isDir)
@@ -95,8 +95,7 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
     ("more errors", { after with errors := after.errors.push 10 }),
     ("one more file", { after with files := after.files.insert "one more file" .empty }),
     ("one more folder", { after with folders := after.folders.insert "one more folder" })] ++
-  ((List.range (min after.output.size 64)).map fun back =>
-    let place := after.output.size - 1 - back
+  ((after.output.size - 64...after.output.size).toList.map fun place =>
     ("other output", { after with output := after.output.set! place (after.output.get! place + 1) })) ++
   (after.files.toList.flatMap fun (name, content) =>
     [("other content", { after with files := after.files.insert name (content.push 10) }),
@@ -105,18 +104,18 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
   if after.own == default then [] else [("default own", { after with own := default })]
 
 @[reducible] def writes (stream : BaseIO IO.FS.Stream)
-    (change : ShellAnd Own → (ByteArray → ByteArray) → ShellAnd Own) : Law (ShellAnd Own) where
+    (change : ShellAnd Own → Put → ShellAnd Own) : Law (ShellAnd Own) where
   call := return (← stream) |> Put.to
   allows
-    | put, before, .ok (), after => after == change before put.on
+    | put, before, .ok (), after => after == change before put
     | _, _, .error _, _ => false
   samples _ := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
 
 @[reducible] def stdout : Law (ShellAnd Own) :=
-  writes IO.getStdout fun before put => { before with output := put before.output }
+  writes IO.getStdout fun before put => { before with output := put.on before.output }
 
 @[reducible] def stderr : Law (ShellAnd Own) :=
-  writes IO.getStderr fun before put => { before with errors := put before.errors }
+  writes IO.getStderr fun before put => { before with errors := put.on before.errors }
 
 @[reducible] def stdin : Law (ShellAnd Own) where
   call := return (← IO.getStdin) |> Get.from
@@ -148,77 +147,105 @@ end Shell
 
 @[reducible] def shell : Outside Shell := shellAnd []
 
-macro "known" : tactic => `(tactic| first
-  | ((repeat first | exact List.Mem.head _ | apply List.Mem.tail); done)
-  | fail "this `Outside` has no such law. Name the `Outside` where the goal shows `?`, reduce a `match` that it shows \
-      with `dsimp only [main]`, or have the owner add the law")
+@[simp] theorem toString_string (text : String) : toString text = text := rfl
 
 namespace Outside
 
 variable {Own : Type} [BEq Own] [LawfulBEq Own] [Inhabited Own] {outside : Outside (ShellAnd Own)}
-  {before : ShellAnd Own} {β : Type} {next : IO.FS.Stream → IO β} {allowed : Except IO.Error β → ShellAnd Own → Prop}
+  {before : ShellAnd Own}
 
-theorem Ends.writes {stream : BaseIO IO.FS.Stream}
-    {change : ShellAnd Own → (ByteArray → ByteArray) → ShellAnd Own} (law : Shell.writes stream change ∈ outside.laws)
-    (rest : ∀ out, (∀ put seen, outside.Runs (Shell.Put.to out put) seen () (change seen put.on)) →
-      outside.Ends (next out) before allowed) : outside.Ends (stream >>= next) before allowed :=
-  .get law rfl fun out acts => rest out fun put seen =>
-    .mono (acts law rfl put seen ⟨.ok (), _, beq_self_eq_true _⟩) fun
-      | .ok (), _, fits => ⟨rfl, eq_of_beq fits⟩
+theorem Ends.put {stream : IO.FS.Stream} {get : BaseIO IO.FS.Stream} (gave : Gave get stream)
+    {change : ShellAnd Own → Shell.Put → ShellAnd Own} (law : Shell.writes get change ∈ outside.laws)
+    (put : Shell.Put) {allowed : Except IO.Error Unit → ShellAnd Own → Prop}
+    (rest : allowed (.ok ()) (change before put)) : outside.Ends (Shell.Put.to stream put) before allowed :=
+  .call (Shell.writes get change) put (absurd ⟨(), _, beq_self_eq_true _⟩) fun _ _ fits => eq_of_beq fits ▸ rest
 
-theorem Ends.stdout
-    (rest : ∀ output, (∀ put seen, outside.Runs (Shell.Put.to output put) seen ()
-      { seen with output := put.on seen.output }) → outside.Ends (next output) before allowed)
-    (law : Shell.stdout ∈ outside.laws := by known) : outside.Ends (IO.getStdout >>= next) before allowed :=
-  .writes law rest
+section
 
-theorem Ends.stdin
-    (rest : ∀ input, (∀ count seen, 0 < count.toNat ∧ count.toNat < 2 ^ 30 →
-      outside.Ends (input.read count) seen fun result after =>
-        ∃ chunk, result = .ok chunk ∧ seen = { after with input := chunk ++ after.input } ∧
-          (chunk.isEmpty → seen.input = .empty) ∧ chunk.size ≤ count.toNat) →
-      (∀ seen, outside.Runs input.readBinToEnd seen seen.input { seen with input := .empty }) →
-      outside.Ends (next input) before allowed)
-    (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (IO.getStdin >>= next) before allowed := by
-  refine .get law rfl fun input acts => rest input (fun count seen some => ?_) fun seen => ?_
-  · refine .mono (acts law rfl (.part count) seen ⟨.ok (seen.input.extract 0 count.toNat),
-      { seen with input := seen.input.extract count.toNat seen.input.size }, ?_⟩) fun
-      | .ok chunk, after, fits => ⟨chunk, rfl, ?_⟩
-    · simpa [some, Nat.ne_of_gt some.1, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
-    · simpa [some, ByteArray.isEmpty, Decidable.imp_iff_not_or] using fits
-  · refine .mono (acts law rfl .all seen ⟨.ok seen.input, { seen with input := .empty }, by simp⟩) fun
-      | .ok text, after, fits => ?_
-    simp only [Bool.and_eq_true, beq_iff_eq] at fits
-    exact ⟨by rw [fits.1, fits.2, ByteArray.append_empty], by rw [fits.1, ← fits.2]⟩
+variable {allowed : Except IO.Error Unit → ShellAnd Own → Prop} {α : Type} [ToString α] {value : α}
 
-theorem Runs.readBinFile {name : String} {content : ByteArray} (found : before.files[name]? = some content)
-    (law : Shell.readBinFile ∈ outside.laws := by known) :
-    outside.Runs (IO.FS.readBinFile name) before content before :=
-  .mono (.call law rfl name ⟨.ok content, before, by simp [found]⟩) fun result _ fits => by cases result <;> simp_all
+theorem Ends.print (rest : allowed (.ok ()) { before with output := before.output ++ (toString value).toUTF8 })
+    (law : Shell.stdout ∈ outside.laws := by known) : outside.Ends (IO.print value) before allowed :=
+  .bind (.get Shell.stdout fun _ gave => .put gave law (.text (toString value)) rest)
 
-theorem Fails.readBinFile {name : String} (missing : before.files[name]? = none) (plain : name.contains '/' = false)
-    (law : Shell.readBinFile ∈ outside.laws := by known) :
-    outside.Fails (IO.FS.readBinFile name) before before :=
-  .mono (.call law rfl name ⟨.error default, before, by simp [missing, plain]⟩) fun result _ fits => by
-    cases result <;> simp_all
+theorem Ends.println
+    (rest : allowed (.ok ()) { before with output := before.output ++ (toString value ++ "\n").toUTF8 })
+    (law : Shell.stdout ∈ outside.laws := by known) : outside.Ends (IO.println value) before allowed :=
+  Ends.print (value := toString value ++ "\n") rest
 
-theorem Runs.print {α : Type} [ToString α] (value : α) (law : Shell.stdout ∈ outside.laws := by known) :
-    outside.Runs (IO.print value) before () { before with output := before.output ++ (toString value).toUTF8 } :=
-  Ends.stdout (fun _ puts => puts (.text (toString value)) before) law
+theorem Ends.eprint (rest : allowed (.ok ()) { before with errors := before.errors ++ (toString value).toUTF8 })
+    (law : Shell.stderr ∈ outside.laws := by known) : outside.Ends (IO.eprint value) before allowed :=
+  .bind (.get Shell.stderr fun _ gave => .put gave law (.text (toString value)) rest)
 
-theorem Runs.println {α : Type} [ToString α] (value : α) (law : Shell.stdout ∈ outside.laws := by known) :
-    outside.Runs (IO.println value) before ()
-      { before with output := before.output ++ (toString value ++ "\n").toUTF8 } :=
-  Runs.print (toString value ++ "\n") law
+theorem Ends.eprintln
+    (rest : allowed (.ok ()) { before with errors := before.errors ++ (toString value ++ "\n").toUTF8 })
+    (law : Shell.stderr ∈ outside.laws := by known) : outside.Ends (IO.eprintln value) before allowed :=
+  Ends.eprint (value := toString value ++ "\n") rest
 
-theorem Runs.eprint {α : Type} [ToString α] (value : α) (law : Shell.stderr ∈ outside.laws := by known) :
-    outside.Runs (IO.eprint value) before () { before with errors := before.errors ++ (toString value).toUTF8 } :=
-  Ends.writes law fun _ puts => puts (.text (toString value)) before
+end
 
-theorem Runs.eprintln {α : Type} [ToString α] (value : α) (law : Shell.stderr ∈ outside.laws := by known) :
-    outside.Runs (IO.eprintln value) before ()
-      { before with errors := before.errors ++ (toString value ++ "\n").toUTF8 } :=
-  Runs.eprint (toString value ++ "\n") law
+variable {allowed : Except IO.Error ByteArray → ShellAnd Own → Prop}
+
+theorem Ends.read {input : IO.FS.Stream} {count : USize} (gave : Gave IO.getStdin input)
+    (some : 0 < count.toNat ∧ count.toNat < 2 ^ 30)
+    (rest : ∀ chunk left, before.input = chunk ++ left → (chunk.isEmpty → before.input = .empty) →
+      chunk.size ≤ count.toNat → allowed (.ok chunk) { before with input := left })
+    (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (input.read count) before allowed := by
+  refine .call Shell.stdin (.part count) (absurd ⟨before.input.extract 0 count.toNat,
+      { before with input := before.input.extract count.toNat before.input.size }, ?_⟩) fun chunk after fits => ?_
+  · simpa [some, Nat.ne_of_gt some.1, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
+  · simp only [some, decide_true, Bool.true_and, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at fits
+    obtain ⟨rfl, ended, small⟩ := fits
+    exact rest chunk after.input rfl (fun none => by simp_all [ByteArray.isEmpty]) small
+
+theorem Ends.readBinToEnd {input : IO.FS.Stream} (gave : Gave IO.getStdin input)
+    (rest : allowed (.ok before.input) { before with input := .empty })
+    (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends input.readBinToEnd before allowed := by
+  refine .call Shell.stdin .all (absurd ⟨before.input, { before with input := .empty }, by simp⟩) fun _ _ fits => ?_
+  simp only [Bool.and_eq_true, beq_iff_eq] at fits
+  rw [fits.1, fits.2, ByteArray.append_empty, ← fits.2] at rest
+  exact rest
+
+theorem Ends.readBinFile {name : String} (plain : name.contains '/' = false)
+    (reads : ∀ content, before.files[name]? = some content → allowed (.ok content) before)
+    (fails : ∀ error, before.files[name]? = none → allowed (.error error) before)
+    (law : Shell.readBinFile ∈ outside.laws := by known) : outside.Ends (IO.FS.readBinFile name) before allowed := by
+  refine .call Shell.readBinFile name ?_ (fun content after fits => ?_) fun error after fits => ?_ <;>
+    cases found : before.files[name]? <;> simp_all
+
+syntax "steps" (" [" term,* "]")? : tactic
+
+macro_rules | `(tactic| steps $[[$facts,*]]?) => do
+  let mut inputs := #[← `(()), ← `(_)]
+  for _ in [0:6] do inputs := inputs.push (← `((_, $(inputs.back!))))
+  let calls ← (facts.elim #[] (·.getElems)).flatMapM fun fact => return #[← `(tacticSeq| apply $fact),
+    ← `(tacticSeq| (apply Runs.ends; apply $fact)), ← `(tacticSeq| refine Ends.get $fact fun _ _ => ?_)] ++
+    (← inputs.mapM fun input => `(tacticSeq| refine Ends.call $fact $input ?_ (fun _ _ _ => ?_) fun _ _ _ => ?_))
+  `(tactic| (
+    repeat' first
+    | contradiction
+    | with_reducible intro _
+    | refine Ends.pure ?_
+    | refine Ends.throw ?_
+    | with_reducible refine Ends.bind ?_
+    | with_reducible refine Ends.tryCatch ?_
+    $[| $calls]*
+    | refine Ends.println ?_
+    | refine Ends.print ?_
+    | refine Ends.eprintln ?_
+    | refine Ends.eprint ?_
+    | refine Ends.get Shell.stdin fun _ _ => ?_
+    | refine Ends.get Shell.stdout fun _ _ => ?_
+    | refine Ends.get Shell.stderr fun _ _ => ?_
+    | refine Ends.put (by assumption) (by known) (.text _) ?_
+    | refine Ends.put (by assumption) (by known) (.bytes _) ?_
+    | refine Ends.put (by assumption) (by known) .flush ?_
+    | refine Ends.read (by assumption) ?_ fun _ _ _ _ _ => ?_
+    | refine Ends.readBinToEnd (by assumption) ?_
+    | refine Ends.readBinFile ?_ (fun _ _ => ?_) fun _ _ => ?_
+    | (refine .keeping fun _ same => ?_; split <;> subst same)
+    | (refine .keeping fun _ same => ?_; simp only [discard, map_const, Function.comp, map_eq_pure_bind]; subst same)
+    all_goals try dsimp only [Shell.Put.on]))
 
 end Outside
 

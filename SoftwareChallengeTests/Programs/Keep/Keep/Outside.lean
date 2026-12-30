@@ -26,8 +26,9 @@ def opened : IO (Std.ExtTreeMap UInt32 String) := do
   let links ← System.FilePath.readDir "/proc/self/fd"
   let found ← links.filterMapM fun link => do
     let .ok file ← (IO.FS.realPath link.path).toBaseIO | return none
-    let name := if file.parent == some here then file.fileName else [file.toString].find? (· == "/dev/full")
-    return return ((← link.fileName.toNat?).toUInt32, ← name)
+    let some descriptor := link.fileName.toNat? | return none
+    let name := if file.parent == some here then file.fileName else .guard (· == "/dev/full") file.toString
+    return name.map (descriptor.toUInt32, ·)
   return .ofList found.toList
 
 def setOpened (own : Std.ExtTreeMap UInt32 String) : IO Unit := do

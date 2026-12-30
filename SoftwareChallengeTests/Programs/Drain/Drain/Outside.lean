@@ -12,7 +12,7 @@ open SoftwareChallenge
   call := return fun name => emptyFile name
   allows
     | name, before, .ok (), after =>
-      before.files.contains name && after == { before with files := before.files.insert name .empty }
+      before.files[name]? != none && after == { before with files := before.files.insert name .empty }
     | _, _, .error _, _ => false
   samples _ := [("name", Shell.busy), ("other", Shell.busy)]
 

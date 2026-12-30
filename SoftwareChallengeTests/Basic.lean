@@ -4,100 +4,74 @@ module
 
 namespace SoftwareChallengeTests
 
-structure Ran where
-  code : UInt32
-  printed : String
-  errors : String
-
-def Ran.output (ran : Ran) : String := ran.printed ++ ran.errors
-
-def childEnv : Array (String × Option String) :=
-  #["LEAN_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
-
 def runIn (dir : System.FilePath) (cmd : String) (args : Array String) (env : Array (String × Option String) := #[])
-    (input limits : String := "") : IO Ran := do
-  let out ← IO.Process.output { cmd := "sh", args := #["-c", s!"ulimit -c 0; {limits}exec \"$0\" \"$@\"", cmd] ++ args
-                                cwd := dir, env := childEnv ++ env } input
-  return { code := out.exitCode, printed := out.stdout, errors := out.stderr }
+    (input setup : String := "") : IO IO.Process.Output :=
+  let unset := #["LEAN_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
+  IO.Process.output { cmd := "sh", args := #["-c", s!"ulimit -c 0; {setup}exec \"$0\" \"$@\"", cmd] ++ args, cwd := dir
+                      env := unset ++ env } input
 
-def lakeIn (dir : System.FilePath) (args : Array String) (env : Array (String × Option String) := #[]) : IO Ran := do
-  runIn dir "timeout" (#["400", (← IO.getEnv "LAKE").getD "lake"] ++ args) env
+def lake (dir : System.FilePath) (command : String) (code : UInt32 := 0) (says : List String := [])
+    (env : Array (String × Option String) := #[]) : IO Unit := do
+  let ran ← runIn dir "timeout" (#["400", (← IO.getEnv "LAKE").getD "lake"] ++ command.splitOn " ") env
+  let printed := ran.stdout ++ ran.stderr
+  unless ran.exitCode == code && says.all (printed.contains ·) do
+    throw (.userError s!"`lake {command}` in {dir} exited {ran.exitCode} and printed\n{printed}\nexpected exit {code} \
+      and {says}")
 
-def library : Array String := #["build", "SoftwareChallenge:static", "software_challenge_lint"]
+def library : String := "build SoftwareChallenge:static software_challenge_lint"
 
-def gitIn (dir : System.FilePath) (args : Array String) : IO Ran :=
-  runIn dir "git" (#["-c", "user.name=lsc-test", "-c", "user.email=lsc-test@localhost", "-c", "commit.gpgsign=false",
-    "-c", "init.defaultBranch=base"] ++ args)
+def git (dir : System.FilePath) (commands : List String) : IO Unit := do
+  for command in commands do
+    discard <| runIn dir "git" (#["-c", "user.name=lsc-test", "-c", "user.email=lsc-test@localhost", "-c",
+      "commit.gpgsign=false", "-c", "init.defaultBranch=base"] ++ command.splitOn " ")
 
-inductive Edit where
-  | replace (file old new : String)
-  | cut (file first last new : String)
-  | write (file text : String)
-  | copy (file target : String)
+abbrev Edit := System.FilePath → IO Unit
 
-def Edit.apply (dir : System.FilePath) (edit : Edit) : IO Unit := do
-  let put := fun (file text : String) => do
-    if let some parent := (dir / file).parent then IO.FS.createDirAll parent
-    IO.FS.writeFile (dir / file) text
-  let split := fun (file text old : String) => match text.splitOn old with
-    | before :: rest@(_ :: _) => pure (before, old.intercalate rest)
-    | _ => throw (.userError s!"{file} does not contain `{old}`")
-  match edit with
-  | .replace file old new => do
-    let text ← IO.FS.readFile (dir / file)
-    discard <| split file text old
-    put file (text.replace old new)
-  | .cut file first last new => do
-    let (before, rest) ← split file (← IO.FS.readFile (dir / file)) first
-    let after ← if last.isEmpty then pure "" else (·.2) <$> split file rest last
-    put file (before ++ new ++ last ++ after)
-  | .write file text => put file text
-  | .copy file target => do put target (← IO.FS.readFile (dir / file))
+namespace Edit
 
-def manifest (lsc : System.FilePath) (more : String := "") : String :=
-  s!"\{\"version\": \"1.3.0\", \"packagesDir\": \".lake/packages\", \"packages\": [{more}\{\"type\": \"path\", \
-    \"scope\": \"\", \"name\": \"software_challenge\", \"manifestFile\": \"lake-manifest.json\", \
-    \"inherited\": false, \"dir\": \"{lsc}\", \"copy\": false, \"configFile\": \"lakefile.lean\"}]}"
+def write (file text : String) : Edit := fun dir => do
+  if let some parent := (dir / file).parent then IO.FS.createDirAll parent
+  IO.FS.writeFile (dir / file) text
 
-structure Context where
-  lsc : System.FilePath
-  root : System.FilePath
+def copy (file target : String) : Edit := fun dir => do write target (← IO.FS.readFile (dir / file)) dir
 
-def Context.dir (context : Context) (name : String) : System.FilePath := context.root / name
+def replace (file old new : String) : Edit := fun dir => do
+  let text ← IO.FS.readFile (dir / file)
+  unless text.contains old do throw (.userError s!"{file} does not contain `{old}`")
+  IO.FS.writeFile (dir / file) (text.replace old new)
+
+def before (file place text : String) : Edit := replace file place (text ++ place)
+
+def after (file place text : String) : Edit := replace file place (place ++ text)
+
+def cut (file first new : String) (last : String := "") : Edit := fun dir => do
+  let rest := first.intercalate (((← IO.FS.readFile (dir / file)).splitOn first).drop 1)
+  unless rest.contains last do throw (.userError s!"{file} does not contain `{last}` after `{first}`")
+  replace file (first ++ (rest.splitOn last).headD "" ++ last) (new ++ last) dir
+
+end Edit
 
 def copyTree (source dir : System.FilePath) : IO Unit := do
   IO.FS.createDirAll dir
   discard <| runIn source "sh" #["-c", "cp -r * .gitignore \"$0\"", dir.toString]
 
-def Context.copy (context : Context) (dir : System.FilePath) (program : String) (edits : List Edit) : IO Unit := do
-  copyTree (context.lsc / "SoftwareChallengeTests" / "Programs" / program) dir
-  IO.FS.writeFile (dir / "lake-manifest.json") (manifest context.lsc)
-  (Edit.copy (context.lsc / "lean-toolchain").toString "lean-toolchain").apply dir
-  for edit in edits do edit.apply dir
+def required (name : String) (dir : System.FilePath) : String :=
+  s!"\{\"type\": \"path\", \"name\": \"{name}\", \"inherited\": false, \"dir\": \"{dir}\"}"
 
-abbrev Check := ExceptT String IO
+def requiring (name : String) : Edit := .before "lake-manifest.json" "]}" s!", {required name name}"
 
-def expect (ran : Ran) (what : String) (code : UInt32) (says : List String) : Check Unit := do
-  unless ran.code == code && says.all (ran.output.contains ·) do
-    throw s!"{what} exited {ran.code} and printed\n{ran.output}\nexpected exit {code} and {says}"
-
-def step (dir : System.FilePath) (args : Array String) (code : UInt32) (says : List String)
-    (env : Array (String × Option String) := #[]) : Check String := do
-  let ran ← lakeIn dir args env
-  expect ran s!"`lake {" ".intercalate args.toList}` in {dir}" code says
-  return ran.output
-
-def lint : Array String := #["lint"]
-
-def grade : Array String := #["run", "grade", "base"]
-
-def comparator : Array String := #["comparator", "--config", ".lake/build/softwareChallenge/solver.json"]
+def copyProgram (root : System.FilePath) (program : String) (dir : System.FilePath) (edits : List Edit) : IO Unit := do
+  let lsc := root / "lsc"
+  copyTree (lsc / "SoftwareChallengeTests" / "Programs" / program) dir
+  IO.FS.writeFile (dir / "lean-toolchain") (← IO.FS.readFile (lsc / "lean-toolchain"))
+  IO.FS.writeFile (dir / "lake-manifest.json")
+    s!"\{\"version\": \"1.3.0\", \"packages\": [{required "software_challenge" lsc}]}"
+  for edit in edits do edit dir
 
 def committed (dir : System.FilePath) (candidate : List Edit) : IO Unit := do
-  for args in [#["init", "-q"], #["add", "-A"], #["commit", "-q", "-m", "base"], #["checkout", "-q", "-b", "candidate"]]
-    do discard <| gitIn dir args
-  for edit in candidate do edit.apply dir
-  for args in [#["add", "-A"], #["commit", "-q", "--allow-empty", "-m", "candidate"]] do discard <| gitIn dir args
+  git dir ["init -q", "add -A", "commit -q -m base", "checkout -q -b candidate"]
+  for edit in candidate do edit dir
+  git dir ["add -A", "commit -q --allow-empty -m candidate"]
 
 structure Did where
   code : UInt32 := 0
@@ -111,18 +85,36 @@ structure Use where
   args : List String := ["log"]
   input : String := ""
   files : List (String × String) := [("log", "text\n"), ("other", "kept")]
-  limits : String := ""
+  setup : String := ""
   right : Did := { output := "text\n", files := [("log", ""), ("other", "kept")] }
-  deriving BEq
 
-def Use.run (use : Use) (dir : System.FilePath) (seconds : String := "60") : IO Did := IO.FS.withTempDir fun home => do
+def Use.run (use : Use) (dir : System.FilePath) (does : Did := use.right) : IO Unit := IO.FS.withTempDir fun home => do
   for (name, text) in use.files do IO.FS.writeFile (home / name) text
-  let program := (dir / ".lake" / "build" / "bin" / use.program.toLower).toString
-  let ran ← runIn home "timeout" (#["-sKILL", seconds, program] ++ use.args) #[("LEAN_BACKTRACE", some "0")] use.input
-    use.limits
+  let program := dir / ".lake" / "build" / "bin" / use.program.toLower
+  let ran ← runIn home "timeout" (#["-sKILL", "20", program.toString] ++ use.args) #[("LEAN_BACKTRACE", some "0")]
+    use.input use.setup
   let files ← (← home.readDir).mapM fun file => return (file.fileName, ← IO.FS.readFile file.path)
-  return { code := ran.code, output := ran.printed, errors := if ran.code < 124 then ran.errors else ""
-           files := (files.qsort fun one other => one.1 < other.1).toList }
+  let did : Did := { code := ran.exitCode, output := ran.stdout, errors := if ran.exitCode < 124 then ran.stderr else ""
+                     files := (files.qsort fun one other => one.1 < other.1).toList }
+  unless did == does do
+    throw (.userError s!"{use.program} {use.args} of {dir} does {repr did} in place of {repr does}")
+
+structure Fixture where
+  name : String
+  program : String := "Drain"
+  edits : List Edit := []
+  code : UInt32 := 0
+  says : List String := []
+  uses : List Use := []
+
+def Fixture.run (fixture : Fixture) (root : System.FilePath) : IO Unit := do
+  let dir := root / fixture.name
+  copyProgram root fixture.program dir fixture.edits
+  lake dir "lint" fixture.code fixture.says
+  if fixture.code == 0 then lake dir "comparator --config .lake/build/softwareChallenge/solver.json"
+  for use in fixture.uses do use.run dir
+
+abbrev Check := String × (System.FilePath → IO Unit)
 
 def vocabulary : String := "Drain.lean"
 
@@ -133,6 +125,18 @@ def native : String := "Drain/Outside.c"
 def challenge : String := "Drain/Challenge.lean"
 
 def solution : String := "Drain/Solution.lean"
+
+def declaring (text : String) : Edit := .before vocabulary "def refusal" s!"{text}\n\n"
+
+def supposing (text : String) : Edit := .before outside "@[reducible] def disk" s!"{text}\n\n"
+
+def inC (text : String) : Edit := .before native "lean_obj_res drain" s!"{text}\n\n"
+
+def promising (text : String) (file : String := challenge) : Edit := .before file "theorem main_drains" s!"{text}\n\n"
+
+def defining (text : String) (file : String := solution) : Edit := .before file "def main " s!"{text}\n\n"
+
+def importing (line : String) (file : String := solution) : Edit := .after file "public import Drain\n" s!"{line}\n"
 
 def drains : Use := {}
 
@@ -146,10 +150,7 @@ def drainsNothing : Use := { drains with args := [], right := { code := 2, files
 def full : String := "exec > /dev/full; trap '' XFSZ; ulimit -f 0; "
 
 def drainsFull : Use := { drains with
-  limits := full, right := { code := 1, files := drains.files, errors := "drain: cannot drain log\n" } }
-
-def drainsLocked : Use := { drains with
-  limits := "chmod a-w *; ", right := { drainsFull.right with output := "text\n" } }
+  setup := full, right := { code := 1, files := drains.files, errors := "drain: cannot drain log\n" } }
 
 def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n")]
                           right := { output := "text\n", files := [("name.long", "")] } }
@@ -158,29 +159,16 @@ def keeps : Use := { program := "Keep", input := "kept text"
                      right := { files := [("log", "text\nkept text"), ("other", "kept")] } }
 
 def ownsUp : Use := { keeps with
-  limits := full, right := { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in log\n" } }
+  setup := full, right := { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in log\n" } }
 
 def ownsUpToPart : Use := { ownsUp with
-  limits := "trap '' XFSZ; exec prlimit --fsize=9 \"$0\" \"$@\"; "
+  setup := "trap '' XFSZ; exec prlimit --fsize=9 \"$0\" \"$@\"; "
   right := { ownsUp.right with files := [("log", "text\nkept"), ("other", "kept")] } }
-
-def ownsUpUnread : Use := { ownsUp with limits := "exec < .; " }
 
 def scales : Use := { program := "Scale", args := ["3", "1", "4", "1", "5", "9"], files := []
                       right := { output := "#[3.000000, 12.000000, 3.000000, 15.000000, 27.000000]\n" } }
 
 def joins : Use := { program := "Join", args := ["log", "other"]
                      right := { output := "text\nkept", files := keeps.files } }
-
-def requiring (name module text : String) : List Edit := [
-  .replace "lakefile.lean" "require software_challenge from git"
-    s!"require «{name}» from \"{name}\"\n\nrequire software_challenge from git",
-  .write s!"{name}/lakefile.lean"
-    s!"import Lake\nopen Lake DSL\n\npackage «{name}»\n\nlean_lib «{module}» where\n  roots := #[`{module}]\n",
-  .write s!"{name}/{module}.lean" text,
-  .replace "lake-manifest.json" "\"configFile\": \"lakefile.lean\"}]" (s!"\"configFile\": \"lakefile.lean\"},\n  \
-    \{\"type\": \"path\", \"scope\": \"\", \"name\": \"{name}\", \"manifestFile\": \"lake-manifest.json\", \
-    \"inherited\": false, \"dir\": \"{name}\", \"copy\": false, \"configFile\": \"lakefile.lean\"}]"),
-  .replace ".gitignore" "/.lake\n" s!"/.lake\n/{name}/.lake\n"]
 
 end SoftwareChallengeTests

@@ -1,7 +1,6 @@
 module
 
 public import Scale
-public import SoftwareChallenge.Shell
 
 @[expose] public section
 

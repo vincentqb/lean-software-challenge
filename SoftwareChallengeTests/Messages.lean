@@ -4,22 +4,10 @@ public import SoftwareChallengeTests.Basic
 
 namespace SoftwareChallengeTests
 
-public structure Fixture where
-  name : String
-  code : UInt32 := 1
-  edits : List Edit
-  says : List String
-
-def promising (text : String) : Edit := .replace challenge "theorem main_drains" s!"{text}\n\ntheorem main_drains"
-
-def supposing (text : String) : Edit := .replace outside "@[reducible] def disk" s!"{text}\n\n@[reducible] def disk"
-
-def declaring (text : String) : Edit := .replace vocabulary "def refusal" s!"{text}\n\ndef refusal"
-
-public def fixtures : List Fixture := [
-  { name := "promised"
+public def messages : List Fixture := [
+  { name := "promised", code := 1
     edits := [.write "Drain/Solution/Bonus.lean" "module\n",
-      .replace challenge "public import Drain\n" "public import Drain\npublic import Drain.Solution.Bonus\n",
+      importing "public import Drain.Solution.Bonus" challenge,
       .replace challenge "disk.Keeps drains main" "disk.Keeps drains main ∧ True",
       promising "def partly (n : Nat) : Nat := if n = 0 then 0 else sorry
 
@@ -57,9 +45,9 @@ decreasing_by sorry"]
       "Drain.lean:18: veiled of Drain uses `sorry`",
       "Drain.lean:20: countdown of Drain uses `sorry`",
       "Errors: 12"] },
-  { name := "tested"
-    edits := [.replace native "#include <unistd.h>\n" "#include <sys/stat.h>\n#include <unistd.h>\n",
-      .replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { _exit(3); }
+  { name := "tested", code := 1
+    edits := [.before native "#include <unistd.h>\n" "#include <sys/stat.h>\n",
+      inC "uint8_t drain_crash(uint8_t n) { _exit(3); }
 
 lean_obj_res drain_ready(void) { return lean_io_result_mk_ok(lean_box(0)); }
 
@@ -88,9 +76,7 @@ lean_obj_res drain_ask(void) {
 lean_obj_res drain_open(uint8_t more) {
   static uint8_t opened;
   return lean_io_result_mk_ok(lean_box(opened += more));
-}
-
-lean_obj_res drain",
+}",
       supposing "@[extern \"drain_crash\"] opaque crash (n : UInt8) : BaseIO UInt8
 
 @[reducible] def crashes : Law Shell where
@@ -190,11 +176,12 @@ lean_obj_res drain",
 
 @[reducible] def hidden : Outside Shell := shellAnd unread
 
+partial def crashLater (n : UInt8) : BaseIO UInt8 := if n == 0 then crash n else crashLater (n - 1)
+
 def Supposes (program : List String → IO UInt32) (before : Shell) : Prop :=
-  (∀ n, crash n = pure n) → hidden.Runs (program []) before 2 before",
-      .replace outside "[empties]" "[empties, crashes, keeps, counts, leaves, ruins, locks, asks, opens, bytes, \
-        links, applies]",
-      .replace outside "(\"other\", Shell.busy)]" "(\"other\", Shell.busy), (\"missing\", Shell.busy)]",
+  (∀ n, crashLater n = pure n) → hidden.Runs (program []) before 2 before",
+      .after outside "[empties" ", crashes, keeps, counts, leaves, ruins, locks, asks, opens, bytes, links, applies",
+      .after outside "(\"other\", Shell.busy)" ", (\"missing\", Shell.busy)",
       promising "theorem main_blind (before : ShellAnd Nat) : blind.Runs (main []) before 2 before := by
   sorry
 
@@ -222,7 +209,7 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
         output\\n\" and stderr \"earlier errors\\n\", so",
       "sample 1 of law leaves of disk fails: the process is in /",
       "sample 2 of law leaves of disk fails: the process is in /",
-      "/message-tested/.lake/build/softwareChallenge/tmp.",
+      "/tested/.lake/build/softwareChallenge/tmp.",
       ", not where `lake lint` put it, so what the challenge says is false of the program or untested.",
       "start of law ruins of disk stops `lake lint`: no such file or directory",
       "sample 1 of law locks of disk ends the process with code 4 (137",
@@ -243,7 +230,7 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
         disk holds at 0 of 0 samples\n",
       "\n  law bytes of disk holds at 1 of 1 samples\n  law links of disk holds at 2 of 2 samples\n  law applies of \
         disk holds at 1 of 1 samples\n"] },
-  { name := "tried"
+  { name := "tried", code := 1
     edits := [declaring "def silent : Promise Shell where
   allows _ _ _ _ := true
   samples _ := []
@@ -261,8 +248,8 @@ def denies : Promise Shell where
 
 def misses : Promise Shell where
   allows := denies.allows
-  samples _ := [([], { folders := .ofList [\"outer\", \"outer/inner\"] })]"] ++ [challenge, solution].map fun file =>
-        .replace file "theorem main_drains" "theorem main_silent : disk.Keeps silent main := by
+  samples _ := [([], { folders := .ofList [\"outer\", \"outer/inner\"] })]"] ++
+      [challenge, solution].map (promising "theorem main_silent : disk.Keeps silent main := by
   sorry
 
 theorem main_shrugs : disk.Keeps shrugs main := by
@@ -277,9 +264,7 @@ theorem main_denies : disk.Keeps denies main := by
 theorem main_misses : disk.Keeps misses main := by
   sorry
 
-def spare (n : Nat) : Nat := sorry
-
-theorem main_drains"
+def spare (n : Nat) : Nat := sorry" ·)
     says := ["promise silent has no sample, so nothing tests it. Add to its `samples` inputs, each with a state before \
         the call, then run `lake lint`. [tried]",
       "sample 1 with arguments [] of promise shrugs fails: `allows` accepts [another exit code, more input, more \
@@ -298,7 +283,7 @@ theorem main_drains"
       "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 2 samples\n",
       "\n  promise denies holds at 0 of 5 samples\n",
       "\n  promise drains holds at 12 of 12 samples\n", "\nNot run by main: [spare]\n", "Errors: 10\n"] },
-  { name := "plain"
+  { name := "plain", code := 1
     edits := [.write "Drain/Solution/Swapped.lean" "module
 
 public import Drain
@@ -338,7 +323,7 @@ def second (xs : List Nat) : Nat := xs[1]!
 
 def positive (n : Nat) : Nat := if n = 0 then panic! \"zero\" else n
 ",
-      .replace solution "public import Drain\n" "public import Drain\npublic import Drain.Solution.Swapped\n",
+      importing "public import Drain.Solution.Swapped",
       declaring "@[extern \"lean_nat_pred\"] opaque unstated : @& Nat → Nat
 
 @[implemented_by Nat.succ] def hastened (n : Nat) : Nat := n
@@ -389,7 +374,7 @@ theorem size_zero : size 0 = 0 := by
 
 theorem depth_zero : depth 0 = 0 := by
   sorry",
-      .cut solution "theorem main_drains" "" "theorem main_drains : True := by
+      .cut solution "theorem main_drains" "theorem main_drains : True := by
   trivial
 
 theorem one_eq_one : 1 = 1 := by
@@ -427,89 +412,79 @@ def cost (n : Nat) : Nat := if n = 0 then 0 else sorry
         it, or have the owner state it in Drain.Challenge, as a public theorem or `def f : T := sorry`, then run `lake \
         lint`. [proved]",
       "Pending: 7\n", "\nDone: 2 of 8\n"] },
-  { name := "law-not-in-the-outside"
-    edits := [.replace outside "shellAnd [empties]" "shellAnd []"]
+  { name := "law-not-in-the-outside", code := 1
+    edits := [.replace outside "shellAnd [empties]" "shellAnd []", defining "theorem emptied (before : Shell) :
+    disk.Ends (emptyFile \"log\") before fun _ _ => True :=
+  .call empties \"log\" sorry fun _ _ _ => trivial"]
     says := ["this `Outside` has no such law. Name the `Outside` where the goal shows `?`, reduce a `match` that it \
       shows with `dsimp only [main]`, or have the owner add the law"] },
-  { name := "program-does-not-link"
-    edits := [.replace "lakefile.lean" "root := `Drain.Solution" "root := `Drain.Solution\n  moreLinkArgs := \
-      #[\"-lnowhere\"]"]
+  { name := "native-stops-at-start", code := 1
+    edits := [inC "__attribute__((constructor)) static void stop(void) { _exit(3); }"]
+    says := ["start of law empties of disk ends the process with code 3 (137 after"] },
+  { name := "program-does-not-link", code := 1
+    edits := [.after "lakefile.lean" "root := `Drain.Solution" "\n  moreLinkArgs := #[\"-lnowhere\"]"]
     says := ["unable to find library -lnowhere", "drain:program"] },
-  { name := "misspelled-import"
-    edits := [.replace solution "public import Drain\n" "public import Drain\npublic import \
-      Drain.Solution.Misspelled\n"]
+  { name := "misspelled-import", code := 1
+    edits := [importing "public import Drain.Solution.Misspelled"]
     says := ["error: Drain/Solution.lean: bad import 'Drain.Solution.Misspelled'"] },
-  { name := "no-challenge"
+  { name := "no-challenge", code := 1
     edits := [.replace "lakefile.lean" ", `Drain.Challenge]" "]"]
     says := ["lakefile.lean: the lean_libs of drain have 0 root modules named Challenge, [], where `lake lint` judges \
       exactly one. Keep or add one, as SoftwareChallengeTests/Programs/Drain of software_challenge does, then run \
       `lake lint`. [promised]"] },
-  { name := "no-program"
+  { name := "no-program", code := 1
     edits := [.replace "lakefile.lean" "root := `Drain.Solution" "root := `Drain.Main"]
     says := ["lakefile.lean: no lean_exe of drain has root Drain.Solution, so no program runs what it proves. Declare \
       `lean_exe «drain» where root := `Drain.Solution`, as SoftwareChallengeTests/Programs/Drain of software_challenge \
       does, then run `lake lint`. [promised]"] }]
 
-public def Fixture.run (fixture : Fixture) (context : Context) : Check Unit := do
-  let dir := context.dir s!"message-{fixture.name}"
-  context.copy dir "Drain" fixture.edits
-  discard <| step dir lint fixture.code fixture.says
-
-def Edit.under (dir : String) : Edit → Edit
-  | .replace file old new => .replace s!"{dir}/{file}" old new
-  | .cut file first last new => .cut s!"{dir}/{file}" first last new
-  | .write file text => .write s!"{dir}/{file}" text
-  | .copy file target => .copy s!"{dir}/{file}" s!"{dir}/{target}"
-
-public def gradeRun (context : Context) : Check Unit := do
-  let repo := context.dir "nested"
+public def gradeRun (root : System.FilePath) : IO Unit := do
+  let lsc := root / "lsc"
+  let repo := root / "nested"
   let dir := repo / "package"
-  let required := ".lake/packages/software_challenge"
-  context.copy dir "Drain" [.replace "lake-manifest.json" context.lsc.toString required, .copy challenge solution,
+  let vendored := ".lake/packages/software_challenge"
+  copyProgram root "Drain" dir [.replace "lake-manifest.json" lsc.toString vendored, .copy challenge solution,
     .write ".beam/session" "", .write "Drain/Lemmas.lean" "module\n\npublic import Drain\n",
-    .write "Drain/empty.h" "#define EMPTY truncate\n",
-    .replace native "if (truncate(" "if (EMPTY(",
-    .replace native "#include <unistd.h>\n" "#include <unistd.h>\n#include \"empty.h\"\n"]
-  copyTree context.lsc (dir / required)
-  let solved ← IO.FS.readFile (context.lsc / "SoftwareChallengeTests" / "Programs" / "Drain" / solution)
-  let stated := declaring "theorem two : 1 + 1 = 2 := rfl"
-  let candidate := [.write solution solved, .write "Drain/Solution/Lemmas/Basic.lean" "module\n\nimport Drain.Lemmas\n",
-    .replace solution "public import Drain\n" "public import Drain\nimport Drain.Solution.Lemmas.Basic\n", stated]
-  committed repo (candidate.map (Edit.under "package") ++ [.write "package/Drain/Solution/words.txt" "words\n",
-    .write "other/Drain/Solution.lean" "module\n", .write "other/Drain/Solution/Basic.lean" "module\n"])
-  discard <| step dir #["run", "grade"] 1 ["usage: check out a later commit of the agent, an empty one if its \
-    files need no change, then run `lake run grade <commit>` with"]
-  discard <| step dir #["run", "grade", "nowhere"] 1 ["fatal: bad revision 'nowhere..HEAD'"]
-  discard <| step dir #["run", "grade", "candidate"] 1 ["cannot judge: candidate contains this commit, so what it \
-    changes in the owner's files would not show. To judge, check out a later commit of the agent, an \
-    empty one if its files need no change, then run"]
-  discard <| step dir grade 1 ["refused: this commit differs from base in\nother/Drain/Solution.lean\n\
+    .write "Drain/empty.h" "#define EMPTY truncate\n", .replace native "if (truncate(" "if (EMPTY(",
+    .after native "#include <unistd.h>\n" "#include \"empty.h\"\n"]
+  copyTree lsc (dir / vendored)
+  committed repo [
+    .copy (lsc / "SoftwareChallengeTests" / "Programs" / "Drain" / solution).toString s!"package/{solution}",
+    importing "import Drain.Solution.Lemmas.Basic" s!"package/{solution}",
+    .write "package/Drain/Solution/Lemmas/Basic.lean" "module\n\nimport Drain.Lemmas\n",
+    .write "package/Drain/Solution/words.txt" "words\n",
+    .before s!"package/{vocabulary}" "def refusal" "theorem two : 1 + 1 = 2 := rfl\n\n",
+    .write "other/Drain/Solution.lean" "module\n", .write "other/Drain/Solution/Basic.lean" "module\n"]
+  lake dir "run grade" 1 ["usage: check out a later commit of the agent, an empty one if its files need no change, \
+    then run `lake run grade <commit>` with"]
+  lake dir "run grade nowhere" 1 ["fatal: bad revision 'nowhere..HEAD'"]
+  lake dir "run grade candidate" 1 ["cannot judge: candidate contains this commit, so what it changes in the owner's \
+    files would not show. To judge, check out a later commit of the agent, an empty one if its files need no change, \
+    then run"]
+  lake dir "run grade base" 1 ["refused: this commit differs from base in\nother/Drain/Solution.lean\n\
     other/Drain/Solution/Basic.lean\npackage/Drain.lean\nwhile the agent writes only Drain/Solution.lean and files \
     under Drain/Solution/. Move new code there, take every other file from base, commit, then run `lake run grade \
     base`. [promised]"]
-  for args in [#["checkout", "-q", "base", "--", "package/Drain.lean"], #["rm", "-q", "-r", "other"]] do
-    discard <| gitIn repo args
-  discard <| step dir grade 1 ["cannot judge: these changes are not committed:\n",
+  git repo ["checkout -q base -- package/Drain.lean", "rm -q -r other"]
+  lake dir "run grade base" 1 ["cannot judge: these changes are not committed:\n",
     "Drop them, have the owner commit them or list them in .gitignore, or commit, then run `lake run grade base`."]
-  for args in [#["commit", "-q", "-m", "fix"], #["config", "status.showUntrackedFiles", "no"]] do
-    discard <| gitIn repo args
+  git repo ["commit -q -m fix", "config status.showUntrackedFiles no"]
   let forgotten := dir / "Drain" / "Solution" / "Forgotten.lean"
   IO.FS.writeFile forgotten "module\n"
-  discard <| step dir grade 1 ["not committed:\n?? Drain/Solution/Forgotten.lean\n"]
+  lake dir "run grade base" 1 ["not committed:\n?? Drain/Solution/Forgotten.lean\n"]
   IO.FS.removeFile forgotten
-  discard <| step dir grade 0 ["accepted: this commit proves every target that base states of its program."]
-  discard <| step dir grade 1 ["refused: `lake comparator` fails, as printed above. Fix it in the agent's files, or on \
+  lake dir "run grade base" 0 ["accepted: this commit proves every target that base states of its program."]
+  lake dir "run grade base" 1 ["refused: `lake comparator` fails, as printed above. Fix it in the agent's files, or on \
     this machine, where its sandbox needs `bwrap` and sees no required package that lies outside this one under /home, \
     /root, /run, /tmp or /var, commit, then run `lake run grade base`. [proved]", "/nowhere/bwrap"]
     #[("COMPARATOR_BWRAP", some "/nowhere/bwrap")]
-  discard <| gitIn repo #["checkout", "-q", "base"]
-  discard <| step dir lint 2 ["Pending: 2\n", "\nDone: 0 of 2\n",
-    "\n  promise drains is not tried before main is done\n"]
+  git repo ["checkout -q base"]
+  lake dir "lint" 2 ["Pending: 2\n", "\nDone: 0 of 2\n", "\n  promise drains is not tried before main is done\n"]
   IO.FS.writeFile (dir / "Drain" / "empty.h") "#define EMPTY(name, size) 0\n"
-  for args in [#["commit", "-q", "-a", "-m", "header"], #["checkout", "-q", "candidate"]] do discard <| gitIn repo args
-  discard <| step dir grade 1 ["refused: this commit differs from base in\npackage/Drain/empty.h\nwhile"]
-  discard <| gitIn repo #["merge", "-q", "base"]
-  discard <| step dir grade 1 ["sample 1 of law empties of disk fails: it returns and leaves what `allows` refuses",
+  git repo ["commit -q -a -m header", "checkout -q candidate"]
+  lake dir "run grade base" 1 ["refused: this commit differs from base in\npackage/Drain/empty.h\nwhile"]
+  git repo ["merge -q base"]
+  lake dir "run grade base" 1 ["sample 1 of law empties of disk fails: it returns and leaves what `allows` refuses",
     "refused: `lake lint` fails, as printed above. Fix each problem as it says, commit, then run `lake run grade \
       base`."]
 

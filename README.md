@@ -12,12 +12,12 @@ On an agent's commit, `lake run grade <owner's commit>` accepts only a program t
 - No check sees whether the promise says what you mean, so state in the challenge also what its functions must do.
 - Samples must run each branch of the C that they can, fail for wrong versions of it and, in one of the promise, start
   all of its threads. Make what samples share a function, since the program computes each constant at every start.
-- To see what samples miss, compile the C of a copy with other flags, and put what `gcc -print-file-name=FILE` prints
-  in `moreLinkArgs` of its `lean_exe`. With `-O0 --coverage` and `libgcov.a`, `GCOV_ERROR_FILE=/dev/null lake lint`
-  and then `gcov -b` show the branches. With `-g -fsanitize=thread` and `libtsan.so`, the program itself, run with
-  that file in `LD_PRELOAD`, shows races.
+- To see what samples miss, compile the C of a copy with more flags, and put what `gcc -print-file-name=FILE` prints in
+  `moreLinkArgs` of its `lean_exe`. With `-O0 --coverage` and `libgcov.a`, `GCOV_ERROR_FILE=/dev/null lake lint` and
+  `gcov -b` show branches. With `-g -fsanitize=thread` and `libtsan.so`, also in `LD_PRELOAD`, a run shows races.
 - Beside Drain, Join runs threads under one law, Keep adds a state of its own, loops and a full disk, and Scale changes
-  an array in place. The lemmas for proofs are in `SoftwareChallenge/Outside.lean` and `SoftwareChallenge/Shell.lean`.
+  an array in place. In proofs, `steps [laws, lemmas]` reduces a program to plain facts, with loops by `Ends.loop` or
+  `Ends.forIn` and an invariant. All lemmas are in `SoftwareChallenge/Outside.lean` and `Shell.lean`.
 - `Shell` sees the standard streams, the files directly in the current folder, by name and content, except those that
   a stream is open on, and its subfolders, by name only. Nothing sees time, memory, file modes, links, a closed stdout,
   a pipe as stdin, or an argument that is not UTF-8.

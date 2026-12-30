@@ -1,0 +1,7 @@
+{"challenge_module": "SoftwareChallenge.Challenge",
+  "solution_module": "SoftwareChallenge.Solution",
+  "theorem_names": ["SoftwareChallenge.accepted_program_keeps_its_promise",
+    "SoftwareChallenge.accepted_laws_held_at_their_samples",
+    "SoftwareChallenge.nothing_is_proved_of_a_call_without_a_law"],
+  "definition_names": [],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]}

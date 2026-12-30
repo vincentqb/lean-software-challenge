@@ -1,7 +1,8 @@
 module
 
-import SoftwareChallenge.Solution
+import all SoftwareChallenge.Solution
 public import SoftwareChallenge.Outside
+import all SoftwareChallenge.Outside
 import SoftwareChallenge.Shell
 import all Init.System.IO
 import all Init.System.ST
@@ -11,62 +12,28 @@ namespace SoftwareChallengeTests
 
 open SoftwareChallenge Outside
 
-variable {Seen α β : Type} {outside : Outside Seen} {law : Law Seen} {sample : law.Input × Seen}
-  {act : law.Input → IO law.Output}
-
-noncomputable def lookedAt (outside : Outside Seen) (world : World) : Option Seen :=
-  (run outside.look world).1.toOption
-
-structure Faithful (outside : Outside Seen) : Prop where
-  same : ∀ seen, outside.same.beq seen seen
-  sets : ∀ seen world, ∃ after, run (outside.set seen) world = (.ok (), after) ∧ lookedAt outside after = some seen
-
-theorem run_look {world : World} {seen : Seen} (looks : lookedAt outside world = some seen) :
-    ∃ after, run outside.look world = (.ok seen, after) := by
-  unfold lookedAt at looks
-  match e : run outside.look world with
-  | (.ok _, after) => rw [e] at looks; cases looks; exact ⟨after, rfl⟩
-  | (.error _, _) => rw [e] at looks; cases looks
-
-theorem run_passed {action : IO α} {next : α → IO β} {value : α} {world : World}
-    (passes : (run action world).1 = .ok value) :
-    run (action >>= next) world = run (next value) (run action world).2 := by
-  rw [run_bind]
-  match e : run action world with
-  | (.ok _, _) => rw [e] at passes; cases passes; rfl
-  | (.error _, _) => rw [e] at passes; cases passes
-
-theorem holding_law_is_judged_so (faithful : Faithful outside) (holds : law.Holds (lookedAt outside))
-    (acts : ∀ input before, (∃ result after, law.allows input before result after) →
-      Leads (lookedAt outside) (act input) before fun result after => law.allows input before result after)
-    (possible : ∃ result after, law.allows sample.1 sample.2 result after)
-    (tells : ∀ result after, law.allows sample.1 sample.2 result after →
-      ∃ other ∈ outside.near after, law.allows sample.1 sample.2 result other.2 = false)
-    (world : World) : (run (outside.judge law sample act sample.1) world).1 = .ok () := by
-  obtain ⟨ready, set, seen⟩ := faithful.sets sample.2 world
-  obtain ⟨_, start, opens, still, _⟩ := holds ready
-  obtain ⟨after, looks, fits⟩ := acts sample.1 sample.2 possible start (still.trans seen)
-  obtain ⟨_, look⟩ := run_look looks
-  unfold judge
-  generalize outside.near = near at tells ⊢
-  simp [run_bind, set, opens, run_toBaseIO, look, fits, tells _ _ fits, run_pure, -bind_pure_comp]
-
-theorem holding_law_passes (faithful : Faithful outside) (holds : law.Holds (lookedAt outside))
+theorem holding_law_passes {Seen : Type} {outside : Outside Seen} {see : World → Option Seen} {law : Law Seen}
+    {sample : law.Input × Seen} (holds : law.Holds see) (same : ∀ seen, outside.same.beq seen seen)
+    (sets : ∀ seen world, ∃ after, run (outside.set seen) world = (.ok (), after) ∧ see after = some seen)
+    (looks : ∀ seen world, see world = some seen → (run outside.look world).1 = .ok seen)
     (possible : ∃ result after, law.allows sample.1 sample.2 result after)
     (tells : ∀ result after, law.allows sample.1 sample.2 result after →
       ∃ other ∈ outside.near after, law.allows sample.1 sample.2 result other.2 = false)
     (world : World) : (run (outside.agrees law sample) world).1 = .ok () := by
   obtain ⟨act, called, call, _, acts⟩ := holds world
-  obtain ⟨ready, set, seen⟩ := faithful.sets sample.2 called
-  obtain ⟨_, opened, opens, shut, _⟩ := holds ready
-  obtain ⟨looked, look⟩ := run_look (shut.trans seen)
-  have passes := holding_law_is_judged_so faithful holds acts possible tells
-  simp [agrees, makes, Runtime.deepCopy, ShareCommon.shareCommon', run_bind, call, set, opens, look, faithful.same,
-    run_passed (passes _), passes _, -bind_pure_comp]
+  have judged (world : World) : (run (outside.judge law sample act sample.1) world).1 = .ok () := by
+    obtain ⟨ready, set, seen⟩ := sets sample.2 world
+    obtain ⟨_, start, opens, still, _⟩ := holds ready
+    obtain ⟨after, sees, fits⟩ := acts sample.1 sample.2 possible start (still.trans seen)
+    simp [judge, passed, set, opens, run_toBaseIO, looks _ _ sees, fits, tells _ _ fits, run_pure, -bind_pure_comp]
+  obtain ⟨ready, set, seen⟩ := sets sample.2 called
+  obtain ⟨_, _, opens, shut, _⟩ := holds ready
+  simp [agrees, makes, Runtime.deepCopy, ShareCommon.shareCommon', passed, call, set, opens,
+    looks _ _ (shut.trans seen), same, judged, run_pure, -bind_pure_comp]
 
 section
 
-variable (full : World → Prop) [DecidablePred full]
+variable (full : World → Bool)
 
 def save : IO Unit := fun world => if full world then .error (.userError "full") world else .ok () world
 
@@ -101,11 +68,8 @@ def saveOnce (_ : List String) : IO UInt32 := do
 
 theorem saver_accepted : (saver full).Accepted where
   promised := .head _
-  proved := by
-    intro _ stated
-    cases List.mem_singleton.mp stated
-    exact fun _ before => .bind (.call (law := saves full) (.head _) rfl () ⟨.ok (), before, rfl⟩)
-      fun _ _ _ => .pure rfl
+  proved := List.forall_mem_singleton.mpr fun _ _ =>
+    .bind (.call (saves full) () (absurd ⟨(), (), rfl⟩) fun _ _ _ => .pure rfl)
   plain := rfl
   linked := rfl
   tested := by simp [Outside.Passes, Outside.checks]
@@ -119,17 +83,12 @@ theorem a_full_disk_leaves_the_other_runs (world : World) (well : ¬full world) 
   nothingPanics := rfl
   nothingElseWrites := rfl
   noOtherCodeRuns _ _ _ _ _ := by
-    refine ⟨fun world => if full world then none else some (), world, fun _ known => ?_, by simp [well], ?_⟩
-    · cases List.mem_singleton.mp known
-      refine fun start => ⟨_, start, rfl, rfl, fun _ _ _ world seen => ?_⟩
-      by_cases bad : full world
-      · simp [bad] at seen
-      · exact ⟨(), by simp [save, run, bad]⟩
-    · intro code last ends
-      have saves : run (save full) world = (.ok (), world) := by simp [save, run, well]
-      simp only [saveOnce, run_bind, saves, run_pure] at ends
-      cases ends
-      simp [well]
+    refine ⟨fun world => if full world then none else some (), world, List.forall_mem_singleton.mpr fun start =>
+      ⟨_, start, rfl, rfl, fun _ _ _ world seen => ⟨(), by simp_all [save, run]⟩⟩, by simp [well], fun _ _ ends => ?_⟩
+    have saves : run (save full) world = (.ok (), world) := by simp [save, run, well]
+    simp only [saveOnce, run_bind, saves, run_pure] at ends
+    cases ends
+    simp [well]
 
 end
 
@@ -137,9 +96,46 @@ def printed (lines : List String) (seen : Shell) : Shell :=
   { seen with output := lines.foldl (fun all line => all ++ line.toUTF8) seen.output }
 
 theorem a_loop_prints_each_line (lines : List String) (before : Shell) :
-    shell.Runs (do for line in lines do IO.print line) before () (printed lines before) :=
-  Ends.forIn (fun left _ seen => printed left seen = printed lines before) rfl
-    (fun line _ _ _ same => (Runs.print line).then (.pure same)) fun _ _ same => .pure ⟨rfl, same⟩
+    shell.Runs (do for line in lines do IO.print line) before () (printed lines before) := by
+  steps [Ends.forIn fun left _ seen => printed left seen = printed lines before]
+  case step same => exact same
+  case stops same => exact ⟨rfl, same⟩
+
+opaque tick : IO Unit
+
+opaque blend (one two three : Nat) : IO Nat
+
+@[reducible] def ticks : Law Shell where
+  call := return fun (_ : Unit) => tick
+  allows
+    | (), before, .ok (), after => after == before
+    | _, _, .error _, _ => false
+  samples _ := []
+
+@[reducible] def blends : Law Shell where
+  Input := Nat × Nat × Nat
+  Output := Nat
+  call := return fun (one, two, three) => blend one two three
+  allows
+    | (one, two, three), before, .ok blended, after => blended == one + two + three && after == before
+    | _, _, .error _, _ => false
+  samples _ := []
+
+theorem steps_knows_each_action (before : Shell) : (shellAnd [ticks, blends]).Runs (do
+      let input ← IO.getStdin
+      let text := (← input.read 3) ++ (← input.readBinToEnd)
+      tick
+      discard <| blend 1 2 3
+      (← IO.getStderr).putStr "read "
+      IO.eprint "all "
+      IO.eprintln "of"
+      let output ← IO.getStdout
+      output.write text
+      output.flush
+      IO.println "it") before ()
+    { before with input := .empty, output := before.output ++ before.input ++ "it\n".toUTF8
+                  errors := before.errors ++ "read ".toUTF8 ++ "all ".toUTF8 ++ "of\n".toUTF8 } := by
+  steps [ticks, blends] <;> simp_all [ByteArray.append_assoc]
 
 theorem readBinFile_promises_nothing_of_a_path (before after : Shell) (result : Except IO.Error ByteArray)
     (missing : before.files["folder/name"]? = none) :

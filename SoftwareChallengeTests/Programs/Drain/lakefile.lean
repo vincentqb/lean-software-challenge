@@ -8,10 +8,10 @@ package «drain» where
 require software_challenge from git "https://github.com/vincentqb/lean-software-challenge" @ "main"
 
 target outsideO pkg : System.FilePath := do
-  let headers ← inputDir (pkg.dir / "Drain") true (·.extension == some "h")
-  let source := (← inputTextFile (pkg.dir / "Drain" / "Outside.c")).zipWith (fun source _ => source) headers
-  buildO (pkg.buildDir / "outside.o") source #["-isystem", (← getLeanIncludeDir).toString] #["-fPIC", "-O2", "-Wall",
-    "-Wextra", "-Wconversion", "-Wno-sign-conversion", "-Werror"] "cc"
+  let sources ← inputDir (pkg.dir / "Drain") true (·.extension matches some "c" | some "h")
+  buildO (pkg.buildDir / "outside.o") (sources.map fun _ => pkg.dir / "Drain" / "Outside.c")
+    #["-isystem", (← getLeanIncludeDir).toString]
+    #["-fPIC", "-O2", "-Wall", "-Wextra", "-Wconversion", "-Wno-sign-conversion", "-Werror"]
 
 @[default_target]
 lean_lib «Drain» where
