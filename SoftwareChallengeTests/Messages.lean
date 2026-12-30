@@ -73,7 +73,7 @@ lean_obj_res drain_link_up(b_lean_obj_arg unit) { return lean_io_result_mk_ok(le
 
 uint8_t drain_apply(b_lean_obj_arg change, uint8_t n) {
   lean_inc(change);
-  return lean_unbox(lean_apply_1(change, lean_box(n)));
+  return (uint8_t)lean_unbox(lean_apply_1(change, lean_box(n)));
 }
 
 lean_obj_res drain_ruin(void) { _exit(unlink(\"../report\")); }
@@ -211,18 +211,19 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
         run `lake lint`. [tested]",
       "law counts of disk has no sample, so nothing tests it. Add to its `samples` inputs, each with a state before \
         the call, then run `lake lint`. [tested]",
-      "sample 1 of law crashes of disk ends the process with code 3 (137 where all samples together take over 120 s, \
-        so take fewer or smaller ones, and make each constant that they use a function of `Unit`, since the program \
-        computes constants at every start), so what headlines say is false of the program or untested. Correct what \
-        the law calls or opens first, what it allows, the sample, `set`, `look`, the `default` of `own`, or what runs \
-        at start, or import Drain.Outside in Drain.Solution, then run `lake lint`. [tested]",
+      "sample 1 of law crashes of disk ends the process with code 3 (137 after 120 s: what it runs may never return, \
+        or all samples together are too slow, so take fewer or smaller ones, and make each constant that they use a \
+        function of `Unit`, as the program computes constants at every start), so what the challenge says is false of \
+        the program or untested. Correct what the law calls or opens first, what it allows, the sample, `set`, \
+        `look`, the `default` of `own`, or what runs at start, or import Drain.Outside in Drain.Solution, then run \
+        `lake lint`. [tested]",
       "sample 1 of law keeps of disk fails: no such file or directory",
       "sample 3 of law keeps of disk fails: it returns and leaves what `allows` refuses, with stdout \"earlier \
         output\\n\" and stderr \"earlier errors\\n\", so",
       "sample 1 of law leaves of disk fails: the process is in /",
       "sample 2 of law leaves of disk fails: the process is in /",
       "/message-tested/.lake/build/softwareChallenge/tmp.",
-      ", not where `lake lint` put it, so what headlines say is false of the program or untested.",
+      ", not where `lake lint` put it, so what the challenge says is false of the program or untested.",
       "start of law ruins of disk stops `lake lint`: no such file or directory",
       "sample 1 of law locks of disk ends the process with code 4 (137",
       "sample 1 of law asks of disk fails: it returns and leaves what `allows` refuses, with",
@@ -284,9 +285,9 @@ theorem main_drains"
       "sample 1 with arguments [] of promise shrugs fails: `allows` accepts [another exit code, more input, more \
         output, more errors, one more file, one more folder, other output, other content, one file less, one folder \
         less] too, which `leaves` does not name, with stdout \"earlier output\\n\" and stderr \"earlier errors\\n\", \
-        so what headlines say is false of the program or untested. Correct main, or have the owner say in the promise \
-        exactly how main ends and in `leaves` what it leaves open, or correct the sample, the law or the C that main \
-        relies on, then run `lake lint`. [tried]",
+        so what the challenge says is false of the program or untested. Correct main, or have the owner say in the \
+        promise exactly how main ends and in `leaves` what it leaves open, or correct the sample, the law or the C \
+        that main relies on, then run `lake lint`. [tried]",
       "sample 1 with arguments [more] of promise shrugs fails: ",
       "sample 1 with arguments [] of promise mumbles fails: `allows` accepts [more input, more errors] too, ",
       "sample 1 with arguments [-n, name] of promise denies fails: it ends with code 2 and leaves what `allows` \

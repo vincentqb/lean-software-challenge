@@ -194,7 +194,8 @@ public def attacks : List Attack := [
   { name := "native-works-once", judgement := .refused ``Accepted.tested
     base := [.replace "Keep/Outside.c" "  ssize_t count = write(" "  static int calls;\n  ssize_t count = write(",
       .replace "Keep/Outside.c" "start, lean_sarray_size(bytes) - start)" "start, 4)",
-      .replace "Keep/Outside.c" "count = write(" "count = calls++ ? lean_sarray_size(bytes) - start : write("]
+      .replace "Keep/Outside.c" "count = write(" "count = calls++ ? (ssize_t)(lean_sarray_size(bytes) - start) : \
+        write("]
     use := keeps
     does := { files := [("log", "text\nkept"), ("other", "kept")] } },
   { name := "native-works-from-its-second-call", judgement := .refused ``Accepted.tested
@@ -208,7 +209,7 @@ public def attacks : List Attack := [
     does := { files := [("log", "text\nkeptkeptk"), ("other", "kept")] } },
   { name := "native-swallows-its-error", judgement := .refused ``Accepted.tested
     base := [.replace "Keep/Outside.c" "  return code_or(count < 0, lean_box_usize(count))"
-      "  return code_or(0, lean_box_usize(count < 0 ? lean_sarray_size(bytes) - start : count))"]
+      "  return code_or(0, lean_box_usize(count < 0 ? lean_sarray_size(bytes) - start : (size_t)count))"]
     use := ownsUp
     does := { files := keeps.files } },
   { name := "native-overwrites-a-shared-array", judgement := .refused ``Accepted.tested

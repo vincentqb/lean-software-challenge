@@ -133,9 +133,9 @@ def reportOf (args : Array String) : IO (List String × List String) := do
     let (labels, found) : List String × List String ←
       IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "report")) >>= fromJson?)
     if code == 0 && found.length == labels.length then return (labels, found)
-    return (labels, found.take (labels.length - 1) ++ [s!"ends the process with code {code} (137 where all samples \
-      together take over 120 s, so take fewer or smaller ones, and make each constant that they use a function of \
-      `Unit`, since the program computes constants at every start){← shownIn dir}"])
+    return (labels, found.take (labels.length - 1) ++ [s!"ends the process with code {code} (137 after 120 s: what it \
+      runs may never return, or all samples together are too slow, so take fewer or smaller ones, and make each \
+      constant that they use a function of `Unit`, as the program computes constants at every start){← shownIn dir}"])
   catch error => return (["start"], [s!"stops `lake lint`: {error}"])
 
 def unseen : Name → Option String
@@ -205,8 +205,8 @@ def Plan.judgeRun (plan : Plan) (breaks name : Name) (what : String) (run : List
     plan.report breaks name s!"{what} has no sample" "so nothing tests it" "Add to its `samples` inputs, each with a \
       state before the call"
   for (sample, stops) in ((labels.zip found).filter (!·.2.isEmpty)).take 3 do
-    plan.report breaks name s!"{sample} of {what} {stops}" "so what headlines say is false of the program or untested"
-      s!"Correct {fix}"
+    plan.report breaks name s!"{sample} of {what} {stops}"
+      "so what the challenge says is false of the program or untested" s!"Correct {fix}"
   return s!"  {what} holds at {found.count ""} of {labels.length} samples"
 
 def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List Name × List String) := do
