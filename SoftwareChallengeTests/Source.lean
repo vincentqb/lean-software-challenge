@@ -6,7 +6,7 @@ import SoftwareChallengeTests.Attacks
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 1055
+def lineBudget : Nat := 1123
 
 def proseBudget : Nat := 34
 
@@ -53,8 +53,10 @@ def printedBy (context : Context) (name text : String) : Check String := do
 public def contractRun (context : Context) : Check Unit := do
   let config := context.dir "contract.json"
   IO.FS.writeFile config "{\"challenge_module\": \"SoftwareChallenge.Challenge\", \"solution_module\": \
-    \"SoftwareChallenge.Solution\", \"theorem_names\": [\"SoftwareChallenge.accepted_program_keeps_its_promise\"], \
-    \"definition_names\": [], \"permitted_axioms\": [\"propext\", \"Classical.choice\", \"Quot.sound\"]}"
+    \"SoftwareChallenge.Solution\", \"theorem_names\": [\"SoftwareChallenge.accepted_program_keeps_its_promise\", \
+    \"SoftwareChallenge.accepted_laws_held_at_their_samples\", \
+    \"SoftwareChallenge.nothing_is_proved_of_a_call_without_a_law\"], \"definition_names\": [], \
+    \"permitted_axioms\": [\"propext\", \"Classical.choice\", \"Quot.sound\"]}"
   discard <| step context.lsc #["comparator", "--config", config.toString] 0 ["Your solution is okay!"]
   let printed ← printedBy context "Contract" "import Lean
 import SoftwareChallenge.Contract
