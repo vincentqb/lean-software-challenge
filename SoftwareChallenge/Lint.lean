@@ -100,9 +100,11 @@ def Plan.checksOf (plan : Plan) (name : Name) : MetaM (List (List (String × IO 
   withOptions (·.setBool `interpreter.prefer_native true) do
     evalExpr (List (List (String × IO Unit))) (← inferType checks) checks (checkMeta := false)
 
-def shownIn (file : System.FilePath) : IO String := do
-  let text := (((String.fromUTF8? (← IO.FS.readBinFile file)).getD "").takeEnd 300).toString
-  return if text.isEmpty then "" else s!", with stderr {text.quote}"
+def shownIn (dir : System.FilePath) : IO String := do
+  let shown ← ["stdout", "stderr"].filterMapM fun (name : String) => do
+    let text := (((String.fromUTF8? (← IO.FS.readBinFile (dir / name))).getD "").takeEnd 300).toString
+    return if text.isEmpty then none else some s!"{name} {text.quote}"
+  return if shown.isEmpty then "" else s!", with {" and ".intercalate shown}"
 
 def Plan.runChecks (plan : Plan) (module name : Name) (index : Nat) : IO Unit := do
   loadDynlib plan.library
@@ -115,21 +117,24 @@ def Plan.runChecks (plan : Plan) (module name : Name) (index : Nat) : IO Unit :=
   for check in checks do
     let stops ← match ← check.toBaseIO with
       | .ok () => pure ""
-      | .error error => do pure s!"fails: {error}{← shownIn (dir / "stderr")}"
+      | .error error => do pure s!"fails: {error}{← shownIn dir}"
     found := found.push stops
     tell found
 
-def reportOf (args : Array String) : IO (List String × List String) := IO.FS.withTempDir fun dir => do
-  IO.FS.createDir (dir / Shell.place)
-  for (file, text) in [("stdin", ""), ("report", "[[\"start\"], []]")] do IO.FS.writeFile (dir / file) text
-  let child ← IO.Process.spawn { cmd := "sh", cwd := dir / Shell.place, args := #["-c",
-    "exec timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr", (← IO.appPath).toString] ++ args }
-  let code ← child.wait
-  let (labels, found) : List String × List String ←
-    IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "report")) >>= fromJson?)
-  if code == 0 && found.length == labels.length then return (labels, found)
-  return (labels, found.take (labels.length - 1) ++ [s!"ends the process with code {code} (137 where all samples \
-    together take over 120 s){← shownIn (dir / "stderr")}"])
+def reportOf (args : Array String) : IO (List String × List String) := do
+  let command := "ulimit -c 0; exec timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr"
+  try IO.FS.withTempDir fun dir => do
+    IO.FS.createDir (dir / Shell.place)
+    for (file, text) in [("stdin", ""), ("report", "[[\"start\"], []]")] do IO.FS.writeFile (dir / file) text
+    let child ← IO.Process.spawn { cmd := "sh", cwd := dir / Shell.place, args := #["-c", command,
+      (← IO.appPath).toString] ++ args }
+    let code ← child.wait
+    let (labels, found) : List String × List String ←
+      IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "report")) >>= fromJson?)
+    if code == 0 && found.length == labels.length then return (labels, found)
+    return (labels, found.take (labels.length - 1) ++ [s!"ends the process with code {code} (137 where all samples \
+      together take over 120 s, so take fewer or smaller ones){← shownIn dir}"])
+  catch error => return (["start"], [s!"stops `lake lint`: {error}"])
 
 def unseen : Name → Option String
   | ``Lean.Order.fix => "partial_fixpoint"
@@ -203,33 +208,34 @@ def Plan.judgeRun (plan : Plan) (breaks name : Name) (what : String) (run : List
         s!"Correct {fix}"
   return s!"  {what} holds at {found.count ""} of {labels.length} samples"
 
-def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List String) := do
+def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List Name × List String) := do
   let env ← getEnv
   let failed := plan.report ``Accepted.tested outside
   let some laws ← lawsIn (← mkAppM ``Outside.laws #[.const outside []])
     | failed s!"{outside} computes its laws" "so `lake lint` cannot read what they call" "Write them as a list of laws"
-      return []
+      return ([], [])
   let calls ← laws.mapM fun (_, law) => callsIn law[3]!
   let nativesIn := fun calls : List Expr => (calls.flatMap (nativesOf env)).eraseDups.filter (!isLeans env ·)
   let natives := calls.flatMap (nativesIn <| ·.take 1) ++ nativesIn (calls.flatMap (·.drop 1))
-  for native in natives.eraseDups do
+  let described := natives.eraseDups
+  for native in described do
     if natives.count native > 1 then
       plan.report ``Accepted.tested native s!"{outside} assumes more than one thing of {native}" "so its laws may \
         contradict each other, and prove anything" s!"State all that it assumes of {native} in one law"
   let runs ← (List.range laws.length).mapM fun index =>
-    IO.asTask (tryCatch (reportOf #[dir, toString (moduleOf env outside), toString outside, toString index])
-      fun error => return (["start"], [s!"stops `lake lint`: {error}"]))
-  (laws.zip runs).mapM fun ((law, parts), run) => do
+    IO.asTask (reportOf #[dir, toString (moduleOf env outside), toString outside, toString index])
+  return (described, ← (laws.zip runs).mapM fun ((law, parts), run) => do
     if (nativesOf env parts[3]!).isEmpty then
       failed s!"law {law} of {outside} calls nothing outside Lean" "so it assumes what you can prove" "State it as a \
         theorem"
     plan.judgeRun ``Accepted.tested outside s!"law {law} of {outside}" (← ofExcept run.get) s!"what the law calls or \
       opens first, what it allows, the sample, `set`, `look`, the `default` of `own`, or what runs at start, or import \
-      {moduleOf env outside} in {plan.solution}"
+      {moduleOf env outside} in {plan.solution}")
 
 structure Challenge where
   env : Environment
   stated : Array ConstantInfo
+  described : List Name
   assumed : List String
 
 def Challenge.read (plan : Plan) (dir : String) : Checks Challenge := do
@@ -256,8 +262,8 @@ def Challenge.read (plan : Plan) (dir : String) : Checks Challenge := do
     ((reached env info.type).toList.filterMap env.find?).filter isOutside |>.map (·.name)
   let tested ← (stated.toList.flatMap outsidesOf).eraseDups.mapM fun outside => do
     let users := (stated.filter (outsidesOf · |>.contains outside)).map (·.name)
-    return s!"Assume {outside}: {users.toList}" :: (← testLaws plan dir outside)
-  return { env, stated, assumed := tested.flatten }
+    return (← testLaws plan dir outside).map id (s!"Assume {outside}: {users.toList}" :: ·)
+  return { env, stated, described := (tested.flatMap (·.1)).eraseDups, assumed := tested.flatMap (·.2) }
 
 def Challenge.solverConfig (challenge : Challenge) (plan : Plan) : Json :=
   let (headlines, holes) := challenge.stated.partition (·.isTheorem)
@@ -293,10 +299,11 @@ def isDone (plan : Plan) (challenge : Environment) (target : ConstantInfo) : Che
 
 def tryMain (plan : Plan) (dir : String) (headline : ConstantInfo) : Checks (Option String) := do
   let some (_, promise) := promiseOf? headline.type | return none
+  let what := s!"promise {← ppExpr promise}"
   let ready := ((← getEnv).find? headline.name).any (·.type == headline.type)
   let runs := headline.type.getUsedConstants.allM fun name => return !(← axiomsOf name).contains ``sorryAx
-  if !ready || !(← runs) then return none
-  return some (← plan.judgeRun ``Accepted.tried headline.name s!"promise {← ppExpr promise}"
+  if !ready || !(← runs) then return s!"  {what} is not tried before main is done"
+  return some (← plan.judgeRun ``Accepted.tried headline.name what
     (← reportOf #[dir, toString plan.solution, toString headline.name, "0"]) "main, or have the owner say in the \
       promise exactly how main ends, or correct the law or the C that main relies on")
 
@@ -306,6 +313,10 @@ def Challenge.judge (challenge : Challenge) (plan : Plan) (dir : String) : Check
   let done ← challenge.stated.mapM (isDone plan challenge.env)
   let tried ← challenge.stated.toList.filterMapM (tryMain plan dir)
   let runs := reached env (.const `main [])
+  unless runs.contains ``sorryAx do
+    for native in challenge.described.filter (!runs.contains ·) do
+      plan.report ``Accepted.linked native s!"main never runs {native}" "so the program does without what a law of the \
+        challenge describes" "Call it from main, or have the owner delete it with its law"
   let natives := (← plan.files.flatMapM (declaredIn ·.1)).filter (isExtern env ·.name)
   let apart := (challenge.stated.filter isHole ++ natives).filter (!runs.contains ·.name)
   return (done, tried ++ [s!"Not run by main: {(apart.map (·.name)).toList}"])

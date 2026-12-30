@@ -157,9 +157,9 @@ def saveOnce (_ : List String) : IO UInt32 := do
   promise := ends
   theorems := [(device full).Keeps ends (saveOnce full)]
   main := saveOnce full
-  replaced := []
   program := ""
-  ends args world := if args = ["endless"] then none else some ⟨0, world, false, false⟩
+  replaced := []
+  unused := []
 
 theorem saver_accepted : (saver full).Accepted where
   promised := .head _
@@ -169,28 +169,39 @@ theorem saver_accepted : (saver full).Accepted where
     exact fun _ before => .bind (.call (law := saves full) (.head _) rfl () ⟨.ok (), before, rfl⟩)
       fun _ _ _ => .pure rfl
   plain := rfl
+  linked := rfl
   tested := by simp [Outside.Passes, Outside.checks]
   tried := by simp [Outside.Passes, Outside.trials, ends]
 
-theorem a_bad_run_leaves_the_others (world : World) (well : ¬full world) :
-    (saver full).Trusted (fun world => if full world then none else some ()) [] world ⟨0, world, false, false⟩ where
-  lawsHoldBeyondSamples _ := by
-    intro _ known
-    cases List.mem_singleton.mp known
-    refine fun start => ⟨_, start, rfl, rfl, fun _ _ _ world seen => ?_⟩
-    by_cases bad : full world
-    · simp [bad] at seen
-    · exact ⟨(), by simp [save, run, bad]⟩
-  programEnds := rfl
+theorem a_full_disk_leaves_the_other_runs (world : World) (well : ¬full world) :
+    (saver full).Trusted { args := [], before := (), ended := some (0, ()), lawBroken := false, panicked := false
+                           disturbed := false } where
+  lawsHoldBeyondSamples _ := rfl
+  programEnds := by simp
   nothingPanics := rfl
   nothingElseWrites := rfl
-  noOtherCodeRuns _ _ _ _ code after ends := by
-    have saves : run (save full) world = (.ok (), world) := by simp [save, run, well]
-    simp only [saveOnce, run_bind, saves, run_pure] at ends
-    cases ends
-    exact ⟨rfl, rfl⟩
+  noOtherCodeRuns _ _ _ _ _ := by
+    refine ⟨fun world => if full world then none else some (), world, fun _ known => ?_, by simp [well], ?_⟩
+    · cases List.mem_singleton.mp known
+      refine fun start => ⟨_, start, rfl, rfl, fun _ _ _ world seen => ?_⟩
+      by_cases bad : full world
+      · simp [bad] at seen
+      · exact ⟨(), by simp [save, run, bad]⟩
+    · intro code last ends
+      have saves : run (save full) world = (.ok (), world) := by simp [save, run, well]
+      simp only [saveOnce, run_bind, saves, run_pure] at ends
+      cases ends
+      simp [well]
 
 end
+
+def printed (lines : List String) (seen : Shell) : Shell :=
+  { seen with output := lines.foldl (fun all line => all ++ line.toUTF8) seen.output }
+
+theorem a_loop_prints_each_line (lines : List String) (before : Shell) :
+    shell.Runs (do for line in lines do IO.print line) before () (printed lines before) :=
+  Runs.then (value := ()) (.forIn (fun left _ seen => printed left seen = printed lines before) rfl
+    (fun line _ _ _ same => (Runs.print line).then (.pure same)) fun _ _ same => ⟨rfl, same⟩) Runs.pure
 
 theorem readBinFile_promises_nothing_of_a_path (before after : Shell) (result : Except IO.Error ByteArray)
     (missing : before.files["folder/name"]? = none) :

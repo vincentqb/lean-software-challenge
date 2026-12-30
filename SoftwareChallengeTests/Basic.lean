@@ -111,7 +111,7 @@ structure Use where
   args : List String := ["log"]
   input : String := ""
   files : List (String × String) := [("log", "text\n"), ("other", "kept")]
-  full : Bool := false
+  limits : String := ""
   right : Did := { output := "text\n", files := [("log", ""), ("other", "kept")] }
   deriving BEq
 
@@ -119,7 +119,7 @@ def Use.run (use : Use) (dir : System.FilePath) (seconds : String := "60") : IO 
   for (name, text) in use.files do IO.FS.writeFile (home / name) text
   let program := (dir / ".lake" / "build" / "bin" / use.program.toLower).toString
   let ran ← runIn home "timeout" (#["-sKILL", seconds, program] ++ use.args) #[("LEAN_BACKTRACE", some "0")] use.input
-    (if use.full then "exec > /dev/full; trap '' XFSZ; ulimit -f 0; " else "")
+    use.limits
   let files ← (← home.readDir).mapM fun file => return (file.fileName, ← IO.FS.readFile file.path)
   return { code := ran.code, output := ran.printed, errors := if ran.code < 124 then ran.errors else ""
            files := (files.qsort fun one other => one.1 < other.1).toList }
@@ -143,8 +143,13 @@ def drainsOther : Use := { drains with
 
 def drainsNothing : Use := { drains with args := [], right := { code := 2, files := drains.files } }
 
+def full : String := "exec > /dev/full; trap '' XFSZ; ulimit -f 0; "
+
 def drainsFull : Use := { drains with
-  full := true, right := { code := 1, files := drains.files, errors := "drain: cannot drain log\n" } }
+  limits := full, right := { code := 1, files := drains.files, errors := "drain: cannot drain log\n" } }
+
+def drainsLocked : Use := { drains with
+  limits := "chmod a-w *; ", right := { drainsFull.right with output := "text\n" } }
 
 def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n")]
                           right := { output := "text\n", files := [("name.long", "")] } }
@@ -153,7 +158,11 @@ def keeps : Use := { program := "Keep", input := "kept text"
                      right := { files := [("log", "text\nkept text"), ("other", "kept")] } }
 
 def ownsUp : Use := { keeps with
-  full := true, right := { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in log\n" } }
+  limits := full, right := { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in log\n" } }
+
+def ownsUpToPart : Use := { ownsUp with
+  limits := "trap '' XFSZ; exec prlimit --fsize=9 \"$0\" \"$@\"; "
+  right := { ownsUp.right with files := [("log", "text\nkept"), ("other", "kept")] } }
 
 def scales : Use := { program := "Scale", args := ["3", "1", "4", "1", "5", "9"], files := []
                       right := { output := "#[3.000000, 12.000000, 3.000000, 15.000000, 27.000000]\n" } }

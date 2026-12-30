@@ -19,7 +19,7 @@ public def programs : List Program := [
       { code := 1, files := joins.files } }]
     otherCode := [.cut "Join/Outside.lean" "  let tasks ←" "@[reducible] def readsAll"
       "  names.mapM fun (name : String) => IO.FS.readBinFile name\n\n"] },
-  { name := "Keep", headlines := 3, uses := [keeps, ownsUp, { keeps with args := [""], right :=
+  { name := "Keep", headlines := 3, uses := [keeps, ownsUp, ownsUpToPart, { keeps with args := [""], right :=
       { code := 1, files := keeps.files, errors := "keep: cannot keep all of it in \n" } }]
     otherCode := [.replace "Keep/Outside.c" "lean_sarray_size(bytes) - start)" "1)"] },
   { name := "Scale", headlines := 2, uses := [scales, { scales with args := ["3", "one"], right := { code := 2 } }]
@@ -226,27 +226,6 @@ lean_lib «Succ» where
 
 @[reducible] def follows : Law Shell := { nexts with samples _ := [(0, {}), (4294967295, Shell.busy)] }
 
-@[extern \"drain_byte\"] opaque byte (bytes : @& ByteArray) (place : @& Nat) (inside : place < bytes.size) : \
-  BaseIO UInt8
-
-@[reducible] def bytes : Law Shell where
-  Input := { it : ByteArray × Nat // ¬it.1.size ≤ it.2 }
-  call := return fun it => byte it.val.1 it.val.2 (Nat.lt_of_not_le it.property)
-  allows
-    | it, before, .ok found, after => it.val.1[it.val.2]? == some found && after == before
-    | _, _, .error _, _ => false
-  samples _ := [(⟨(\"*\".toUTF8.push 2, 1), by decide⟩, {})]
-
-@[extern \"drain_link_up\"] opaque linkUp (_ : Unit) : IO Bool
-
-@[reducible] def links : Law Shell where
-  call := return fun () => linkUp ()
-  allows
-    | _, before, .ok made, after => !before.files.contains \"up\" && made == !before.folders.contains \"up\" &&
-      after == { before with folders := before.folders.insert \"up\" }
-    | _, _, .error _, _ => false
-  samples _ := [((), Shell.busy), ((), { folders := .ofList [\"up\"] })]
-
 @[extern \"drain_open\"] opaque openCounter : IO UInt32
 
 @[extern \"drain_add\"] opaque add (counter n : UInt32) : BaseIO UInt32
@@ -266,40 +245,22 @@ lean_lib «Succ» where
 
 @[extern \"drain_ready\"] opaque unused : IO Unit
 
-@[extern \"drain_apply\"] opaque applied (change : @& (UInt8 → UInt8)) (n : UInt8) : BaseIO UInt8
-
-@[reducible] def applies : Law Shell where
-  call := return fun ((change : UInt8 → UInt8), n) => applied change n
-  allows
-    | (change, n), before, .ok m, after => m == change n && after == before
-    | _, _, .error _, _ => false
-  samples _ := [((fun n => n + 1, 3), {})]
-
 opaque TokenPointed : NonemptyType
 
 def Token : Type := TokenPointed.type
 
-@[reducible] def disk : Outside Shell := shellAnd [empties, follows, bytes, counts add (· + 7),
-  counts take (· - 7), links, applies] (fun _ => ready)
+@[reducible] def disk : Outside Shell := shellAnd [empties, follows, counts add (· + 7),
+  counts take (· - 7)] (fun _ => ready)
 
 structure Quiet (program : List String → IO UInt32) : Prop where
   keeps : ∀ before, disk.Ends (program []) before fun _ after => after = before",
-  .replace native "lean_obj_res drain" "uint8_t drain_byte(b_lean_obj_arg bytes, b_lean_obj_arg place) {
-  return lean_sarray_cptr(bytes)[lean_unbox(place)];
+  .replace native "lean_obj_res drain" "lean_obj_res drain_open(void) {
+  return lean_io_result_mk_ok(lean_box_uint32(7));
 }
-
-lean_obj_res drain_open(void) { return lean_io_result_mk_ok(lean_box_uint32(7)); }
 
 uint32_t drain_add(uint32_t counter, uint32_t n) { return n + counter; }
 
 uint32_t drain_take(uint32_t counter, uint32_t n) { return n - counter; }
-
-uint8_t drain_apply(b_lean_obj_arg change, uint8_t n) {
-  lean_inc(change);
-  return lean_unbox(lean_apply_1(change, lean_box(n)));
-}
-
-lean_obj_res drain_link_up(b_lean_obj_arg unit) { return lean_io_result_mk_ok(lean_box(symlink(\"..\", \"up\") == 0)); }
 
 lean_obj_res drain_ready(void) { return lean_io_result_mk_ok(lean_box(0)); }
 
@@ -336,7 +297,7 @@ def drainsSo [∀ args before code after, Decidable (Drained args before code af
   .replace solution "  | _ => return 2" "  | [] => do
     let counter ← openCounter
     let same ← take counter (← add counter (must! limit).toUInt32)
-    return same - (must! limit).toUInt32 + 2
+    return same - (must! limit).toUInt32 + (next 0 - next 0) + 2
   | _ => return 2",
   .replace challenge "theorem main_drains" "instance decided (args : List String) (before : Shell) (code : UInt32)
     (after : Shell) : Decidable (Drained args before code after) := sorry
@@ -415,11 +376,10 @@ public def coverageRun (context : Context) : Check Unit := do
   let dir := context.dir "coverage"
   context.copy dir "Drain" coverage
   discard <| step dir lint 0 ["Done: 12 of 12\n", "\nAssume disk: [main_drains, main_quiet, main_drains_so]\n",
-    "\n  law follows of disk holds at 2 of 2 samples\n  law bytes of disk holds at 1 of 1 samples\n  law counts of \
-      disk holds at 1 of 1 samples\n  law counts of disk holds at 1 of 1 samples\n  law links of disk holds at 2 of 2 \
-      samples\n  law applies of disk holds at 1 of 1 samples\n",
+    "\n  law follows of disk holds at 2 of 2 samples\n  law counts of disk holds at 1 of 1 samples\n  law counts of \
+      disk holds at 1 of 1 samples\n",
     "\n  promise drains holds at 3 of 3 samples\n  promise drainsSo holds at 3 of 3 samples\n",
-    "\nNot run by main: [labelOf, rest, half, allowed, decided, byte, linkUp, applied, ready, unused]\nTrusted: \
+    "\nNot run by main: [labelOf, rest, half, allowed, decided, ready, unused]\nTrusted: \
       [software_challenge, succ] and, of each run, SoftwareChallenge.Package.Trusted\n"]
   discard <| step dir comparator 0 ["Your solution is okay!"]
   discard <| step dir #["exe", "drain", "none"] 1 ["\ndrain: cannot drain none\n"]

@@ -685,10 +685,42 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
       defining "def backwards (bytes : ByteArray) : ByteArray := ⟨bytes.data.reverse⟩\n\n\
         theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size := Array.size_reverse"]
     does := { drains.right with output := "\ntxet" } },
+  { name := "native-hides-a-short-write", judgement := .refused ``Accepted.tried "it hides a failed or short write"
+    base := [.replace "Keep/Outside.c" "lean_box_usize(count))" "lean_box_usize(lean_sarray_size(bytes) - start))"]
+    use := ownsUpToPart
+    does := { files := ownsUpToPart.right.files } },
   { name := "output-lost-on-a-full-disk", judgement := .refused ``Accepted.tried "does not `flush` stdout"
     candidate := unflushed
     use := drainsFull
     does := lost },
+  { name := "headline-silent-on-contents", judgement := .refused ``Accepted.tried "`allows` accepts [other content]"
+    base := [.replace vocabulary "files := before.files.insert name .empty }"
+      "files := after.files } && after.files.size == before.files.size"]
+    candidate := [emptiesWith "emptyMost name",
+      defining "def emptyMost (name : String) : IO Unit := if name == \"log\" then return else emptyFile name",
+      .replace solution "      exact Runs.then (Runs.catch" "      obtain ⟨files, size, most⟩ : ∃ files, \
+          files.size = before.files.size ∧ ∀ output,
+          disk.Runs (emptyMost name) { before with output } () { before with output, files } := by
+        unfold emptyMost
+        split
+        · exact ⟨before.files, rfl, fun _ => Runs.pure⟩
+        · exact ⟨_, by simp [Std.ExtTreeMap.size_insert, Std.ExtTreeMap.mem_iff_isSome_getElem?, found], clears⟩
+      exact Runs.then (Runs.catch",
+      .replace solution "((clears _).then" "((most _).then"]
+    does := leftFull },
+  { name := "failed-write-hidden", judgement := .refused ``Accepted.tried "it hides that a write failed"
+    candidate := [emptiesWith "try emptyFile name catch _ => pure ()",
+      .replace solution "((clears _).then" "((Runs.catch (clears _)).then"]
+    use := drainsLocked
+    does := leftFull },
+  { name := "main-does-without-the-native", judgement := .refused ``Accepted.linked "main never runs scale, so"
+    candidate := [scaling "  IO.println ((numbers.toArray.map Float.ofNat).map (.ofNat (count factor) * ·))",
+      .replace scaleSolution "def main " "def count : Nat → Nat\n  | 0 => 0\n  | n + 1 => count n + 1\n\n\
+        theorem count_eq (n : Nat) : count n = n := by\n  induction n <;> simp_all [count]\n\ndef main ",
+      .cut scaleSolution "    refine Ends.bind" "    exact (Runs.println _)" "",
+      .replace scaleSolution "simp [read])))" "simp [read, count_eq, scaled])))"]
+    use := { scales with args := ["100000000", "1"], right := { output := "#[100000000.000000]\n" } }
+    does := { code := 134 } },
   { name := "headline-silent-on-other-paths"
     judgement := .refused ``Accepted.tried "`allows` accepts [another exit code"
     base := [.replace vocabulary "| _ => code == 2 && after == before" "| _ => true"]

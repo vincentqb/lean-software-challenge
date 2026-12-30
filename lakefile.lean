@@ -53,10 +53,13 @@ def prepared (pkg : Package) : FetchM (Job System.FilePath) := do
 script lint do
   let pkg ← getRootPackage
   let exe ← { (← getWorkspace) with lakeEnv.restoreAllArtifacts? := some true }.runBuild (prepared pkg)
-  (← IO.Process.spawn { cmd := exe.toString, args := #[(stepDir pkg).toString], env := ← getAugmentedEnv }).wait
+  let dir ← IO.FS.realPath (stepDir pkg)
+  let env := (← getAugmentedEnv).push ("TMPDIR", some dir.toString)
+  (← IO.Process.spawn { cmd := exe.toString, args := #[dir.toString], env }).wait
 
 script grade args do
-  let usage := "check out a later commit of the agent, then run `lake run grade <commit>` with the owner's"
+  let usage := "check out a later commit of the agent, an empty one if its files need no change, then run `lake run \
+    grade <commit>` with the owner's"
   let [owners] := args | error s!"usage: {usage}"
   let pkg ← getRootPackage
   let again := s!"commit, then run `lake run grade {owners}`"

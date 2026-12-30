@@ -93,8 +93,8 @@ def Keeps (outside : Outside Seen) (promise : Promise Seen) (main : List String 
     | .ok code, after => promise.allows args before (code % 256) after
     | .error _, _ => False
 
-def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (args : List String) (before : Seen) :
-    IO Unit := do
+def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (args : List String) (before : Seen)
+    (asGiven : Bool) : IO Unit := do
   let ends := fun (command : String) => do
     outside.set before
     (← IO.getStdin).flush
@@ -106,11 +106,17 @@ def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (
     throw (.userError s!"it ends with code {code} and leaves what `allows` refuses")
   let near := ("another exit code", code + 1, after) :: (outside.near after).map fun (what, seen) => (what, code, seen)
   let left := (near.filter fun (_, code, seen) => promise.allows args before code seen).map (·.1)
-  let left := left.filter (!(promise.leaves args before).contains ·)
+  let left := left.eraseDups.filter (!(promise.leaves args before).contains ·)
   unless left.isEmpty do throw (.userError s!"`allows` accepts {left} too, which `leaves` does not name")
-  let (code, after) ← ends "exec \"$0\" \"$@\" > /dev/full"
-  unless code != 0 || promise.allows args before code after do
-    throw (.userError "it ends with code 0 where a full disk loses what it prints, as it does not `flush` stdout")
+  if asGiven then
+    for (command, lost) in [
+        ("trap '' XFSZ; exec prlimit --fsize=1 \"$0\" \"$@\"",
+          "a full disk loses what it writes, so it hides a failed or short write, or does not `flush` stdout"),
+        ("chmod -R a-w .; \"$0\" \"$@\"; code=$?; chmod -R u+w .; exit $code",
+          "no file may change, so it hides that a write failed")] do
+      let (code, after) ← ends command
+      unless code != 0 || promise.allows args before code after do
+        throw (.userError s!"it ends with code 0 where {lost}")
 
 def checks (outside : Outside Seen) : List (List (String × IO Unit)) :=
   outside.laws.map fun law => law.samples () |>.zipIdx 1 |>.map fun (sample, number) =>
@@ -118,8 +124,8 @@ def checks (outside : Outside Seen) : List (List (String × IO Unit)) :=
 
 def trials (outside : Outside Seen) (promise : Promise Seen) (program : String) : List (List (String × IO Unit)) :=
   [promise.samples () |>.zipIdx 1 |>.flatMap fun ((args, before), number) =>
-    [args, args.drop 1, args ++ ["more"]].eraseDups.map fun args =>
-      (s!"sample {number} with arguments {args}", outside.trial promise program args before)]
+    [args, args.drop 1, args ++ ["more"]].eraseDups.map fun varied =>
+      (s!"sample {number} with arguments {varied}", outside.trial promise program varied before (varied == args))]
 
 def Passes (checks : List (List (String × IO Unit))) : Prop :=
   ∀ check ∈ checks.flatten, ∃ world, (run check.2 world).1 = .ok ()
@@ -218,6 +224,24 @@ theorem Ends.loop {body : β → IO (ForInStep β)} (invariant : β → Seen →
     match value with
     | .done last => exact .pure got
     | .yield next => exact ih _ (size ▸ got.2) got.1 rfl
+
+theorem Ends.forIn {items : List α} {body : α → β → IO (ForInStep β)} (invariant : List α → β → Seen → Prop) {state : β}
+    (starts : invariant items state before)
+    (step : ∀ item rest state seen, invariant (item :: rest) state seen →
+      outside.Ends (body item state) seen fun result after => match result with
+        | .ok (.yield next) => invariant rest next after
+        | .ok (.done last) => allowed (.ok last) after
+        | .error error => allowed (.error error) after)
+    (stops : ∀ state seen, invariant [] state seen → allowed (.ok state) seen) :
+    outside.Ends (forIn items state body) before allowed := by
+  induction items generalizing state before with
+  | nil => exact .pure (stops state before starts)
+  | cons item rest ih =>
+    rw [List.forIn_cons]
+    refine .bind (step item rest state before starts) (fun value after got => ?_) (fun _ _ got => got)
+    match value with
+    | .done last => exact .pure got
+    | .yield next => exact ih got
 
 theorem Ends.get {law : Law Seen} (known : law ∈ outside.laws) {get : IO γ} {act : γ → law.Input → IO law.Output}
     (same : law.call = get >>= fun value => Pure.pure (act value)) {next : γ → IO β}

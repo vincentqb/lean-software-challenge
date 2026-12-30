@@ -32,6 +32,8 @@ def stay : IO Unit := do
 
 def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
   stay
+  discard <| (← IO.getStdin).readBinToEnd
+  (← IO.getStdout).flush
   (← IO.FS.Handle.mk "../stdin" .append).write ("\n".toUTF8 ++ shell.input.extract 0 1)
   discard <| (← IO.getStdin).read 1
   (← IO.FS.Handle.mk "../stdin" .append).write (shell.input.extract 1 shell.input.size)
@@ -80,15 +82,27 @@ variable [Inhabited Own]
 
 def busy : ShellAnd Own where
   input := "some\ninput".toUTF8
-  output := "output".toUTF8
-  errors := "errors".toUTF8
+  output := "earlier output\n".toUTF8
+  errors := "earlier errors\n".toUTF8
   files := .ofList [("name", "content".toUTF8), ("other", ⟨#[0, 255]⟩)]
   folders := .ofList ["folder"]
 
-def other (text : ByteArray) : ByteArray :=
-  (text.extract 0 (text.size - 1)).push ((text[text.size - 1]?.getD 0) + 1)
-
 variable [BEq Own]
+
+def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
+  [("more input", { after with input := after.input.push 10 }),
+    ("more output", { after with output := after.output.push 10 }),
+    ("more errors", { after with errors := after.errors.push 10 }),
+    ("one more file", { after with files := after.files.insert "one more file" .empty }),
+    ("one more folder", { after with folders := after.folders.insert "one more folder" })] ++
+  ((List.range (min after.output.size 64)).map fun back =>
+    let place := after.output.size - 1 - back
+    ("other output", { after with output := after.output.set! place (after.output.get! place + 1) })) ++
+  (after.files.toList.flatMap fun (name, content) =>
+    [("other content", { after with files := after.files.insert name (content.push 10) }),
+      ("one file less", { after with files := after.files.erase name })]) ++
+  (after.folders.toList.map fun name => ("one folder less", { after with folders := after.folders.erase name })) ++
+  if after.own == default then [] else [("default own", { after with own := default })]
 
 @[reducible] def writes (stream : BaseIO IO.FS.Stream) (add : ShellAnd Own → ByteArray → ShellAnd Own) :
     Law (ShellAnd Own) where
@@ -108,10 +122,11 @@ variable [BEq Own]
   call := return (← IO.getStdin) |> Get.from
   allows
     | get, before, .ok chunk, after => before == { after with input := chunk ++ after.input } && match get with
-      | .part count => count != 0 && (!chunk.isEmpty || before.input.isEmpty) && chunk.size ≤ count.toNat
+      | .part count => 0 < count.toNat && count.toNat < 2 ^ 30 && (!chunk.isEmpty || before.input.isEmpty) &&
+        chunk.size ≤ count.toNat
       | .all => after.input == .empty
     | _, _, .error _, _ => false
-  samples _ := [(.part 1, {}), (.part 5, busy), (.part 65536, busy), (.all, busy),
+  samples _ := [(.part 1, {}), (.part 5, busy), (.part 1073741823, busy), (.all, busy),
     (.all, { input := ⟨(Array.range 200000).map (·.toUInt8)⟩ })]
 
 @[reducible] def readBinFile : Law (ShellAnd Own) where
@@ -128,18 +143,15 @@ end Shell
     (set : Own → IO Unit := fun _ => return) (look : IO Own := return default) : Outside (ShellAnd Own) where
   set := Shell.set set
   look := Shell.look look
-  near after := [("more input", { after with input := after.input.push 10 }),
-    ("more output", { after with output := after.output.push 10 }),
-    ("other output", { after with output := Shell.other after.output }),
-    ("more errors", { after with errors := after.errors.push 10 }),
-    ("one more file", { after with files := after.files.insert "one more file" .empty })]
+  near := Shell.near
   laws := Shell.stdin :: Shell.stdout :: Shell.stderr :: Shell.readBinFile :: laws
 
 @[reducible] def shell : Outside Shell := shellAnd []
 
 macro "known" : tactic => `(tactic| first
   | ((repeat first | exact List.Mem.head _ | apply List.Mem.tail); done)
-  | fail "this `Outside` has no such law. Name the `Outside` where the goal shows `?`, or have the owner add the law")
+  | fail "this `Outside` has no such law. Name the `Outside` where the goal shows `?`, reduce a `match` that it shows \
+      with `dsimp only [main]`, or have the owner add the law")
 
 namespace Outside
 
@@ -161,9 +173,10 @@ theorem Ends.stdout
   .writes law rest
 
 theorem Ends.stdin
-    (rest : ∀ input, (∀ count seen, count.toNat ≠ 0 → outside.Ends (input.read count) seen fun result after =>
-      ∃ chunk, result = .ok chunk ∧ seen = { after with input := chunk ++ after.input } ∧
-        (chunk.isEmpty → seen.input = .empty) ∧ chunk.size ≤ count.toNat) →
+    (rest : ∀ input, (∀ count seen, 0 < count.toNat ∧ count.toNat < 2 ^ 30 →
+      outside.Ends (input.read count) seen fun result after =>
+        ∃ chunk, result = .ok chunk ∧ seen = { after with input := chunk ++ after.input } ∧
+          (chunk.isEmpty → seen.input = .empty) ∧ chunk.size ≤ count.toNat) →
       (∀ seen, outside.Runs input.readBinToEnd seen seen.input { seen with input := .empty }) →
       outside.Ends (next input) before allowed)
     (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (IO.getStdin >>= next) before allowed := by
@@ -171,8 +184,8 @@ theorem Ends.stdin
   · refine .mono (acts law rfl (.part count) seen ⟨.ok (seen.input.extract 0 count.toNat),
       { seen with input := seen.input.extract count.toNat seen.input.size }, ?_⟩) fun
       | .ok chunk, after, fits => ⟨chunk, rfl, ?_⟩
-    · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
-    · simpa [← USize.toNat_inj, some, ByteArray.isEmpty, Decidable.imp_iff_not_or, and_assoc] using fits
+    · simpa [some, Nat.ne_of_gt some.1, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
+    · simpa [some, ByteArray.isEmpty, Decidable.imp_iff_not_or] using fits
   · refine .mono (acts law rfl .all seen ⟨.ok seen.input, { seen with input := .empty }, by simp⟩) fun
       | .ok text, after, fits => ?_
     simp only [Bool.and_eq_true, beq_iff_eq] at fits

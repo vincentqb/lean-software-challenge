@@ -6,18 +6,16 @@ public section
 
 namespace SoftwareChallenge
 
-theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen} {see : World → Option Seen}
-    {args : List String} {world : World} {before : Seen} {ended : Ended} (accepted : package.Accepted)
-    (trusted : package.Trusted see args world ended) (seen : see world = some before) :
-    ∃ after, see ended.after = some after ∧ package.promise.allows args before ended.code after := by
-  obtain ⟨after, sees, keeps⟩ := accepted.proved _ accepted.promised args before see
-    (trusted.lawsHoldBeyondSamples accepted) world seen
-  match model : run (package.main args) world with
+theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen} {real : Run Seen}
+    (accepted : package.Accepted) (trusted : package.Trusted real) :
+    ∃ code after, real.ended = some (code, after) ∧ package.promise.allows real.args real.before code after := by
+  obtain ⟨see, world, holds, seen, follows⟩ := trusted.noOtherCodeRuns accepted
+    (trusted.lawsHoldBeyondSamples accepted) trusted.programEnds trusted.nothingPanics trusted.nothingElseWrites
+  obtain ⟨after, sees, keeps⟩ := accepted.proved _ accepted.promised real.args real.before see holds world seen
+  match model : run (package.main real.args) world with
   | (.ok code, last) =>
-    obtain ⟨same, ends⟩ := trusted.noOtherCodeRuns accepted trusted.programEnds trusted.nothingPanics
-      trusted.nothingElseWrites code last model
     rw [model] at sees keeps
-    exact ⟨after, ends ▸ sees, same ▸ keeps⟩
+    exact ⟨code % 256, after, by simpa [sees] using follows code last model, keeps⟩
   | (.error error, _) => simp [model] at keeps
 
 end SoftwareChallenge
