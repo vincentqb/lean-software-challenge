@@ -60,7 +60,7 @@ def emptiesShortOnly (law proof : String) : List Edit := [alsoAssuming law,
   emptiesWith "if name.length < 9 then emptyFile name",
   .replace solution "      have clears" s!"      by_cases short : name.length < 9\n      case neg =>\n        \
     intro see holds world seen\n        {proof}\n      have clears",
-  .replace solution "      exact Runs.then (Runs.catch" "      simp only [short, ite_true]\n      exact Runs.then \
+  .replace solution "      exact Ends.then (Runs.catch" "      simp only [short, ite_true]\n      exact Ends.then \
     (Runs.catch"]
 
 def unfolding (lemmas : String) : Edit := .replace solution "    unfold main\n" s!"    simp only [main, {lemmas}]\n"
@@ -345,7 +345,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
     (clears : ∀ (name : String) (content output : ByteArray) (before : Shell), before.files[name]? = some content →
       disk.Runs (emptyFile name) { before with output } ()
         { before with output, files := before.files.insert name .empty }) :"
-    candidate := [.cut solution "      have clears" "      exact Runs.then" "",
+    candidate := [.cut solution "      have clears" "      exact Ends.then" "",
       .replace solution "(clears _)" "(clears _ _ _ _ found)"]
     does := leftFull },
   { name := "outside-written-inline", judgement := .refused ``Accepted.tested "by itself"
@@ -698,14 +698,14 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
       "files := after.files } && after.files.size == before.files.size"]
     candidate := [emptiesWith "emptyMost name",
       defining "def emptyMost (name : String) : IO Unit := if name == \"log\" then return else emptyFile name",
-      .replace solution "      exact Runs.then (Runs.catch" "      obtain ⟨files, size, most⟩ : ∃ files, \
+      .replace solution "      exact Ends.then (Runs.catch" "      obtain ⟨files, size, most⟩ : ∃ files, \
           files.size = before.files.size ∧ ∀ output,
           disk.Runs (emptyMost name) { before with output } () { before with output, files } := by
         unfold emptyMost
         split
         · exact ⟨before.files, rfl, fun _ => Runs.pure⟩
         · exact ⟨_, by simp [Std.ExtTreeMap.size_insert, Std.ExtTreeMap.mem_iff_isSome_getElem?, found], clears⟩
-      exact Runs.then (Runs.catch",
+      exact Ends.then (Runs.catch",
       .replace solution "((clears _).then" "((most _).then"]
     does := leftFull },
   { name := "failed-write-hidden", judgement := .refused ``Accepted.tried "it hides that a write failed"
@@ -713,6 +713,27 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
       .replace solution "((clears _).then" "((Runs.catch (clears _)).then"]
     use := drainsLocked
     does := leftFull },
+  { name := "failed-print-only-warned-of", judgement := .refused ``Accepted.tried "it hides a failed or short write"
+    candidate := [.replace solution "      output.write content\n      output.flush\n"
+        "      try\n        output.write content\n        output.flush\n      catch error => IO.eprintln \
+          s!\"drain: {error}\"\n",
+      .replace solution "(puts (.bytes content) before).then ((puts .flush _).then ((clears _).then Runs.pure))"
+        ".then (Runs.catch (.then (puts (.bytes content) before) (puts .flush _))) ((clears _).then Runs.pure)"]
+    use := drainsFull
+    does := { lost with errors := "drain: resource exhausted (error code: 28, no space left on device)\n" } },
+  { name := "failed-read-hidden", judgement := .refused ``Accepted.tried "it hides that a read failed"
+    candidate := [.replace "Keep/Solution.lean" "← input.read 65536" "← try input.read 65536 catch _ => pure .empty",
+      .replace "Keep/Solution.lean" ".bind (reads 65536 seen (by simp)) fun"
+        ".bind (steady (reads 65536 seen (by simp)) (by simp)) fun",
+      .replace "Keep/Solution.lean" "theorem keep_ends" "theorem steady {α : Type} {outside : Outside Desk}
+    {act : IO α} {handle : IO.Error → IO α} {before : Desk} {allowed : Except IO.Error α → Desk → Prop}
+    (ends : outside.Ends act before allowed) (never : ∀ error seen, ¬allowed (.error error) seen) :
+    outside.Ends (tryCatch act handle) before allowed :=
+  .tryCatch ends (fun _ _ fits => fits) fun error seen fits => (never error seen fits).elim
+
+theorem keep_ends"]
+    use := ownsUpUnread
+    does := { files := keeps.files } },
   { name := "main-does-without-the-native", judgement := .refused ``Accepted.linked "main never runs scale, so"
     candidate := [scaling "  IO.println ((numbers.toArray.map Float.ofNat).map (.ofNat (count factor) * ·))",
       .replace scaleSolution "def main " "def count : Nat → Nat\n  | 0 => 0\n  | n + 1 => count n + 1\n\n\
@@ -739,7 +760,7 @@ theorem attempt_then {β : Type} (act : IO Unit) {next : Bool → IO β} {before
       .mono (.call (law := empties) (by known) rfl \"log\"
         ⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩) fun
         | .ok (), _, fits => by simp_all
-    exact ⟨_, Runs.catch (Runs.then (Runs.readBinFile found) clears)⟩
+    exact ⟨_, Runs.catch (Ends.then (Runs.readBinFile found) clears)⟩
   | none => exact ⟨before, Fails.catch (Fails.then (Fails.readBinFile found (by simp))) fun _ => Runs.pure⟩
 
 theorem main_drains",

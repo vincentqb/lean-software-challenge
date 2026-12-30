@@ -164,6 +164,8 @@ def ownsUpToPart : Use := { ownsUp with
   limits := "trap '' XFSZ; exec prlimit --fsize=9 \"$0\" \"$@\"; "
   right := { ownsUp.right with files := [("log", "text\nkept"), ("other", "kept")] } }
 
+def ownsUpUnread : Use := { ownsUp with limits := "exec < .; " }
+
 def scales : Use := { program := "Scale", args := ["3", "1", "4", "1", "5", "9"], files := []
                       right := { output := "#[3.000000, 12.000000, 3.000000, 15.000000, 27.000000]\n" } }
 

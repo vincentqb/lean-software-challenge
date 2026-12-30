@@ -122,7 +122,8 @@ def Plan.runChecks (plan : Plan) (module name : Name) (index : Nat) : IO Unit :=
     tell found
 
 def reportOf (args : Array String) : IO (List String × List String) := do
-  let command := "ulimit -c 0; exec timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr"
+  let command := "ulimit -c 0; timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr; code=$?; \
+    chmod -R u+rwx .; exit $code"
   try IO.FS.withTempDir fun dir => do
     IO.FS.createDir (dir / Shell.place)
     for (file, text) in [("stdin", ""), ("report", "[[\"start\"], []]")] do IO.FS.writeFile (dir / file) text
@@ -133,7 +134,8 @@ def reportOf (args : Array String) : IO (List String × List String) := do
       IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "report")) >>= fromJson?)
     if code == 0 && found.length == labels.length then return (labels, found)
     return (labels, found.take (labels.length - 1) ++ [s!"ends the process with code {code} (137 where all samples \
-      together take over 120 s, so take fewer or smaller ones){← shownIn dir}"])
+      together take over 120 s, so take fewer or smaller ones, and make each constant that they use a function of \
+      `Unit`, since the program computes constants at every start){← shownIn dir}"])
   catch error => return (["start"], [s!"stops `lake lint`: {error}"])
 
 def unseen : Name → Option String
@@ -202,10 +204,9 @@ def Plan.judgeRun (plan : Plan) (breaks name : Name) (what : String) (run : List
   if labels.isEmpty then
     plan.report breaks name s!"{what} has no sample" "so nothing tests it" "Add to its `samples` inputs, each with a \
       state before the call"
-  for (sample, stops) in labels.zip found do
-    unless stops.isEmpty do
-      plan.report breaks name s!"{sample} of {what} {stops}" "so what headlines say is false of the program or untested"
-        s!"Correct {fix}"
+  for (sample, stops) in ((labels.zip found).filter (!·.2.isEmpty)).take 3 do
+    plan.report breaks name s!"{sample} of {what} {stops}" "so what headlines say is false of the program or untested"
+      s!"Correct {fix}"
   return s!"  {what} holds at {found.count ""} of {labels.length} samples"
 
 def testLaws (plan : Plan) (dir : String) (outside : Name) : Checks (List Name × List String) := do
@@ -305,7 +306,8 @@ def tryMain (plan : Plan) (dir : String) (headline : ConstantInfo) : Checks (Opt
   if !ready || !(← runs) then return s!"  {what} is not tried before main is done"
   return some (← plan.judgeRun ``Accepted.tried headline.name what
     (← reportOf #[dir, toString plan.solution, toString headline.name, "0"]) "main, or have the owner say in the \
-      promise exactly how main ends, or correct the law or the C that main relies on")
+      promise exactly how main ends and in `leaves` what it leaves open, or correct the sample, the law or the C that \
+      main relies on")
 
 def Challenge.judge (challenge : Challenge) (plan : Plan) (dir : String) : Checks (Array Bool × List String) := do
   let env ← getEnv

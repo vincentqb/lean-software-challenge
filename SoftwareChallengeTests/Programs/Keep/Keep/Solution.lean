@@ -60,12 +60,9 @@ theorem writeAll_ends (fails : Bool) (descriptor : UInt32) (name : String) (byte
     (Desk.desk fails).Ends (writeAll descriptor bytes) (desk.add name done) fun result after =>
       ∃ kept left, kept ++ left = bytes ∧ after = desk.add name (done ++ kept) ∧
         (result = .ok () ∧ left = .empty ∨ fails ∧ ∃ error, result = .error error) := by
-  refine .bind (middle := fun result after => ∃ kept left, kept ++ left = bytes ∧ after = desk.add name (done ++ kept) ∧
-      ((∃ start, result = .ok start) ∧ left = .empty ∨ fails ∧ ∃ error, result = .error error))
-    (.loop (fun start seen => ∃ kept left, kept ++ left = bytes ∧ kept.size = start.toNat ∧
-        seen = desk.add name (done ++ kept)) (fun start _ => bytes.size - start.toNat)
-      ⟨.empty, bytes, by simp, by simp, by simp⟩ fun start seen ⟨kept, left, all, place, same⟩ => ?_)
-    (fun start seen fits => ?_) fun error seen fits => ?_
+  refine .loop (fun start seen => ∃ kept left, kept ++ left = bytes ∧ kept.size = start.toNat ∧
+      seen = desk.add name (done ++ kept)) (fun start _ => bytes.size - start.toNat)
+    ⟨.empty, bytes, by simp, by simp, by simp⟩ fun start seen ⟨kept, left, all, place, same⟩ => ?_
   · have size : bytes.usize.toNat = bytes.size := by simp [ByteArray.usize, Nat.mod_eq_of_lt short]
     have whole := congrArg ByteArray.size all
     simp only [ByteArray.size_append] at whole
@@ -105,22 +102,16 @@ theorem writeAll_ends (fails : Bool) (descriptor : UInt32) (name : String) (byte
       have full : bytes.size ≤ start.toNat :=
         Nat.le_of_not_lt fun more => full (USize.lt_iff_toNat_lt.mpr (size.symm ▸ more))
       have none : left = .empty := ByteArray.ext (Array.eq_empty_of_size_eq_zero (by show left.size = 0; omega))
-      exact .pure ⟨kept, left, all, same, .inl ⟨⟨_, rfl⟩, none⟩⟩
-  · obtain ⟨kept, left, all, same, ends⟩ := fits
-    exact .pure ⟨kept, left, all, same, by simpa using ends⟩
-  · simpa using fits
+      exact .pure (.pure ⟨kept, left, all, same, .inl ⟨rfl, none⟩⟩)
 
 theorem keep_ends (fails : Bool) (descriptor : UInt32) (name : String) (desk : Desk)
     (known : desk.own[descriptor]? = some name) (plain : isPlain name) :
     (Desk.desk fails).Ends (keep descriptor) (desk.add name .empty) fun result after =>
       ∃ kept lost left, kept ++ lost ++ left = desk.input ∧ after = (desk.leaving left).add name kept ∧
         (result = .ok () ∧ lost = .empty ∧ left = .empty ∨ fails ∧ ∃ error, result = .error error) := by
-  refine .stdin fun input reads _ => .bind (middle := fun result after =>
-      ∃ kept lost left, kept ++ lost ++ left = desk.input ∧ after = (desk.leaving left).add name kept ∧
-        (result = .ok () ∧ lost = .empty ∧ left = .empty ∨ fails ∧ ∃ error, result = .error error))
-    (.loop (fun _ seen => ∃ kept left, kept ++ left = desk.input ∧ seen = (desk.leaving left).add name kept)
-      (fun _ seen => seen.input.size) ⟨.empty, desk.input, by simp, rfl⟩ fun _ seen ⟨kept, left, all, same⟩ => ?_)
-    (fun _ _ fits => .pure fits) fun _ _ fits => by simpa using fits
+  refine .stdin fun input reads _ => .loop (fun _ seen => ∃ kept left, kept ++ left = desk.input ∧
+      seen = (desk.leaving left).add name kept) (fun _ seen => seen.input.size) ⟨.empty, desk.input, by simp, rfl⟩
+    fun _ seen ⟨kept, left, all, same⟩ => ?_
   refine .bind (reads 65536 seen (by simp)) fun chunk after ⟨_, got, read, ended, small⟩ => ?_
   cases got
   have rest : left = chunk ++ after.input := by simpa [same, Desk.add, Desk.leaving] using congrArg (·.input) read
@@ -133,7 +124,7 @@ theorem keep_ends (fails : Bool) (descriptor : UInt32) (name : String) (desk : D
       rw [← rest]
       simpa [same, Desk.add, Desk.leaving] using ended empty
     simp only [ByteArray.append_eq_empty_iff] at none
-    exact .pure ⟨kept, .empty, .empty, by simpa [none] using all, by rw [now, none.2], .inl ⟨rfl, rfl, rfl⟩⟩
+    exact .pure (.pure ⟨kept, .empty, .empty, by simpa [none] using all, by rw [now, none.2], .inl ⟨rfl, rfl, rfl⟩⟩)
   case isFalse some =>
     rw [now]
     refine .bind (writeAll_ends fails descriptor name chunk kept (desk.leaving after.input) known plain

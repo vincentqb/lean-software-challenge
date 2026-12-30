@@ -66,13 +66,17 @@ def judge (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen)
   unless (outside.near after).any (!law.allows sample.1 sample.2 result ·.2) do
     throw (.userError "`allows` accepts anything after it")
 
-def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) : IO Unit := do
+def makes (outside : Outside Seen) (state : Seen) (opens : IO Unit) : IO Unit := do
   let _ := outside.same
-  let act ← law.call
-  outside.set sample.2
-  let _ ← law.call
-  unless (← outside.look) == sample.2 do
+  outside.set state
+  opens
+  unless (← outside.look) == state do
     throw (.userError "`look` does not see the state that `set` was given, or `call` changes it before its input")
+
+def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input × Seen) : IO Unit := do
+  let act ← law.call
+  outside.makes sample.2 do
+    let _ ← law.call
   let (judge, new) := (outside.judge law sample act, Runtime.deepCopy sample.1)
   let (input, other, last) := (← new, ← new, ← new)
   judge sample.1
@@ -95,12 +99,14 @@ def Keeps (outside : Outside Seen) (promise : Promise Seen) (main : List String 
 
 def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (args : List String) (before : Seen)
     (asGiven : Bool) : IO Unit := do
+  outside.makes before (return)
   let ends := fun (command : String) => do
     outside.set before
     (← IO.getStdin).flush
     (← IO.getStdout).flush
-    let code ← (← IO.Process.spawn { cmd := "sh", args := #["-c", command, program] ++ args }).wait
-    return (code, ← outside.look)
+    let child ← IO.Process.spawn { cmd := "sh", args := #["-c", command, program] ++ args, stderr := .piped }
+    (← IO.getStderr).write (← child.stderr.readBinToEnd)
+    return (← child.wait, ← outside.look)
   let (code, after) ← ends "exec \"$0\" \"$@\""
   unless promise.allows args before code after do
     throw (.userError s!"it ends with code {code} and leaves what `allows` refuses")
@@ -112,8 +118,9 @@ def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (
     for (command, lost) in [
         ("trap '' XFSZ; exec prlimit --fsize=1 \"$0\" \"$@\"",
           "a full disk loses what it writes, so it hides a failed or short write, or does not `flush` stdout"),
-        ("chmod -R a-w .; \"$0\" \"$@\"; code=$?; chmod -R u+w .; exit $code",
-          "no file may change, so it hides that a write failed")] do
+        ("exec bwrap --dev-bind / / --ro-bind \"$PWD\" \"$PWD\" \"$0\" \"$@\"",
+          "no file may change, so it hides that a write failed"),
+        ("exec \"$0\" \"$@\" < .", "stdin cannot be read, so it hides that a read failed")] do
       let (code, after) ← ends command
       unless code != 0 || promise.allows args before code after do
         throw (.userError s!"it ends with code 0 where {lost}")
@@ -174,7 +181,8 @@ namespace Outside
 
 variable {outside : Outside Seen} {before between after : Seen} {allowed : Except IO.Error β → Seen → Prop}
 
-theorem Ends.pure {value : β} (fits : allowed (.ok value) before) : outside.Ends (pure value) before allowed :=
+theorem Ends.pure {value : β} (fits : allowed (.ok value) before := by first | exact ⟨rfl, rfl⟩ | simp) :
+    outside.Ends (pure value) before allowed :=
   fun _ _ _ seen => ⟨before, seen, fits⟩
 
 theorem Ends.throw {error : IO.Error} (fits : allowed (.error error) before) :
@@ -197,6 +205,11 @@ theorem Ends.bind {action : IO α} {next : α → IO β} {middle : Except IO.Err
   | (.ok value, world) => rw [e] at got seen; exact rest value between got see holds world seen
   | (.error error, world) => rw [e] at got seen; exact ⟨between, seen, fails error between got⟩
 
+theorem Ends.then {action : IO α} {next : α → IO β} {value : α}
+    (first : outside.Ends action before fun ended seen => ended = .ok value ∧ seen = between)
+    (rest : outside.Ends (next value) between allowed) : outside.Ends (action >>= next) before allowed :=
+  Ends.bind first fun _ _ ⟨same, seen⟩ => by cases same; subst seen; exact rest
+
 theorem Ends.tryCatch {action : IO β} {handle : IO.Error → IO β} {middle : Except IO.Error β → Seen → Prop}
     (first : outside.Ends action before middle)
     (fits : ∀ value seen, middle (.ok value) seen → allowed (.ok value) seen)
@@ -209,39 +222,39 @@ theorem Ends.tryCatch {action : IO β} {handle : IO.Error → IO β} {middle : E
   | (.ok value, world) => rw [e] at got seen; exact ⟨between, seen, fits value between got⟩
   | (.error error, world) => rw [e] at got seen; exact rest error between got see holds world seen
 
-theorem Ends.loop {body : β → IO (ForInStep β)} (invariant : β → Seen → Prop) (left : β → Seen → Nat) {state : β}
-    (starts : invariant state before)
+theorem Ends.loop {body : α → IO (ForInStep α)} {next : α → IO β} (invariant : α → Seen → Prop) (left : α → Seen → Nat)
+    {state : α} (starts : invariant state before)
     (step : ∀ state seen, invariant state seen → outside.Ends (body state) seen fun result after => match result with
-      | .ok (.yield next) => invariant next after ∧ left next after < left state seen
-      | .ok (.done last) => allowed (.ok last) after
+      | .ok (.yield other) => invariant other after ∧ left other after < left state seen
+      | .ok (.done last) => outside.Ends (next last) after allowed
       | .error error => allowed (.error error) after) :
-    outside.Ends (forIn Lean.Loop.mk state fun _ => body) before allowed := by
+    outside.Ends (forIn Lean.Loop.mk state (fun _ => body) >>= next) before allowed := by
   induction size : left state before using Nat.strongRecOn generalizing state before with
   | ind size ih =>
-    show outside.Ends (Lean.Loop.forIn _ _ _) before allowed
-    rw [Lean.Loop.forIn_eq_of_monadTail]
+    show outside.Ends (Lean.Loop.forIn _ _ _ >>= next) before allowed
+    rw [Lean.Loop.forIn_eq_of_monadTail, bind_assoc]
     refine .bind (step state before starts) (fun value after got => ?_) (fun _ _ got => got)
     match value with
-    | .done last => exact .pure got
-    | .yield next => exact ih _ (size ▸ got.2) got.1 rfl
+    | .done last => exact got
+    | .yield other => exact ih _ (size ▸ got.2) got.1 rfl
 
-theorem Ends.forIn {items : List α} {body : α → β → IO (ForInStep β)} (invariant : List α → β → Seen → Prop) {state : β}
-    (starts : invariant items state before)
+theorem Ends.forIn {items : List γ} {body : γ → α → IO (ForInStep α)} {next : α → IO β}
+    (invariant : List γ → α → Seen → Prop) {state : α} (starts : invariant items state before)
     (step : ∀ item rest state seen, invariant (item :: rest) state seen →
       outside.Ends (body item state) seen fun result after => match result with
-        | .ok (.yield next) => invariant rest next after
-        | .ok (.done last) => allowed (.ok last) after
+        | .ok (.yield other) => invariant rest other after
+        | .ok (.done last) => outside.Ends (next last) after allowed
         | .error error => allowed (.error error) after)
-    (stops : ∀ state seen, invariant [] state seen → allowed (.ok state) seen) :
-    outside.Ends (forIn items state body) before allowed := by
+    (stops : ∀ state seen, invariant [] state seen → outside.Ends (next state) seen allowed) :
+    outside.Ends (forIn items state body >>= next) before allowed := by
   induction items generalizing state before with
-  | nil => exact .pure (stops state before starts)
+  | nil => exact stops state before starts
   | cons item rest ih =>
-    rw [List.forIn_cons]
+    rw [List.forIn_cons, bind_assoc]
     refine .bind (step item rest state before starts) (fun value after got => ?_) (fun _ _ got => got)
     match value with
-    | .done last => exact .pure got
-    | .yield next => exact ih got
+    | .done last => exact got
+    | .yield other => exact ih got
 
 theorem Ends.get {law : Law Seen} (known : law ∈ outside.laws) {get : IO γ} {act : γ → law.Input → IO law.Output}
     (same : law.call = get >>= fun value => Pure.pure (act value)) {next : γ → IO β}
@@ -281,10 +294,6 @@ theorem Ends.call {law : Law Seen} {act : law.Input → IO law.Output} (known : 
     fun _ acts => acts (act := fun _ => act) known same input before possible
 
 theorem Runs.pure {value : α} : outside.Runs (pure value) before value before := Ends.pure ⟨rfl, rfl⟩
-
-theorem Runs.then {action : IO α} {next : α → IO β} {value : α} (first : outside.Runs action before value between)
-    (rest : outside.Ends (next value) between allowed) : outside.Ends (action >>= next) before allowed :=
-  Ends.bind first fun _ _ ⟨same, seen⟩ => by cases same; subst seen; exact rest
 
 theorem Runs.catch {action : IO α} {handle : IO.Error → IO α} {value : α}
     (runs : outside.Runs action before value after) :

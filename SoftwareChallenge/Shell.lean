@@ -60,10 +60,10 @@ inductive Put where
   | bytes (bytes : ByteArray)
   | flush
 
-@[simp] def Put.content : Put → ByteArray
-  | .text it => it.toUTF8
-  | .bytes it => it
-  | .flush => .empty
+@[simp] def Put.on : Put → ByteArray → ByteArray
+  | .text it, old => old ++ it.toUTF8
+  | .bytes it, old => old ++ it
+  | .flush, old => old
 
 def Put.to (stream : IO.FS.Stream) : Put → IO Unit
   | .text it => stream.putStr it
@@ -104,19 +104,19 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
   (after.folders.toList.map fun name => ("one folder less", { after with folders := after.folders.erase name })) ++
   if after.own == default then [] else [("default own", { after with own := default })]
 
-@[reducible] def writes (stream : BaseIO IO.FS.Stream) (add : ShellAnd Own → ByteArray → ShellAnd Own) :
-    Law (ShellAnd Own) where
+@[reducible] def writes (stream : BaseIO IO.FS.Stream)
+    (change : ShellAnd Own → (ByteArray → ByteArray) → ShellAnd Own) : Law (ShellAnd Own) where
   call := return (← stream) |> Put.to
   allows
-    | put, before, .ok (), after => after == add before put.content
+    | put, before, .ok (), after => after == change before put.on
     | _, _, .error _, _ => false
   samples _ := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
 
 @[reducible] def stdout : Law (ShellAnd Own) :=
-  writes IO.getStdout fun before text => { before with output := before.output ++ text }
+  writes IO.getStdout fun before put => { before with output := put before.output }
 
 @[reducible] def stderr : Law (ShellAnd Own) :=
-  writes IO.getStderr fun before text => { before with errors := before.errors ++ text }
+  writes IO.getStderr fun before put => { before with errors := put before.errors }
 
 @[reducible] def stdin : Law (ShellAnd Own) where
   call := return (← IO.getStdin) |> Get.from
@@ -158,9 +158,9 @@ namespace Outside
 variable {Own : Type} [BEq Own] [LawfulBEq Own] [Inhabited Own] {outside : Outside (ShellAnd Own)}
   {before : ShellAnd Own} {β : Type} {next : IO.FS.Stream → IO β} {allowed : Except IO.Error β → ShellAnd Own → Prop}
 
-theorem Ends.writes {stream : BaseIO IO.FS.Stream} {add : ShellAnd Own → ByteArray → ShellAnd Own}
-    (law : Shell.writes stream add ∈ outside.laws)
-    (rest : ∀ out, (∀ put seen, outside.Runs (Shell.Put.to out put) seen () (add seen put.content)) →
+theorem Ends.writes {stream : BaseIO IO.FS.Stream}
+    {change : ShellAnd Own → (ByteArray → ByteArray) → ShellAnd Own} (law : Shell.writes stream change ∈ outside.laws)
+    (rest : ∀ out, (∀ put seen, outside.Runs (Shell.Put.to out put) seen () (change seen put.on)) →
       outside.Ends (next out) before allowed) : outside.Ends (stream >>= next) before allowed :=
   .get law rfl fun out acts => rest out fun put seen =>
     .mono (acts law rfl put seen ⟨.ok (), _, beq_self_eq_true _⟩) fun
@@ -168,7 +168,7 @@ theorem Ends.writes {stream : BaseIO IO.FS.Stream} {add : ShellAnd Own → ByteA
 
 theorem Ends.stdout
     (rest : ∀ output, (∀ put seen, outside.Runs (Shell.Put.to output put) seen ()
-      { seen with output := seen.output ++ put.content }) → outside.Ends (next output) before allowed)
+      { seen with output := put.on seen.output }) → outside.Ends (next output) before allowed)
     (law : Shell.stdout ∈ outside.laws := by known) : outside.Ends (IO.getStdout >>= next) before allowed :=
   .writes law rest
 

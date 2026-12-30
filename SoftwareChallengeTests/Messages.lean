@@ -58,7 +58,8 @@ decreasing_by sorry"]
       "Drain.lean:20: countdown of Drain uses `sorry`",
       "Errors: 12"] },
   { name := "tested"
-    edits := [.replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { _exit(3); }
+    edits := [.replace native "#include <unistd.h>\n" "#include <sys/stat.h>\n#include <unistd.h>\n",
+      .replace native "lean_obj_res drain" "uint8_t drain_crash(uint8_t n) { _exit(3); }
 
 lean_obj_res drain_ready(void) { return lean_io_result_mk_ok(lean_box(0)); }
 
@@ -76,6 +77,8 @@ uint8_t drain_apply(b_lean_obj_arg change, uint8_t n) {
 }
 
 lean_obj_res drain_ruin(void) { _exit(unlink(\"../report\")); }
+
+lean_obj_res drain_lock(void) { _exit(chmod(\".\", 0500) + 4); }
 
 lean_obj_res drain_ask(void) {
   uint8_t byte = 0;
@@ -123,6 +126,10 @@ lean_obj_res drain",
   call := return fun () => ruin
   allows _ before _ after := after == before
   samples _ := [((), {})]
+
+@[extern \"drain_lock\"] opaque lock : IO Unit
+
+@[reducible] def locks : Law Shell := { ruins with call := return fun () => lock }
 
 @[extern \"drain_ask\"] opaque ask : IO UInt8
 
@@ -185,8 +192,8 @@ lean_obj_res drain",
 
 def Supposes (program : List String → IO UInt32) (before : Shell) : Prop :=
   (∀ n, crash n = pure n) → hidden.Runs (program []) before 2 before",
-      .replace outside "[empties]" "[empties, crashes, keeps, counts, leaves, ruins, asks, opens, bytes, links, \
-        applies]",
+      .replace outside "[empties]" "[empties, crashes, keeps, counts, leaves, ruins, locks, asks, opens, bytes, \
+        links, applies]",
       .replace outside "(\"other\", Shell.busy)]" "(\"other\", Shell.busy), (\"missing\", Shell.busy)]",
       promising "theorem main_blind (before : ShellAnd Nat) : blind.Runs (main []) before 2 before := by
   sorry
@@ -205,9 +212,10 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
       "law counts of disk has no sample, so nothing tests it. Add to its `samples` inputs, each with a state before \
         the call, then run `lake lint`. [tested]",
       "sample 1 of law crashes of disk ends the process with code 3 (137 where all samples together take over 120 s, \
-        so take fewer or smaller ones), so what headlines say is false of the program or untested. Correct what the \
-        law calls or opens first, what it allows, the sample, `set`, `look`, the `default` of `own`, or what runs at \
-        start, or import Drain.Outside in Drain.Solution, then run `lake lint`. [tested]",
+        so take fewer or smaller ones, and make each constant that they use a function of `Unit`, since the program \
+        computes constants at every start), so what headlines say is false of the program or untested. Correct what \
+        the law calls or opens first, what it allows, the sample, `set`, `look`, the `default` of `own`, or what runs \
+        at start, or import Drain.Outside in Drain.Solution, then run `lake lint`. [tested]",
       "sample 1 of law keeps of disk fails: no such file or directory",
       "sample 3 of law keeps of disk fails: it returns and leaves what `allows` refuses, with stdout \"earlier \
         output\\n\" and stderr \"earlier errors\\n\", so",
@@ -216,6 +224,7 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
       "/message-tested/.lake/build/softwareChallenge/tmp.",
       ", not where `lake lint` put it, so what headlines say is false of the program or untested.",
       "start of law ruins of disk stops `lake lint`: no such file or directory",
+      "sample 1 of law locks of disk ends the process with code 4 (137",
       "sample 1 of law asks of disk fails: it returns and leaves what `allows` refuses, with",
       "sample 2 of law asks of disk fails: `allows` accepts anything after it, so",
       "sample 1 of law opens of disk fails: it returns and leaves what `allows` refuses, so",
@@ -247,8 +256,12 @@ def mumbles : Promise Shell where
 
 def denies : Promise Shell where
   allows _ before code after := code == 3 && after == before
-  samples _ := [([\"-n\", \"name\"], {})]"] ++ [challenge, solution].map fun file => .replace file "theorem main_drains"
-      "theorem main_silent : disk.Keeps silent main := by
+  samples _ := [([\"-n\", \"name\"], {}), ([], {})]
+
+def misses : Promise Shell where
+  allows := denies.allows
+  samples _ := [([], { folders := .ofList [\"outer\", \"outer/inner\"] })]"] ++ [challenge, solution].map fun file =>
+        .replace file "theorem main_drains" "theorem main_silent : disk.Keeps silent main := by
   sorry
 
 theorem main_shrugs : disk.Keeps shrugs main := by
@@ -260,6 +273,9 @@ theorem main_mumbles : disk.Keeps mumbles main := by
 theorem main_denies : disk.Keeps denies main := by
   sorry
 
+theorem main_misses : disk.Keeps misses main := by
+  sorry
+
 def spare (n : Nat) : Nat := sorry
 
 theorem main_drains"
@@ -269,15 +285,18 @@ theorem main_drains"
         output, more errors, one more file, one more folder, other output, other content, one file less, one folder \
         less] too, which `leaves` does not name, with stdout \"earlier output\\n\" and stderr \"earlier errors\\n\", \
         so what headlines say is false of the program or untested. Correct main, or have the owner say in the promise \
-        exactly how main ends, or correct the law or the C that main relies on, then run `lake lint`. [tried]",
+        exactly how main ends and in `leaves` what it leaves open, or correct the sample, the law or the C that main \
+        relies on, then run `lake lint`. [tried]",
       "sample 1 with arguments [more] of promise shrugs fails: ",
       "sample 1 with arguments [] of promise mumbles fails: `allows` accepts [more input, more errors] too, ",
       "sample 1 with arguments [-n, name] of promise denies fails: it ends with code 2 and leaves what `allows` \
         refuses, so",
       "sample 1 with arguments [name] of promise denies fails: it ends with code 1 and",
       "sample 1 with arguments [-n, name, more] of promise denies fails: it ends with code 2 and",
+      "sample 1 with arguments [] of promise misses fails: `look` does not see the state that `set` was given, or",
       "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 2 samples\n",
-      "\n  promise drains holds at 12 of 12 samples\n", "\nNot run by main: [spare]\n", "Errors: 8\n"] },
+      "\n  promise denies holds at 0 of 5 samples\n",
+      "\n  promise drains holds at 12 of 12 samples\n", "\nNot run by main: [spare]\n", "Errors: 10\n"] },
   { name := "plain"
     edits := [.write "Drain/Solution/Swapped.lean" "module
 

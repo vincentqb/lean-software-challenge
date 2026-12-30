@@ -67,7 +67,7 @@ theorem holding_law_passes (faithful : Faithful outside) (holds : law.Holds (loo
   obtain ⟨_, opened, opens, shut, _⟩ := holds ready
   obtain ⟨looked, look⟩ := run_look (shut.trans seen)
   have passes := holding_law_is_judged_so faithful holds acts possible tells
-  simp [agrees, Runtime.deepCopy, ShareCommon.shareCommon', run_bind, call, set, opens, look, faithful.same,
+  simp [agrees, makes, Runtime.deepCopy, ShareCommon.shareCommon', run_bind, call, set, opens, look, faithful.same,
     run_passed (passes _), passes _, -bind_pure_comp]
 
 theorem judged_law_holds (faithful : Faithful outside) (world : World)
@@ -94,20 +94,21 @@ theorem passing_law_holds_at_its_sample (faithful : Faithful outside) (world : W
       lookedAt outside (run (act sample.1) start).2 = some after ∧
         law.allows sample.1 sample.2 (run (act sample.1) start).1 after := by
   match call : run law.call world with
-  | (.error _, _) => simp [agrees, run_bind, call] at passes
+  | (.error _, _) => simp [agrees, makes, run_bind, call] at passes
   | (.ok act, called) =>
     obtain ⟨ready, set, _⟩ := faithful.sets sample.2 called
     match opens : run law.call ready with
-    | (.error _, _) => simp [agrees, run_bind, call, set, opens] at passes
+    | (.error _, _) => simp [agrees, makes, run_bind, call, set, opens] at passes
     | (.ok _, opened) =>
       match look : run outside.look opened with
-      | (.error _, _) => simp [agrees, run_bind, call, set, opens, look] at passes
+      | (.error _, _) => simp [agrees, makes, run_bind, call, set, opens, look] at passes
       | (.ok seen, looked) =>
         cases same : outside.same.beq seen sample.2 with
-        | false => simp [agrees, run_bind, call, set, opens, look, same, run_throw] at passes
+        | false => simp [agrees, makes, run_bind, call, set, opens, look, same, run_throw] at passes
         | true =>
           match first : run (outside.judge law sample act sample.1) looked with
-          | (.error _, _) => simp [agrees, Runtime.deepCopy, run_bind, call, set, opens, look, same, first] at passes
+          | (.error _, _) =>
+            simp [agrees, makes, Runtime.deepCopy, run_bind, call, set, opens, look, same, first] at passes
           | (.ok (), _) =>
             obtain ⟨ready, after, holds⟩ := judged_law_holds faithful looked (by rw [first])
             exact ⟨act, ready, after, rfl, holds⟩
@@ -200,8 +201,8 @@ def printed (lines : List String) (seen : Shell) : Shell :=
 
 theorem a_loop_prints_each_line (lines : List String) (before : Shell) :
     shell.Runs (do for line in lines do IO.print line) before () (printed lines before) :=
-  Runs.then (value := ()) (.forIn (fun left _ seen => printed left seen = printed lines before) rfl
-    (fun line _ _ _ same => (Runs.print line).then (.pure same)) fun _ _ same => ⟨rfl, same⟩) Runs.pure
+  Ends.forIn (fun left _ seen => printed left seen = printed lines before) rfl
+    (fun line _ _ _ same => (Runs.print line).then (.pure same)) fun _ _ same => .pure ⟨rfl, same⟩
 
 theorem readBinFile_promises_nothing_of_a_path (before after : Shell) (result : Except IO.Error ByteArray)
     (missing : before.files["folder/name"]? = none) :

@@ -29,10 +29,10 @@ theorem main_joins : disk.Keeps printsAll main := by
     have reads : disk.Runs (readAll names) before contents before :=
       .mono (.call (law := readsAll) (by known) rfl names ⟨.ok contents, before, by simp [found]⟩) fun
         | .ok _, _, fits | .error _, _, fits => by simp_all
-    exact Runs.then (Runs.catch (reads.then (Ends.stdout fun _ puts =>
+    exact Ends.then (Runs.catch (reads.then (Ends.stdout fun _ puts =>
       (puts (.bytes _) before).then ((puts .flush _).then Runs.pure)))) (.pure (by simp_all))
   | none =>
     have fails : disk.Fails (readAll names) before before :=
       .mono (.call (law := readsAll) (by known) rfl names ⟨.error default, before, by simp_all⟩) fun
         | .ok _, _, fits | .error _, _, fits => by simp_all
-    exact Runs.then (Fails.catch fails.then fun _ => Runs.pure) (.pure (by simp_all))
+    exact Ends.then (Fails.catch fails.then fun _ => Runs.pure) (.pure (by simp_all))

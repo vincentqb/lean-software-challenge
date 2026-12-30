@@ -40,8 +40,8 @@ theorem main_drains : disk.Keeps drains main := by
         .mono (.call (law := empties) (by known) rfl name
           ⟨.ok (), _, by simp [found, ← Std.ExtTreeMap.isSome_getElem?_eq_contains]; rfl⟩) fun
           | .ok (), _, fits => by simp_all
-      exact Runs.then (Runs.catch (Runs.then (Runs.readBinFile found) (Ends.stdout fun _ puts =>
+      exact Ends.then (Runs.catch (Ends.then (Runs.readBinFile found) (Ends.stdout fun _ puts =>
         (puts (.bytes content) before).then ((puts .flush _).then ((clears _).then Runs.pure))))) (.pure (by simp_all))
     | none =>
-      exact Runs.then (Fails.catch (Fails.then (Fails.readBinFile found (by simpa using folder)))
+      exact Ends.then (Fails.catch (Fails.then (Fails.readBinFile found (by simpa using folder)))
         fun _ => (Runs.eprintln _).then Runs.pure) (.pure (by simp_all [toString]))
