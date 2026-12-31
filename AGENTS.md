@@ -6,6 +6,6 @@
 - Agents mean well but cut corners: stop their mistakes, and leave sabotage to `Trusted.noOtherCodeRuns`.
 - A program that breaks a field is an `Attack` in `SoftwareChallengeTests/Attacks.lean`; delete or weaken none.
 - Every condition in the library has a mutant that some check catches. In doubt, leave the condition out.
-- A problem names the declaration, file and line, why, the fix, the next command and the field.
+- A problem names the declaration, file and line, the fix and the field.
 - Change a verdict only with a Lean artifact that fails before the change and passes after it.
-- Validate with `lake build && lake lint && lake test && lake test -- mutants`.
+- Validate with `lake build && lake lint && lake test -- mutants`.

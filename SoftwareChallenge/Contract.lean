@@ -36,21 +36,21 @@ structure Package.Accepted (package : Package Seen) : Prop where
   tried : Outside.Passes (package.outside.trials package.promise package.lasting package.program)
 
 structure Package.Trusted (package : Package Seen) (real : Run Seen) : Prop where
-  lawsHoldBeyondSamples : package.Accepted → real.lawBroken = false
+  lawsHoldBeyondTests : package.Accepted → real.lawBroken = false
   programEnds : package.lasting = false → real.ended ≠ none
-  stopsBetweenCalls : package.lasting → real.ended ≠ none
   nothingPanics : real.panicked = false
   nothingElseWrites : real.disturbed = false
-  noOtherCodeRuns : package.Accepted → real.lawBroken = false → real.ended ≠ none → real.panicked = false →
-    real.disturbed = false → if package.lasting
+  noOtherCodeRuns : package.Accepted → real.lawBroken = false → real.panicked = false → real.disturbed = false →
+    if package.lasting
       then ∃ see world waits kill, package.outside.stoppable.Holds see ∧
         see world = some (real.before, .after waits kill) ∧
         ∀ ended last after stop, run (package.main real.args) world = (ended, last) → see last = some (after, stop) →
           match stop, ended with
-          | .now code, _ => real.ended = some (code, after)
-          | .after .., .ok code => real.ended = some (code % 256, after) ∨ real.ended = some (killed, after)
+          | .now code, _ => real.ended = some (code, package.outside.remains after)
+          | .after .., .ok code => real.ended = some (code % 256, after) ∨
+            real.ended = some (killed, package.outside.remains after)
           | .after .., .error _ => True
-      else ∃ see world, package.outside.Holds see ∧ see world = some real.before ∧
+      else real.ended ≠ none → ∃ see world, package.outside.Holds see ∧ see world = some real.before ∧
         ∀ code last, run (package.main real.args) world = (.ok code, last) →
           real.ended = (see last).map (code % 256, ·)
 

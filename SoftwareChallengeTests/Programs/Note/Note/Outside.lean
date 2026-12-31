@@ -20,6 +20,7 @@ def lineEnd (text : ByteArray) : Nat := (text.data.idxOf? 10).elim text.size (·
     | _, _, .error _, _ => false
   samples _ := [((), {}), ((), Shell.busy), ((), { input := "one\n\ntwo\n".toUTF8 })]
   waits _ before := !before.input.data.contains 10
+  cuts _ _ _ := false
 
 @[reducible] def appends : Law Shell where
   call := return fun (name, text) => append name text
@@ -29,5 +30,8 @@ def lineEnd (text : ByteArray) : Nat := (text.data.idxOf? 10).elim text.size (·
     | _, _, .error _, _ => false
   samples _ := [(("name", "\nmore".toUTF8), Shell.busy), (("new", ⟨#[0, 255]⟩), Shell.busy)]
   waits _ _ := false
+  cuts
+    | (name, text), before, after => Shell.anySplit text fun start _ =>
+      after == { before with files := before.files.insert name (before.files.getD name .empty ++ start) }
 
 @[reducible] def desk : Outside Shell := shellAnd [hears, appends]

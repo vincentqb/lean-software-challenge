@@ -9,6 +9,7 @@ import Lean.Compiler.NoncomputableAttr
 import Lean.LoadDynlib
 import Lean.Meta.AppBuilder
 import Lean.Meta.Eval
+import Lean.Meta.Transform
 import SoftwareChallenge.Contract
 import SoftwareChallenge.Shell
 
@@ -49,13 +50,12 @@ def Plan.declared (plan : Plan) (env : Environment) : List ConstantInfo :=
   (env.header.moduleNames.zip env.header.moduleData).toList.flatMap fun (module, data) =>
     if plan.files.contains module then data.constants.toList else []
 
-def reportAt (breaks : Name) (place what why fix : String) : CoreM Unit :=
-  log s!"{place}: {what}, {why}. {fix}, then run `lake lint`. [{breaks.getString!}]"
-    (if breaks == ``Accepted.proved then .warning else .error)
+def reportAt (breaks : Name) (place what fix : String) : CoreM Unit :=
+  log s!"{place}: {what}. {fix}. [{breaks.getString!}]" (if breaks == ``Accepted.proved then .warning else .error)
 
-def Plan.report (plan : Plan) (breaks name : Name) (what why fix : String) : CoreM Unit := do
+def Plan.report (plan : Plan) (breaks name : Name) (what fix : String) : CoreM Unit := do
   let module := moduleOf (← getEnv) name
-  reportAt breaks s!"{plan.files.getD module module.toString}:{(← writtenAs name).2}" what why fix
+  reportAt breaks s!"{plan.files.getD module module.toString}:{(← writtenAs name).2}" what fix
 
 def standardAxioms : Array Name := #[``propext, ``Classical.choice, ``Quot.sound]
 
@@ -122,7 +122,8 @@ def runAsChild (library program : String) (module name : Name) (index : Nat) : I
     tell outcomes
 
 def Plan.runInChild (plan : Plan) (module name : Name) (index : Nat) : IO Samples := do
-  let command := "prlimit --core=1 --pid $$ 2>/dev/null; prlimit --fsize=1000000000 timeout -vs KILL 120 \"$0\" \"$@\" \
+  let command := "trap '' XFSZ; prlimit --core=1 --pid $$ 2>/dev/null; \
+    LEAN_BACKTRACE=0 prlimit --fsize=1000000000 timeout -vs KILL 120 \"$0\" \"$@\" \
     < ../stdin >> ../stdout 2>> ../stderr; code=$?; chmod -R u+rwx .; exit $code"
   try IO.FS.withTempDir fun dir => do
     IO.FS.createDir (dir / Shell.place)
@@ -133,10 +134,8 @@ def Plan.runInChild (plan : Plan) (module name : Name) (index : Nat) : IO Sample
     let code ← child.wait
     let run : Samples ← readJson (dir / "report")
     if code == 0 && run.outcomes.length == run.labels.length then return run
-    return { run with outcomes := run.outcomes.take (run.labels.length - 1) ++ [s!"ends the process with code {code} \
-      (137 after 120 s: what it runs may never return, or all samples together are too slow, so take fewer or smaller \
-      ones, and make each constant that they use a function of `Unit`, as the program computes constants at every \
-      start){← shownIn dir}"] }
+    let ended := s!"ends the process with code {code}{← shownIn dir}"
+    return { run with outcomes := run.outcomes.take (run.labels.length - 1) ++ [ended] }
   catch error => return { outcomes := [s!"stops `lake lint`: {error}"] }
 
 def unseen : Name → Option String
@@ -167,20 +166,18 @@ def judgeCode (plan : Plan) (stated : List ConstantInfo) : CoreM Unit := do
     let module := moduleOf env info.name
     let name := (← writtenAs info.name).1.eraseMacroScopes
     if let some swap ← swapOf plan info then
-      plan.report ``Accepted.plain info.name s!"{name} uses `{swap}`" "so the program may run code that its proofs are \
-        not about, print what they do not see, or never return" "Write it in plain Lean, with `xs[i]?` for `xs[i]!` \
-        and by hand if it is derived, or have the owner declare it as an `@[extern \"…\"] opaque` in `IO` or `BaseIO` \
-        that a law of an `Outside` calls"
+      plan.report ``Accepted.plain info.name s!"{name} uses `{swap}`"
+        "Write it in plain, total Lean, or have the owner declare it in `IO` with a law"
     if info.getUsedConstantsAsSet.contains ``sorryAx && !stated.any (·.name == name) then
-      plan.report (if plan.isAgent module then ``Accepted.proved else ``Accepted.promised) info.name s!"{name} of \
-        {module} uses `sorry`" "so a target may rest on it, or the program stop at it" s!"Finish it or delete it, or \
-          have the owner state it in {plan.challenge}, as a public theorem or `def f : T := sorry`"
+      plan.report (if plan.isAgent module then ``Accepted.proved else ``Accepted.promised) info.name
+        s!"{name} uses `sorry`" s!"Finish it, delete it, or have the owner state it in {plan.challenge}"
 
 partial def lawsIn (list : Expr) : MetaM (Option (List (Name × Expr))) := do
   match (← whnf list).getAppFnArgs with
   | (``List.nil, _) => return some []
   | (``List.cons, #[_, law, laws]) => do
     let (``Law.mk, #[_, _, _, call, _, _, _, _]) := (← whnf law).getAppFnArgs | return none
+    let call ← transform call fun part => return .continue (← whnfR part)
     return (← lawsIn laws).map ((law.getAppFn.constName, call) :: ·)
   | _ => return none
 
@@ -191,34 +188,28 @@ partial def callsIn (call : Expr) (opens : List Expr := []) : MetaM (List Expr �
 
 def judgeSamples (plan : Plan) (breaks name : Name) (what : String) (run : Samples) (fix : String) : CoreM Unit := do
   if run.labels.isEmpty then
-    plan.report breaks name s!"{what} has no sample" "so nothing tests it" "Add to its `samples` inputs, each with a \
-      state before the call"
+    plan.report breaks name s!"{what} has no sample" "Add one for each branch and each limit of what it runs"
   for (sample, stops) in ((run.labels.zip run.outcomes).filter (!·.2.isEmpty)).take 3 do
-    plan.report breaks name s!"{sample} of {what} {stops}"
-      "so what the challenge says is false of the program or untested" s!"Correct {fix}"
+    plan.report breaks name s!"{sample} of {what} {stops}" fix
   logInfo s!"  {what} holds at {run.outcomes.count ""} of {run.labels.length} samples"
 
 def testLaws (plan : Plan) (outside : Name) : MetaM (List Name) := do
   let env ← getEnv
   let some laws ← lawsIn (← mkAppM ``Outside.laws #[.const outside []])
-    | plan.report ``Accepted.tested outside s!"{outside} computes its laws" "so `lake lint` cannot read what they call"
-        "Write them as a list of laws"
+    | plan.report ``Accepted.tested outside s!"{outside} computes its laws" "Write them as a list of laws"
       return []
   let (opens, calls) := (← laws.mapM (callsIn ·.2)).unzip
   let opened := (opens.flatten.flatMap (nativesOf env)).eraseDups
   let natives := (calls.flatMap (nativesOf env) ++ opened).filter (!isLeans env ·)
   for native in natives do
     if natives.count native > 1 then
-      plan.report ``Accepted.tested native s!"{outside} assumes more than one thing of {native}" "so its laws may \
-        contradict each other, and prove anything" s!"State all that it assumes of {native} in one law"
+      plan.report ``Accepted.tested native s!"{outside} has more than one law about {native}" "Make them one"
   let runs ← laws.mapIdxM fun index _ => IO.asTask (plan.runInChild (moduleOf env outside) outside index)
   for ((law, call), run) in laws.zip runs do
     if (nativesOf env call).isEmpty then
-      plan.report ``Accepted.tested outside s!"law {law} of {outside} calls nothing outside Lean" "so it assumes what \
-        you can prove" "State it as a theorem"
-    judgeSamples plan ``Accepted.tested outside s!"law {law} of {outside}" (← ofExcept run.get) s!"what the law calls \
-      or opens first, what it allows, the sample, `set`, `look`, the `default` of `own`, or what runs at start, or \
-      import {moduleOf env outside} in {plan.solution}"
+      plan.report ``Accepted.tested outside s!"law {law} of {outside} calls only Lean" "State it as a theorem"
+    judgeSamples plan ``Accepted.tested outside s!"law {law} of {outside}" (← ofExcept run.get)
+      "Correct the C, the law or the sample"
   return natives
 
 structure Challenge where
@@ -237,17 +228,14 @@ def judgeChallenge (plan : Plan) : MetaM Challenge := do
   let stated := (plan.declared env).filter fun info => moduleOf env info.name == plan.challenge && isStated info
   judgeCode plan stated
   for module in env.header.moduleNames.filter plan.isAgent do
-    reportAt ``Accepted.promised top s!"{plan.challenge} imports {module}, directly or not" "so the agent may change \
-      the statement that it solves" s!"Delete the import, or move what the challenge needs out of {plan.solution}"
+    reportAt ``Accepted.promised top s!"{plan.challenge} reaches {module}" "Import no file of the agent"
   unless stated.any (promiseOf? ·.type |>.isSome) do
-    reportAt ``Accepted.promised top s!"{plan.challenge} does not say how main ends for every input" "so the program \
-      may do anything where it is silent" "State `def main (args : List String) : IO UInt32 := sorry` and `theorem … : \
-      outside.Keeps promise main := by sorry` there, or `outside.Always …` if main may never end, under `public \
-      section`, over a `def promise : Promise …` of an owner's module"
+    reportAt ``Accepted.promised top s!"{plan.challenge} does not say how main ends for every input"
+      "State a public theorem `outside.Keeps promise main`, with `Always` if it may never end or must survive a kill"
   for info in stated do
     if let some native := (nativesOf env info.type).head? then
-      plan.report ``Accepted.tested info.name s!"{info.name} assumes something of {native} by itself" "so nothing \
-        tests it" "Assume it as a `Law` with samples in the `laws` of a `def outside : Outside …` of an owner's module"
+      plan.report ``Accepted.tested info.name s!"{info.name} assumes something of {native} by itself"
+        "Make it a law of a `def outside : Outside …`"
   let outsidesOf := fun info : ConstantInfo =>
     (reached env {} info.type).toList.filter fun name => (env.find? name).any isOutside
   let described ← (stated.flatMap outsidesOf).eraseDups.flatMapM fun outside => do
@@ -280,15 +268,11 @@ def isDone (plan : Plan) (challenge : Environment) (target : ConstantInfo) : Met
         let text ← withEnv env (shown info.type)
         return s!"the {keywordOf env info} {text}" ++ if text != stated || info.type == target.type then "" else
           s!" with other implicit arguments, over {only info.type target.type} in place of {only target.type info.type}"
-      plan.report ``Accepted.proved name s!"{name} is {here.getD "undeclared"} in {plan.solution}" s!"so what \
-        {plan.challenge} states is not proved or computed yet" s!"Declare {keyword} {name} : {stated} in \
-        {plan.solution} or a module under it that it imports, under `public section` if that file starts with \
-        `module`, with the imports, `universe`s, `open`s and options of {plan.challenge}, or have the owner write \
-        there each instance that the code needs, since Lean drops a `variable` that `sorry` does not use"
+      plan.report ``Accepted.proved name s!"{name} is {here.getD "undeclared"} in {plan.solution}"
+        s!"Declare {keyword} {name} : {stated}, public, with the imports, `open`s and options of {plan.challenge}"
     return false
   if let some extra := (← axiomsOf name)[0]? then
-    plan.report ``Accepted.proved name s!"{name} uses {privateToUserName extra}" "so it is not proved or computed yet"
-      "Finish it and what it relies on with proofs and definitions over propext, Classical.choice and Quot.sound only"
+    plan.report ``Accepted.proved name s!"{name} uses {privateToUserName extra}" s!"Use only {standardAxioms.toList}"
     return false
   return true
 
@@ -297,11 +281,10 @@ def tryMain (plan : Plan) (headline : ConstantInfo) : MetaM Unit := do
   let what := s!"promise {← ppExpr promise}"
   let ready := ((← getEnv).find? headline.name).any (·.type == headline.type)
   if !ready || (← headline.type.getUsedConstants.flatMapM (axiomsOf ·)).contains ``sorryAx then
-    logInfo s!"  {what} is not tried before main is done"
+    logInfo s!"  {what} is tried once main is written"
     return
-  judgeSamples plan ``Accepted.tried headline.name what (← plan.runInChild plan.solution headline.name 0) "main, or \
-    have the owner say in the promise exactly how main ends and in `leaves` what it leaves open, or correct the \
-    sample, the law or the C that main relies on"
+  judgeSamples plan ``Accepted.tried headline.name what (← plan.runInChild plan.solution headline.name 0)
+    "Correct main, or have the owner correct the promise, its `leaves`, a sample, a law or the C"
 
 def judgeSolution (plan : Plan) (challenge : Challenge) : MetaM Nat := do
   let env ← getEnv
@@ -311,8 +294,7 @@ def judgeSolution (plan : Plan) (challenge : Challenge) : MetaM Nat := do
   let runs := reached env {} (.const `main [])
   unless runs.contains ``sorryAx do
     for native in challenge.described.filter (!runs.contains ·) do
-      plan.report ``Accepted.linked native s!"main never runs {native}" "so the program does without what a law of the \
-        challenge describes" "Call it from main, or have the owner delete it with its law"
+      plan.report ``Accepted.linked native s!"main never runs {native}" "Call it, or have the owner delete it"
   let holesAndNatives := challenge.stated.filter (!·.isTheorem) ++ (plan.declared env).filter (isExtern env ·.name)
   logInfo s!"Not run by main: {(holesAndNatives.filter (!runs.contains ·.name)).map (·.name)}"
   return done.length

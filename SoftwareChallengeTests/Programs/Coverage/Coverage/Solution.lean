@@ -20,8 +20,10 @@ def main (_ : List String) : IO UInt32 := do
   return same - (must! limit).toUInt32 + (next 0 - next 0)
 
 theorem greet_prints (n : Nat) (before : Shell) : shell.Runs (greet n) before ()
-    { before with output := before.output ++ (toString (double n) ++ "\n").toUTF8 } :=
-  Ends.println ⟨rfl, rfl⟩
+    { before with output := before.output ++ (toString (double n) ++ "\n").toUTF8 } := by
+  unfold greet
+  steps
+  exact ⟨rfl, rfl⟩
 
 theorem main_runs (args : List String) (before : Shell) : device.Runs (main args) before 0 (answered before) := by
   unfold main greet

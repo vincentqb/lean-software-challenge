@@ -12,14 +12,13 @@ theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen
     (accepted : package.Accepted) (trusted : package.Trusted real) :
     ∃ code after, real.ended = some (code, after) ∧ package.promise.allows real.args real.before code after := by
   have proved := accepted.proved _ accepted.promised
-  have follows := trusted.noOtherCodeRuns accepted (trusted.lawsHoldBeyondSamples accepted)
-    (package.lasting.eq_false_or_eq_true.elim trusted.stopsBetweenCalls trusted.programEnds)
-    trusted.nothingPanics trusted.nothingElseWrites
+  have follows := trusted.noOtherCodeRuns accepted (trusted.lawsHoldBeyondTests accepted) trusted.nothingPanics
+    trusted.nothingElseWrites
   split at follows <;> rename_i kind <;> simp only [kind] at proved
   · obtain ⟨see, world, waits, kill, holds, seen, follows⟩ := follows
     obtain ⟨⟨after, stop⟩, sees, keeps⟩ := proved real.args real.before waits kill see holds world seen
     grind
-  · obtain ⟨see, world, holds, seen, follows⟩ := follows
+  · obtain ⟨see, world, holds, seen, follows⟩ := follows (trusted.programEnds (by simp_all))
     obtain ⟨after, sees, keeps⟩ := proved real.args real.before see holds world seen
     grind
 
@@ -44,7 +43,8 @@ theorem accepted_laws_held_at_their_samples {Seen : Type} {package : Package See
   intro law known sample chosen
   obtain ⟨index, bound, rfl⟩ := List.getElem_of_mem chosen
   obtain ⟨first, passes⟩ := accepted.tested _
-    (List.mem_flatten_of_mem (List.mem_map_of_mem known) (List.mem_mapIdx.mpr ⟨index, bound, rfl⟩))
+    (List.mem_flatten_of_mem (List.mem_map_of_mem known)
+      (List.mem_append_left _ (List.mem_mapIdx.mpr ⟨index, bound, rfl⟩)))
   simp only [Outside.agrees, Outside.judge, passed, run_toBaseIO] at passes
   obtain ⟨act, call, _, _, _, _, _, _, _, _, _, ⟨_, set, _, _, _, ⟨⟩, after, looks, judged⟩, _⟩ := passes
   exact ⟨first, _, act, _, after, call, Prod.ext set rfl, looks, by grind [passed, run_throw]⟩

@@ -28,7 +28,7 @@ def place : String := "files-of-lake-lint"
 
 private def stay : IO Unit := do
   let here ← IO.currentDir
-  unless here.fileName == some place do throw (.userError s!"the process is in {here}, not where `lake lint` put it")
+  unless here.fileName == some place do throw (.userError s!"the process went to {here}")
 
 @[no_expose] def set (setOwn : Own → IO Unit) (shell : ShellAnd Own) : IO Unit := do
   stay
@@ -65,6 +65,9 @@ inductive Put where
   | .bytes it, old => old ++ it
   | .flush, old => old
 
+@[no_expose] def anySplit (text : ByteArray) (fits : ByteArray → ByteArray → Bool) : Bool :=
+  (List.range (text.size + 1)).any fun place => fits (text.extract 0 place) (text.extract place text.size)
+
 def Put.to (stream : IO.FS.Stream) : Put → IO Unit
   | .text it => stream.putStr it
   | .bytes it => stream.write it
@@ -98,9 +101,10 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
   ((after.output.size - 64...after.output.size).toList.map fun place =>
     ("other output", { after with output := after.output.set! place (after.output.get! place + 1) })) ++
   (after.files.toList.flatMap fun (name, content) =>
-    [("other content", { after with files := after.files.insert name (content.push 10) }),
-      ("one file less", { after with files := after.files.erase name })]) ++
-  (after.folders.toList.map fun name => ("one folder less", { after with folders := after.folders.erase name })) ++
+    [(s!"other content: {name}", { after with files := after.files.insert name (content.push 10) }),
+      (s!"one file less: {name}", { after with files := after.files.erase name })]) ++
+  (after.folders.toList.map fun name =>
+    (s!"one folder less: {name}", { after with folders := after.folders.erase name })) ++
   if after.own == default then [] else [("default own", { after with own := default })]
 
 @[reducible] def writes (stream : BaseIO IO.FS.Stream) (buffers : Bool)
@@ -110,17 +114,17 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
     | put, before, .ok (), after => after == change before put
     | _, _, .error _, _ => false
   samples _ := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
-  waits _ _ := false
-  buffers
+  waits _ _ := buffers
+  cuts put before after := buffers || anySplit (put.on .empty) fun start _ => after == change before (.bytes start)
 
-@[reducible] def stdout : Law (ShellAnd Own) :=
-  writes IO.getStdout true fun before put => { before with output := put.on before.output }
+@[reducible] def stdout (buffers : Bool := true) : Law (ShellAnd Own) :=
+  writes IO.getStdout buffers fun before put => { before with output := put.on before.output }
 
 def say (put : Put) : IO Unit := do
   put.to (← IO.getStdout)
   (← IO.getStdout).flush
 
-@[reducible] def says : Law (ShellAnd Own) := { stdout with call := return say, buffers := false }
+@[reducible] def says : Law (ShellAnd Own) := { stdout false with call := return say }
 
 @[reducible] def stderr : Law (ShellAnd Own) :=
   writes IO.getStderr false fun before put => { before with errors := put.on before.errors }
@@ -137,6 +141,7 @@ def say (put : Put) : IO Unit := do
   waits
     | .part count, before => before.input.size < count.toNat
     | .all, _ => true
+  cuts _ _ _ := false
 
 @[reducible] def readBinFile : Law (ShellAnd Own) where
   call := return fun (name : String) => IO.FS.readBinFile name
@@ -145,6 +150,7 @@ def say (put : Put) : IO Unit := do
     | name, before, .error _, after => before.files[name]? == none && !name.contains '/' && after == before
   samples _ := [("name", busy), ("other", busy), ("missing", busy), ("folder", busy)]
   waits _ _ := false
+  cuts _ _ _ := false
 
 end Shell
 
@@ -154,14 +160,25 @@ end Shell
   look := Shell.look look
   near := Shell.near
   laws := Shell.stdin :: Shell.stdout :: Shell.says :: Shell.stderr :: Shell.readBinFile :: laws
+  remains shell := { shell with input := .empty }
 
 @[reducible] def shell : Outside Shell := shellAnd []
 
 @[simp] theorem toString_string (text : String) : toString text = text := rfl
 
-theorem eprints {α : Type} [ToString α] (value : α) :
-    IO.eprint value = (do (← IO.getStderr).putStr (toString value)) ∧
-      IO.eprintln value = IO.eprint (toString value ++ "\n") := ⟨rfl, rfl⟩
+@[simp] theorem Shell.anySplit_iff {text : ByteArray} {fits : ByteArray → ByteArray → Bool} :
+    anySplit text fits ↔ ∃ start rest, start ++ rest = text ∧ fits start rest := by
+  simp only [anySplit, List.any_eq_true, List.mem_range]
+  refine ⟨fun ⟨_, _, fit⟩ => ⟨_, _, by simp, fit⟩, ?_⟩
+  rintro ⟨start, rest, rfl, fit⟩
+  exact ⟨start.size, by simp; omega, by
+    rwa [ByteArray.extract_append_eq_left rfl, ByteArray.extract_append_eq_right rfl (by simp)]⟩
+
+theorem prints {α : Type} [ToString α] (value : α) :
+    IO.print value = (do (← IO.getStdout).putStr (toString value)) ∧
+      IO.println value = IO.print (toString value ++ "\n") ∧
+      IO.eprint value = (do (← IO.getStderr).putStr (toString value)) ∧
+      IO.eprintln value = IO.eprint (toString value ++ "\n") := ⟨rfl, rfl, rfl, rfl⟩
 
 namespace Outside
 
@@ -175,29 +192,11 @@ theorem Ends.put {stream : IO.FS.Stream} {get : BaseIO IO.FS.Stream} (gave : Gav
     (rest : allowed (.ok ()) (change before put)) : outside.Ends (Shell.Put.to stream put) before allowed :=
   .call (Shell.writes get buffers change) put (absurd ⟨(), _, beq_self_eq_true _⟩) fun _ _ fits => eq_of_beq fits ▸ rest
 
-section
-
-variable {allowed : Except IO.Error Unit → ShellAnd Own → Prop} {α : Type} [ToString α] {value : α}
-
-theorem Ends.print (rest : allowed (.ok ()) { before with output := before.output ++ (toString value).toUTF8 })
-    (law : Shell.stdout ∈ outside.laws := by known) : outside.Ends (IO.print value) before allowed :=
-  .bind (.get Shell.stdout fun _ gave => .put gave law (.text (toString value)) rest)
-
-theorem Ends.println
-    (rest : allowed (.ok ()) { before with output := before.output ++ (toString value ++ "\n").toUTF8 })
-    (law : Shell.stdout ∈ outside.laws := by known) : outside.Ends (IO.println value) before allowed :=
-  Ends.print (value := toString value ++ "\n") rest
-
-theorem Ends.eprint (rest : allowed (.ok ()) { before with errors := before.errors ++ (toString value).toUTF8 })
-    (law : Shell.stderr ∈ outside.laws := by known) : outside.Ends (IO.eprint value) before allowed :=
-  .bind (.get Shell.stderr fun _ gave => .put gave law (.text (toString value)) rest)
-
-theorem Ends.eprintln
-    (rest : allowed (.ok ()) { before with errors := before.errors ++ (toString value ++ "\n").toUTF8 })
-    (law : Shell.stderr ∈ outside.laws := by known) : outside.Ends (IO.eprintln value) before allowed :=
-  Ends.eprint (value := toString value ++ "\n") rest
-
-end
+theorem Ends.print {get : BaseIO IO.FS.Stream} {buffers : Bool} {change : ShellAnd Own → Shell.Put → ShellAnd Own}
+    {text : String} {allowed : Except IO.Error Unit → ShellAnd Own → Prop}
+    (law : Shell.writes get buffers change ∈ outside.laws) (rest : allowed (.ok ()) (change before (.text text))) :
+    outside.Ends (do (← get).putStr text) before allowed :=
+  .bind (.get (Shell.writes get buffers change) fun _ gave => .put gave law (.text text) rest)
 
 variable {allowed : Except IO.Error ByteArray → ShellAnd Own → Prop}
 
@@ -233,8 +232,9 @@ macro_rules | `(tactic| steps $[[$facts,*]]?) => do
   for _ in [0:6] do inputs := inputs.push (← `((_, $(inputs.back!))))
   let calls ← (facts.elim #[] (·.getElems)).flatMapM fun fact => return #[← `(tacticSeq| apply $fact),
     ← `(tacticSeq| (apply Runs.ends; apply $fact)), ← `(tacticSeq| refine Ends.get $fact ?_),
-    ← `(tacticSeq| refine Ends.get (Law.stoppable $fact) ?_)] ++ (← inputs.mapM fun input =>
-      `(tacticSeq| first | refine Ends.call $fact $input ?_ ?_ ?_ | refine Ends.lasts $fact $input ?_ ?_ ?_ ?_ ?_))
+    ← `(tacticSeq| refine Ends.get (Law.stoppable $fact) ?_)] ++ (← inputs.mapM fun input => `(tacticSeq| first
+      | refine Ends.call $fact $input ?_ ?_ ?_
+      | refine Ends.lasts $fact $input ?_ ?_ ?_ ?_ ?_ (cut := ?_) (pauses := ?_)))
   `(tactic| (
     repeat' first
     | with_reducible contradiction
@@ -244,13 +244,11 @@ macro_rules | `(tactic| steps $[[$facts,*]]?) => do
     | with_reducible apply Ends.ite
     | refine Ends.pure ?_
     | refine Ends.throw ?_
+    | (refine .keeping fun _ same => ?_; simp only [prints, toString_string]; subst same)
+    | refine Ends.print (by known) ?_
     | with_reducible refine Ends.bind ?_
     | with_reducible refine Ends.tryCatch ?_
     $[| $calls]*
-    | refine Ends.println ?_
-    | refine Ends.print ?_
-    | refine Ends.eprintln ?_
-    | refine Ends.eprint ?_
     | refine Ends.get Shell.stdin fun _ _ => ?_
     | refine Ends.get Shell.stdout fun _ _ => ?_
     | refine Ends.get Shell.stderr fun _ _ => ?_
@@ -261,8 +259,7 @@ macro_rules | `(tactic| steps $[[$facts,*]]?) => do
     | refine Ends.readBinToEnd (by assumption) ?_
     | refine Ends.readBinFile ?_ (fun _ _ => ?_) fun _ _ => ?_
     | (refine .keeping fun _ same => ?_; split <;> subst same)
-    | (refine .keeping fun _ same => ?_; simp only [discard, map_const, Function.comp, map_eq_pure_bind, eprints,
-        toString_string]; subst same)
+    | (refine .keeping fun _ same => ?_; simp only [discard, map_const, Function.comp, map_eq_pure_bind]; subst same)
     all_goals try dsimp only [Shell.Put.on, Bool.toNat_false, Nat.add_zero]))
 
 end Outside

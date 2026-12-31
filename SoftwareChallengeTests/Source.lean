@@ -4,9 +4,9 @@ public import SoftwareChallengeTests.Basic
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 1251
+def lineBudget : Nat := 1260
 
-def proseBudget : Nat := 46
+def proseBudget : Nat := 24
 
 def filesIn (lsc : System.FilePath) (pattern : String) : IO (List (String × List String)) := do
   let listed ← runIn lsc "git" #["ls-files", "--cached", "--others", "--exclude-standard", pattern]
@@ -22,16 +22,15 @@ public def sourceRun (lsc : System.FilePath) : IO Unit := do
   for (file, lines) in files do
     for (line, number) in lines.zipIdx 1 do
       if line.length > 120 then
-        throw (.userError s!"{file}:{number} has more than 120 columns. Break it, then run `lake test`")
+        throw (.userError s!"{file}:{number} has more than 120 columns")
       if ["--", "/-"].any (line.trimAscii.toString.startsWith ·) ||
           isLibrary file && [" -- ", "/- "].any (line.contains ·) then
-        throw (.userError s!"{file}:{number} holds a comment. Say it in a name or a definition, then run `lake test`")
+        throw (.userError s!"{file}:{number} holds a comment")
   for (name, budget, files) in [("lineBudget", lineBudget, files.filter (isLibrary ·.1)),
       ("proseBudget", proseBudget, ← filesIn lsc "*.md")] do
     let lines := (files.map (·.2.length)).sum
     unless lines == budget do
-      throw (.userError s!"{files.map (·.1)} have {lines} lines, but {name} is {budget}. Delete what is not needed, \
-        set it in SoftwareChallengeTests/Source.lean to what is left, then run `lake test`")
+      throw (.userError s!"{files.map (·.1)} have {lines} lines, but {name} is {budget}")
 
 public def importsRun (root : System.FilePath) : IO Unit := do
   let dir := root / "imports"
@@ -75,7 +74,6 @@ public def mutantRun (checks : List Check) (name : String) (mutate : Edit) (root
       let running ← ((checks.drop first).take 8).mapM fun (_, check) => IO.asTask (check dir)
       for ended in ← running.mapM (IO.wait ·) do IO.ofExcept ended
   catch _ => return
-  throw (.userError "every check still holds, so no check needs what stood there before. Add a fixture that fails \
-    without it, or delete it, then run `lake test -- mutants`")
+  throw (.userError "every check still holds")
 
 end SoftwareChallengeTests

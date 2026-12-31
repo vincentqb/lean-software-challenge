@@ -181,4 +181,6 @@ def waitsForMore : Use := { answers with
 def killedAtItsFirstWrite : Use := { answers with
   setup := "ulimit -f 0; ", right := { code := 153, files := answers.files } }
 
+def killedInALine : Use := { killedAtItsFirstWrite with setup := "exec prlimit --fsize=6 \"$0\" \"$@\"; " }
+
 end SoftwareChallengeTests
