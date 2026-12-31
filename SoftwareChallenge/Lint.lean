@@ -122,8 +122,8 @@ def runAsChild (library program : String) (module name : Name) (index : Nat) : I
     tell outcomes
 
 def Plan.runInChild (plan : Plan) (module name : Name) (index : Nat) : IO Samples := do
-  let command := "prlimit --core=1 --pid $$ 2>/dev/null; timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout \
-    2>> ../stderr; code=$?; chmod -R u+rwx .; exit $code"
+  let command := "prlimit --core=1 --pid $$ 2>/dev/null; prlimit --fsize=1000000000 timeout -vs KILL 120 \"$0\" \"$@\" \
+    < ../stdin >> ../stdout 2>> ../stderr; code=$?; chmod -R u+rwx .; exit $code"
   try IO.FS.withTempDir fun dir => do
     IO.FS.createDir (dir / Shell.place)
     IO.FS.writeFile (dir / "stdin") ""

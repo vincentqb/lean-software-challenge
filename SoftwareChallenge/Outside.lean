@@ -138,20 +138,23 @@ private def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input
     throw (.userError "it changes or frees an input that Lean still uses")
   judge last
 
-private def untilItWaits : String := "exec 3<&0; \"$0\" \"$@\" <&3 & \
-  while now=$(sed 's/.*) //' /proc/$!/task/*/stat 2>/dev/null | cut -d' ' -f1,12,13); do case $now in ''|Z*) break;; \
-  *[DR]*) was=;; \"$was\") kill -KILL $!; break;; *) was=$now;; esac; sleep 0.1; done; wait $! 2>/dev/null"
+private def untilItWaits : String := "({ read -r me _ </proc/self/stat; while sleep 0.1; do now=; \
+  for it in /proc/[0-9]*/task/*/stat; do case $it in /proc/$me/*) ;; *) read -r all <$it && now=\"$now ${all##*)}\";; \
+  esac; done; case $now in *[DR]*) was=;; \"$was\") kill -KILL $$; break;; *) was=$now;; esac; done; } 2>/dev/null &); \
+  exec \"$0\" \"$@\""
 
 private def withOpenStdin : String := "mkfifo ../open; exec 3<&0 4<>../open 5<../open; head -c 4096 <&3 >&4; \
   cat <&3 >&4 & \"$@\" <&5 4>&-; code=$?; exec 4>&-; cat <&5 >../rest; cat ../rest >>../stdin; \
   rm ../open ../rest; exit $code"
 
 @[no_expose] def ends (outside : Outside Seen) (lasting : Bool) (program : String) (args : List String) (before : Seen)
-    (command : String) : IO (UInt32 × Seen) := do
+    (command : String) (options : List String := []) : IO (UInt32 × Seen) := do
   outside.set before
   (← IO.getStdin).flush
   let runs := (if lasting then ["sh", "-c", untilItWaits, program] else [program]) ++ args
-  let child ← IO.Process.spawn { cmd := "sh", args := #["-c", command, "sh"] ++ runs, stderr := .piped }
+  let options := ["--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--die-with-parent"] ++ options
+  let child ← IO.Process.spawn { cmd := "bwrap", args := .mk (options ++ ["sh", "-c", command, "sh"] ++ runs)
+                                 stderr := .piped }
   (← IO.getStderr).write (← child.stderr.readBinToEnd)
   let code ← child.wait
   let stop := if lasting then [(137, waiting), (153, killed)].lookup code else none
@@ -160,18 +163,17 @@ private def withOpenStdin : String := "mkfifo ../open; exec 3<&0 4<>../open 5<..
 private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String)
     (args : List String) (before : Seen) : IO Unit := do
   outside.makes before (return)
-  let ends := outside.ends lasting program args before
+  let here := (← IO.currentDir).toString
   let told := fun code => ([(waiting, "waits"), (killed, "is killed")].lookup code).getD s!"ends with code {code}"
   let refused := "and leaves what `allows` refuses"
-  for (command, fails, refused) in ("exec \"$@\"", false, refused) ::
-      (if lasting then [(withOpenStdin, false, refused)] else []) ++ [("exec prlimit --fsize=0 \"$@\"", true,
+  for (command, options, fails, refused) in ("exec \"$@\"", [], false, refused) ::
+      (if lasting then [(withOpenStdin, [], false, refused)] else []) ++ [("exec prlimit --fsize=0 \"$@\"", [], true,
         "where its first write to a file kills it, so a call leaves its work half done, which `allows` refuses"),
-      ("trap '' XFSZ; exec prlimit --fsize=1 \"$@\"", true,
+      ("trap '' XFSZ; exec prlimit --fsize=1 \"$@\"", [], true,
         "where a full disk loses what it writes, so it hides a failed or short write, or does not `flush` stdout"),
-      ("exec bwrap --dev-bind / / --ro-bind \"$PWD\" \"$PWD\" \"$@\"", true,
-        "where no file may change, so it hides that a write failed"),
-      ("exec \"$@\" < .", true, "where stdin cannot be read, so it hides that a read failed")] do
-    let (code, after) ← ends command
+      ("exec \"$@\"", ["--ro-bind", here, here], true, "where no file may change, so it hides that a write failed"),
+      ("exec \"$@\" < .", [], true, "where stdin cannot be read, so it hides that a read failed")] do
+    let (code, after) ← outside.ends lasting program args before command options
     unless fails && 0 < code && code < 256 do
       unless promise.allows args before code after do throw (.userError s!"it {told code} {refused}")
       let near := ("another exit code", code + 1, after) :: (outside.near after).map fun (it, seen) => (it, code, seen)

@@ -2,6 +2,7 @@
 
 On an agent's commit, `lake run grade <owner's commit>` accepts only a program that meets `Package.Accepted`. By
 `SoftwareChallenge/Challenge.lean`, such a program keeps its promise in each run that meets `Package.Trusted`.
+`lake lint` tries main in `bwrap`, so it needs Linux, and main sees no processes but its own there.
 
 - Owner: copy `SoftwareChallengeTests/Programs/Drain` and `lean-toolchain`, rename it, run `lake update`, write the
   promise, the C and its laws, and the challenge, copy the challenge to `Solution.lean`, and commit once `lake lint`
@@ -15,8 +16,10 @@ On an agent's commit, `lake run grade <owner's commit>` accepts only a program t
   Main ends or gets back to a call that waits, and `allows` also judges what is seen then, with the code `waiting`, and
   after a kill before, between or after calls, with the code `killed`. As in Note, `waits` is false only where the call
   of a law cannot wait, stdout goes through `Shell.say`, `leaves` names "more input", one sample starts with files of an
-  earlier run, and proofs use `Ends.turns`. A kill inside a call stays unseen, so let each C function change files with
-  one system call. A power cut and output that nobody reads stay unseen too.
+  earlier run, and proofs use `Ends.turns`. A law needs an outcome even where its call may wait for ever, such as a stop
+  that comes at last. A trial ends where main first waits for 0.1 s, so only the proof covers what follows. A kill
+  inside a call stays unseen, so let each C function change files with one system call. A power cut and output that
+  nobody reads stay unseen too.
 - No check sees whether the promise says what you mean, so state in the challenge also what its functions must do. If a
   law lets its call fail, state the promise also under laws that do not, as Keep does.
 - Samples must run each branch of the C that they can, fail for wrong versions of it and, in one of the promise, start

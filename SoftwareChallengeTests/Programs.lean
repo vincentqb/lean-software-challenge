@@ -39,7 +39,9 @@ public def programs : List Fixture := [
   scale, { scale with name := "Scale-without-lanes", edits := [
     .cut "Scale/Outside.c" "  for (; end - number >= 4" "" (last := "  for (; number < end")] },
   note, { note with name := "Note-on-a-slow-disk", edits := [.before "Note/Outside.c"
-    "  if (close(file) != 0 " "  if (vfork() == 0) {\n    usleep(300000);\n    _exit(0);\n  }\n"] },
+    "  if (close(file) != 0 " "  if (size == 0 && vfork() == 0) {\n    usleep(300000);\n    _exit(0);\n  }\n"] },
+  { note with name := "Note-with-helpers", uses := [], edits := [.before "Note/Outside.c" "  if (close(file) != 0 "
+    "  if (size == 0 && system(\"timeout 0.3 yes > /dev/null; sleep 60 &\") != 0) return fail(\"cannot help\");\n"] },
   coverage, { coverage with name := "coverage-without-modules", edits := coverage.edits ++ ["Coverage.lean",
     "Coverage/Outside.lean", "Coverage/Challenge.lean", "Coverage/Solution.lean", "Coverage/Solution/Helpers.lean",
     "succ/Succ.lean"].flatMap fun file => [.replace file "module\n\n" "", .replace file "public " ""] }]
@@ -51,5 +53,8 @@ public def cacheRun (root : System.FilePath) : IO Unit := do
   lake dir "build" (env := cached)
   IO.FS.removeDirAll (dir / ".lake" / "build")
   lake dir "lint" (env := cached)
+  discard <| runIn dir "ln" #["-s", "/bin/false", "prlimit"]
+  lake dir "lint" 1 ["start of promise drains ends the process with code 1 (137"]
+    #[("PATH", some s!"{dir}:{(← IO.getEnv "PATH").getD ""}")]
 
 end SoftwareChallengeTests
