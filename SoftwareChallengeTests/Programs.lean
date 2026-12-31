@@ -15,6 +15,8 @@ def keep : Fixture := { name := "Keep", program := "Keep", uses := [keeps, ownsU
 def scale : Fixture := { name := "Scale", program := "Scale", uses := [scales,
   { scales with args := ["3", "one"], right := { code := 2 } }] }
 
+def note : Fixture := { name := "Note", program := "Note", uses := [answers, waitsForMore, killedAtItsFirstWrite] }
+
 def coverage : Fixture where
   name := "coverage"
   program := "Coverage"
@@ -36,6 +38,8 @@ public def programs : List Fixture := [
     .replace "Keep/Outside.c" "lean_sarray_size(bytes) - start)" "1)"] },
   scale, { scale with name := "Scale-without-lanes", edits := [
     .cut "Scale/Outside.c" "  for (; end - number >= 4" "" (last := "  for (; number < end")] },
+  note, { note with name := "Note-on-a-slow-disk", edits := [.before "Note/Outside.c"
+    "  if (close(file) != 0 " "  if (vfork() == 0) {\n    usleep(300000);\n    _exit(0);\n  }\n"] },
   coverage, { coverage with name := "coverage-without-modules", edits := coverage.edits ++ ["Coverage.lean",
     "Coverage/Outside.lean", "Coverage/Challenge.lean", "Coverage/Solution.lean", "Coverage/Solution/Helpers.lean",
     "succ/Succ.lean"].flatMap fun file => [.replace file "module\n\n" "", .replace file "public " ""] }]

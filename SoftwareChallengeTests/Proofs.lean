@@ -60,6 +60,7 @@ def saveOnce (_ : List String) : IO UInt32 := do
 @[reducible] def saver : Package Unit where
   outside := device full
   promise := ends
+  lasting := false
   theorems := [(device full).Keeps ends (saveOnce full)]
   main := saveOnce full
   program := ""
@@ -82,6 +83,7 @@ theorem a_full_disk_leaves_the_other_runs (world : World) (well : ¬full world) 
   programEnds := by simp
   nothingPanics := rfl
   nothingElseWrites := rfl
+  stopsBetweenCalls := by simp
   noOtherCodeRuns _ _ _ _ _ := by
     refine ⟨fun world => if full world then none else some (), world, List.forall_mem_singleton.mpr fun start =>
       ⟨_, start, rfl, rfl, fun _ _ _ world seen => ⟨(), by simp_all [save, run]⟩⟩, by simp [well], fun _ _ ends => ?_⟩
@@ -89,6 +91,84 @@ theorem a_full_disk_leaves_the_other_runs (world : World) (well : ¬full world) 
     simp only [saveOnce, run_bind, saves, run_pure] at ends
     cases ends
     simp [well]
+
+end
+
+section
+
+variable (left : World → Nat) (tick : World → World)
+
+def pause : IO Unit := fun world => if left world ≤ 1 then .error stopped (tick world) else .ok () (tick world)
+
+@[reducible] def pauses : Law Unit where
+  Input := Unit
+  call := return fun () => pause left tick
+  allows _ _ result _ := result matches .ok ()
+  samples _ := []
+
+@[reducible] def clock : Outside Unit where
+  set _ := return
+  look := return
+  near _ := []
+  laws := [pauses left tick]
+
+def waits : Promise Unit where
+  allows _ _ code _ := code == waiting || code == killed
+  samples _ := []
+
+def pauseForever (_ : List String) : IO UInt32 := do
+  repeat pause left tick
+  return 0
+
+@[reducible] def pauser : Package Unit where
+  outside := clock left tick
+  promise := waits
+  lasting := true
+  theorems := [(clock left tick).Always waits (pauseForever left tick)]
+  main := pauseForever left tick
+  program := ""
+  replaced := []
+  unused := []
+
+theorem pauseForever_stops (args : List String) (many : Nat) (kill : Bool) :
+    (clock left tick).stoppable.Ends (pauseForever left tick args) ((), .after many kill) fun _ now =>
+      now.2 = .now waiting ∨ now.2 = .now killed := by
+  unfold pauseForever
+  steps [pauses left tick, Ends.turns (fun _ _ => True) fun _ _ => 0] <;> simp_all
+
+theorem pauser_accepted : (pauser left tick).Accepted where
+  promised := .head _
+  proved := List.forall_mem_singleton.mpr fun args _ many kill =>
+    .mono (pauseForever_stops left tick args many kill) fun
+      | _, (_, .now _), .inl rfl | _, (_, .now _), .inr rfl => rfl
+  plain := rfl
+  linked := rfl
+  tested := by simp [Outside.Passes, Outside.checks]
+  tried := by simp [Outside.Passes, Outside.trials, waits]
+
+theorem an_endless_run_waits (world : World) (ticks : ∀ world, left (tick world) = left world - 1)
+    (starts : left world ≠ 0) :
+    (pauser left tick).Trusted { args := [], before := (), ended := some (waiting, ()), lawBroken := false
+                                 panicked := false, disturbed := false } where
+  lawsHoldBeyondSamples _ := rfl
+  programEnds := by simp
+  nothingPanics := rfl
+  nothingElseWrites := rfl
+  stopsBetweenCalls := by simp
+  noOtherCodeRuns _ _ _ _ _ := by
+    let see := fun world => some ((), match left world with | 0 => Stop.now waiting | left + 1 => .after left false)
+    have holds : (clock left tick).stoppable.Holds see := List.forall_mem_singleton.mpr fun start =>
+      ⟨_, start, rfl, rfl, fun _ _ _ world seen => by
+        cases seen
+        rcases many : left world with _ | _ | _ <;> simp [see, pause, run, ticks, many]⟩
+    have starts : see world = some ((), .after (left world - 1) false) := by
+      cases many : left world <;> simp_all [see]
+    refine ⟨see, world, _, _, holds, starts, fun ended last _ stop ends sees => ?_⟩
+    obtain ⟨_, same, stops⟩ := pauseForever_stops left tick [] _ false see holds world starts
+    rw [ends] at same
+    cases sees.symm.trans same
+    simp only [see] at sees
+    split at sees <;> cases sees <;> simp_all
 
 end
 
@@ -124,18 +204,28 @@ opaque blend (one two three : Nat) : IO Nat
 theorem steps_knows_each_action (before : Shell) : (shellAnd [ticks, blends]).Runs (do
       let input ← IO.getStdin
       let text := (← input.read 3) ++ (← input.readBinToEnd)
-      tick
+      if (List.range 100000).sum = before.input.size then tick
       discard <| blend 1 2 3
       (← IO.getStderr).putStr "read "
       IO.eprint "all "
       IO.eprintln "of"
       let output ← IO.getStdout
-      output.write text
+      output.write (Task.spawn fun _ => text).get
       output.flush
       IO.println "it") before ()
     { before with input := .empty, output := before.output ++ before.input ++ "it\n".toUTF8
                   errors := before.errors ++ "read ".toUTF8 ++ "all ".toUTF8 ++ "of\n".toUTF8 } := by
-  steps [ticks, blends] <;> simp_all [ByteArray.append_assoc]
+  steps [ticks, blends] <;> simp_all [Task.spawn, ByteArray.append_assoc]
+
+theorem a_kill_before_a_call_is_never_called_waiting {law : Law Unit} (input : law.Input) (left : Nat)
+    (after : Unit × Stop) (result : Except IO.Error law.Output)
+    (allowed : law.stoppable.allows input ((), .after left true) result after) : after.2 = .now killed := by
+  cases waits : law.waits input () <;> simp_all
+
+theorem stdout_promises_nothing_that_a_kill_leaves (put : Shell.Put) (before : Shell) (left : Nat)
+    (result : Except IO.Error Unit) (after : Shell × Stop) :
+    Shell.stdout.stoppable.allows put (before, .after left false) result after = false := by
+  simp
 
 theorem readBinFile_promises_nothing_of_a_path (before after : Shell) (result : Except IO.Error ByteArray)
     (missing : before.files["folder/name"]? = none) :

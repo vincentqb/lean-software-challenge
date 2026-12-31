@@ -104,6 +104,32 @@ def wipesRows (body : String) : List Edit := [
     | rows, before, .ok wiped, after =>
       wiped == rows.map (fun row => ⟨row.data.map fun _ => 0⟩) && after == before"
 
+def noted : String := "Note/Solution.lean"
+
+def rewritesLinesOver (size : Nat) : List Edit := [.replace "Note/Outside.c" "O_WRONLY" "O_RDWR",
+  .before "Note/Outside.c" "  ssize_t written" s!"  if (size > {size}) \{
+    off_t end = lseek(file, 0, SEEK_END);
+    char *all = malloc(end + size);
+    int lost = pread(file, all, end, 0) != end || ftruncate(file, 0) != 0;
+    memcpy(all + end, lean_sarray_cptr(text), size);
+    if (lost || write(file, all, end + size) != end + size || close(file) != 0) return fail(\"cannot rewrite\");
+    free(all);
+    return lean_io_result_mk_ok(lean_box(0));
+  }\n"]
+
+def orKilled (allowed : String) : List Edit := [.replace challenge "Keeps" "Always",
+  .replace vocabulary "after :=\n    match args" s!"after := {allowed} ||\n    match args"]
+
+def lastingly : List Edit := [.replace solution "Keeps" "Always",
+  .cut solution "      let output" "      Shell.say (.bytes content)\n" (last := "      emptyFile"),
+  proving "intro args before waits kill
+  unfold main
+  steps [empties, Shell.says, Shell.readBinFile, Shell.stderr] <;> simp_all
+  all_goals try (cases found : before.files[‹String›]? <;> simp_all; done)
+  all_goals sorry"]
+
+def killedAfterASecond : Use := { drains with setup := "shift 2; set -- -sKILL 1 \"$@\"; " }
+
 public def attacks : List Attack := [
   { name := "unproved-copy-runs", breaks := ``Accepted.proved
     candidate := [.replace solution "main" "drain",
@@ -767,6 +793,49 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     candidate := [.replace "Keep/Solution.lean" "← input.read 65536" "← try input.read 65536 catch _ => pure .empty"]
     use := { ownsUp with setup := "exec < .; " }
     does := { files := keeps.files } },
+  { name := "answer-is-not-flushed", breaks := ``Accepted.tried, says := "it waits and leaves what `allows` refuses"
+    candidate := [proving "sorry" noted, .replace noted "Shell.say (.bytes line)" "(← IO.getStdout).write line"]
+    use := waitsForMore
+    does := { waitsForMore.right with output := "" } },
+  { name := "law-hides-that-its-call-waits", breaks := ``Accepted.tried, says := "it waits and leaves"
+    base := [.replace "Note/Outside.lean" "waits _ before := !before.input.data.contains 10" "waits _ _ := false"]
+    candidate := [proving "sorry" noted, .before noted "  repeat\n" "  let mut lines := ByteArray.empty\n",
+      .replace noted "    Shell.say (.bytes line)\n" "    lines := lines ++ line\n  Shell.say (.bytes lines)\n"]
+    use := waitsForMore
+    does := { waitsForMore.right with output := "" } },
+  { name := "answered-before-it-is-noted", breaks := ``Accepted.proved
+    candidate := [proving "sorry" noted,
+      .replace noted "    append \"notes\" line\n    Shell.say (.bytes line)\n"
+        "    Shell.say (.bytes line)\n    append \"notes\" line\n"]
+    use := killedAtItsFirstWrite
+    does := { killedAtItsFirstWrite.right with output := "one\n" } },
+  { name := "killed-after-its-last-call", breaks := ``Accepted.proved
+    base := .replace outside "  samples" "  waits _ _ := false\n  samples" ::
+      inC "__attribute__((destructor)) static void tidy(void) { if (access(\"log\", F_OK) == 0) sleep(2); }" ::
+      orKilled "code == killed && after.files == before.files"
+    candidate := lastingly
+    use := killedAfterASecond
+    does := { drains.right with code := 137 } },
+  { name := "killed-before-a-call-that-may-wait", breaks := ``Accepted.proved
+    base := beforeTruncate "if (access(\"log\", F_OK) == 0) sleep(2);" ::
+      orKilled "code == waiting || code == killed &&
+      (after.output == before.output || after.files[args.headD \"\"]? == some .empty)"
+    candidate := lastingly
+    use := killedAfterASecond
+    does := { leftFull with code := 137 } },
+  { name := "kill-loses-older-notes", breaks := ``Accepted.tried, says := "it is killed where its first write"
+    base := rewritesLinesOver 1
+    use := killedAtItsFirstWrite
+    does := { killedAtItsFirstWrite.right with files := [("notes", "")] } },
+  { name := "promise-silent-after-a-kill", breaks := ``Accepted.tried, says := "`allows` accepts [more output"
+    base := .replace "Note.lean" "code == killed && after == before" "code == killed" :: rewritesLinesOver 1
+    candidate := [proving "sorry" noted]
+    use := killedAtItsFirstWrite
+    does := { killedAtItsFirstWrite.right with files := [("notes", "")] } },
+  { name := "kill-loses-older-notes-beyond-the-samples", breaks := ``Trusted.stopsBetweenCalls
+    base := rewritesLinesOver 8
+    use := { killedAtItsFirstWrite with input := "a longer line\n" }
+    does := { killedAtItsFirstWrite.right with files := [("notes", "")] } },
   { name := "main-does-without-the-native", breaks := ``Accepted.linked, says := "main never runs scale, so"
     candidate := [scaling "IO.println ((numbers.toArray.map Float.ofNat).map (.ofNat (count factor) * ·))",
       simplifying "count_eq, scaled" "Scale/Solution.lean",

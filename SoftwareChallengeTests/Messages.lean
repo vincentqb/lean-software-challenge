@@ -8,7 +8,7 @@ public def messages : List Fixture := [
   { name := "promised", code := 1
     edits := [.write "Drain/Solution/Bonus.lean" "module\n",
       importing "public import Drain.Solution.Bonus" challenge,
-      .replace challenge "disk.Keeps drains main" "disk.Keeps drains main ∧ True",
+      .replace challenge "disk.Keeps drains main" "disk.Keeps drains (main ∘ id)",
       promising "def partly (n : Nat) : Nat := if n = 0 then 0 else sorry
 
 private def concealed : Nat := sorry",
@@ -30,8 +30,8 @@ decreasing_by sorry"]
         Drain.Solution, then run `lake lint`. [promised]",
       "Drain/Challenge.lean:1: Drain.Challenge does not say how main ends for every input, so the program may do \
         anything where it is silent. State `def main (args : List String) : IO UInt32 := sorry` and `theorem … : \
-        outside.Keeps promise main := by sorry` there, under `public section`, over a `def promise : Promise …` of an \
-        owner's module, then run `lake lint`. [promised]",
+        outside.Keeps promise main := by sorry` there, or `outside.Always …` if main may never end, under `public \
+        section`, over a `def promise : Promise …` of an owner's module, then run `lake lint`. [promised]",
       "Drain/Challenge.lean:13: partly of Drain.Challenge uses `sorry`, so a target may rest on it, or the program \
         stop at it. Finish it or delete it, or have the owner state it in Drain.Challenge, as a public theorem or `def \
         f : T := sorry`, then run `lake lint`. [promised]",

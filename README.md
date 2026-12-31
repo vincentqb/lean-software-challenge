@@ -6,10 +6,19 @@ On an agent's commit, `lake run grade <owner's commit>` accepts only a program t
 - Owner: copy `SoftwareChallengeTests/Programs/Drain` and `lean-toolchain`, rename it, run `lake update`, write the
   promise, the C and its laws, and the challenge, copy the challenge to `Solution.lean`, and commit once `lake lint`
   exits 2, with only proofs pending. To change a program, keep `Solution.lean`, with `sorry` where it no longer fits.
-- Agent: in a worktree of your own, fill `Solution.lean` and `Solution/` until `lake lint` exits 0, and commit.
-- `main` can do only what the laws of its `Outside` describe, while `set` and `look` may call other C. The promise is
+- Agent: in a worktree of your own, fill `Solution.lean` and `Solution/` until `lake lint` exits 0, and commit. In
+  between, `lake lean FILE` checks one file.
+- `main` can do only what the laws of its `Outside` describe, while `set` and `look` may call other C. It may split
+  pure work with `Task.spawn`, but threads that read or write go inside one call of a law, as in Join. The promise is
   tried once `main` has no `sorry`, so an owner's sketch of `main`, in a copy, shows early whether both are right.
-- No check sees whether the promise says what you mean, so state in the challenge also what its functions must do.
+- If main may never end or must survive a kill, state `outside.Always promise main`, and `Keeps` too if it must end.
+  Main ends or gets back to a call that waits, and `allows` also judges what is seen then, with the code `waiting`, and
+  after a kill before, between or after calls, with the code `killed`. As in Note, `waits` is false only where the call
+  of a law cannot wait, stdout goes through `Shell.say`, `leaves` names "more input", one sample starts with files of an
+  earlier run, and proofs use `Ends.turns`. A kill inside a call stays unseen, so let each C function change files with
+  one system call. A power cut and output that nobody reads stay unseen too.
+- No check sees whether the promise says what you mean, so state in the challenge also what its functions must do. If a
+  law lets its call fail, state the promise also under laws that do not, as Keep does.
 - Samples must run each branch of the C that they can, fail for wrong versions of it and, in one of the promise, start
   all of its threads. Make what samples share a function, since the program computes each constant at every start.
 - To see what samples miss, compile the C of a copy with more flags, and put what `gcc -print-file-name=FILE` prints in

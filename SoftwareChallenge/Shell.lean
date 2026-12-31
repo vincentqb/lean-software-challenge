@@ -103,38 +103,48 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
   (after.folders.toList.map fun name => ("one folder less", { after with folders := after.folders.erase name })) ++
   if after.own == default then [] else [("default own", { after with own := default })]
 
-@[reducible] def writes (stream : BaseIO IO.FS.Stream)
+@[reducible] def writes (stream : BaseIO IO.FS.Stream) (buffers : Bool)
     (change : ShellAnd Own → Put → ShellAnd Own) : Law (ShellAnd Own) where
   call := return (← stream) |> Put.to
   allows
     | put, before, .ok (), after => after == change before put
     | _, _, .error _, _ => false
   samples _ := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
+  waits _ _ := false
+  buffers
 
 @[reducible] def stdout : Law (ShellAnd Own) :=
-  writes IO.getStdout fun before put => { before with output := put.on before.output }
+  writes IO.getStdout true fun before put => { before with output := put.on before.output }
+
+def say (put : Put) : IO Unit := do
+  put.to (← IO.getStdout)
+  (← IO.getStdout).flush
+
+@[reducible] def says : Law (ShellAnd Own) := { stdout with call := return say, buffers := false }
 
 @[reducible] def stderr : Law (ShellAnd Own) :=
-  writes IO.getStderr fun before put => { before with errors := put.on before.errors }
+  writes IO.getStderr false fun before put => { before with errors := put.on before.errors }
 
 @[reducible] def stdin : Law (ShellAnd Own) where
   call := return (← IO.getStdin) |> Get.from
   allows
-    | get, before, .ok chunk, after => before == { after with input := chunk ++ after.input } && match get with
-      | .part count => 0 < count.toNat && count.toNat < 2 ^ 30 && (!chunk.isEmpty || before.input.isEmpty) &&
-        chunk.size ≤ count.toNat
-      | .all => after.input == .empty
+    | .part count, before, .ok chunk, after => before == { after with input := chunk ++ after.input } &&
+      0 < count.toNat && count.toNat < 2 ^ 30 && (!chunk.isEmpty || before.input.isEmpty) && chunk.size ≤ count.toNat
+    | .all, before, .ok chunk, after => chunk == before.input && after == { before with input := .empty }
     | _, _, .error _, _ => false
   samples _ := [(.part 1, {}), (.part 5, busy), (.part 1073741823, busy), (.all, busy),
     (.all, { input := ⟨(Array.range 200000).map (·.toUInt8)⟩ })]
+  waits
+    | .part count, before => before.input.size < count.toNat
+    | .all, _ => true
 
 @[reducible] def readBinFile : Law (ShellAnd Own) where
   call := return fun (name : String) => IO.FS.readBinFile name
-  allows name before result after := after == before && match before.files[name]?, result with
-    | some content, .ok read => read == content
-    | none, .error _ => !name.contains '/'
-    | _, _ => false
+  allows
+    | name, before, .ok content, after => before.files[name]? == some content && after == before
+    | name, before, .error _, after => before.files[name]? == none && !name.contains '/' && after == before
   samples _ := [("name", busy), ("other", busy), ("missing", busy), ("folder", busy)]
+  waits _ _ := false
 
 end Shell
 
@@ -143,11 +153,15 @@ end Shell
   set := Shell.set set
   look := Shell.look look
   near := Shell.near
-  laws := Shell.stdin :: Shell.stdout :: Shell.stderr :: Shell.readBinFile :: laws
+  laws := Shell.stdin :: Shell.stdout :: Shell.says :: Shell.stderr :: Shell.readBinFile :: laws
 
 @[reducible] def shell : Outside Shell := shellAnd []
 
 @[simp] theorem toString_string (text : String) : toString text = text := rfl
+
+theorem eprints {α : Type} [ToString α] (value : α) :
+    IO.eprint value = (do (← IO.getStderr).putStr (toString value)) ∧
+      IO.eprintln value = IO.eprint (toString value ++ "\n") := ⟨rfl, rfl⟩
 
 namespace Outside
 
@@ -155,10 +169,11 @@ variable {Own : Type} [BEq Own] [LawfulBEq Own] [Inhabited Own] {outside : Outsi
   {before : ShellAnd Own}
 
 theorem Ends.put {stream : IO.FS.Stream} {get : BaseIO IO.FS.Stream} (gave : Gave get stream)
-    {change : ShellAnd Own → Shell.Put → ShellAnd Own} (law : Shell.writes get change ∈ outside.laws)
-    (put : Shell.Put) {allowed : Except IO.Error Unit → ShellAnd Own → Prop}
+    {buffers : Bool} {change : ShellAnd Own → Shell.Put → ShellAnd Own}
+    (law : Shell.writes get buffers change ∈ outside.laws) (put : Shell.Put)
+    {allowed : Except IO.Error Unit → ShellAnd Own → Prop}
     (rest : allowed (.ok ()) (change before put)) : outside.Ends (Shell.Put.to stream put) before allowed :=
-  .call (Shell.writes get change) put (absurd ⟨(), _, beq_self_eq_true _⟩) fun _ _ fits => eq_of_beq fits ▸ rest
+  .call (Shell.writes get buffers change) put (absurd ⟨(), _, beq_self_eq_true _⟩) fun _ _ fits => eq_of_beq fits ▸ rest
 
 section
 
@@ -194,17 +209,15 @@ theorem Ends.read {input : IO.FS.Stream} {count : USize} (gave : Gave IO.getStdi
   refine .call Shell.stdin (.part count) (absurd ⟨before.input.extract 0 count.toNat,
       { before with input := before.input.extract count.toNat before.input.size }, ?_⟩) fun chunk after fits => ?_
   · simpa [some, Nat.ne_of_gt some.1, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
-  · simp only [some, decide_true, Bool.true_and, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at fits
-    obtain ⟨rfl, ended, small⟩ := fits
+  · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at fits
+    obtain ⟨⟨⟨⟨rfl, _⟩, _⟩, ended⟩, small⟩ := fits
     exact rest chunk after.input rfl (fun none => by simp_all [ByteArray.isEmpty]) small
 
 theorem Ends.readBinToEnd {input : IO.FS.Stream} (gave : Gave IO.getStdin input)
     (rest : allowed (.ok before.input) { before with input := .empty })
     (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends input.readBinToEnd before allowed := by
   refine .call Shell.stdin .all (absurd ⟨before.input, { before with input := .empty }, by simp⟩) fun _ _ fits => ?_
-  simp only [Bool.and_eq_true, beq_iff_eq] at fits
-  rw [fits.1, fits.2, ByteArray.append_empty, ← fits.2] at rest
-  exact rest
+  simp_all
 
 theorem Ends.readBinFile {name : String} (plain : name.contains '/' = false)
     (reads : ∀ content, before.files[name]? = some content → allowed (.ok content) before)
@@ -216,15 +229,19 @@ theorem Ends.readBinFile {name : String} (plain : name.contains '/' = false)
 syntax "steps" (" [" term,* "]")? : tactic
 
 macro_rules | `(tactic| steps $[[$facts,*]]?) => do
-  let mut inputs := #[← `(()), ← `(_)]
+  let mut inputs := #[← `(.all), ← `(.part _), ← `(.text _), ← `(()), ← `(_)]
   for _ in [0:6] do inputs := inputs.push (← `((_, $(inputs.back!))))
   let calls ← (facts.elim #[] (·.getElems)).flatMapM fun fact => return #[← `(tacticSeq| apply $fact),
-    ← `(tacticSeq| (apply Runs.ends; apply $fact)), ← `(tacticSeq| refine Ends.get $fact fun _ _ => ?_)] ++
-    (← inputs.mapM fun input => `(tacticSeq| refine Ends.call $fact $input ?_ (fun _ _ _ => ?_) fun _ _ _ => ?_))
+    ← `(tacticSeq| (apply Runs.ends; apply $fact)), ← `(tacticSeq| refine Ends.get $fact ?_),
+    ← `(tacticSeq| refine Ends.get (Law.stoppable $fact) ?_)] ++ (← inputs.mapM fun input =>
+      `(tacticSeq| first | refine Ends.call $fact $input ?_ ?_ ?_ | refine Ends.lasts $fact $input ?_ ?_ ?_ ?_ ?_))
   `(tactic| (
     repeat' first
-    | contradiction
+    | with_reducible contradiction
+    | with_reducible cases ‹Stop.after .. = Stop.after ..›
+    | refine ⟨?_, by omega⟩
     | with_reducible intro _
+    | with_reducible apply Ends.ite
     | refine Ends.pure ?_
     | refine Ends.throw ?_
     | with_reducible refine Ends.bind ?_
@@ -244,8 +261,9 @@ macro_rules | `(tactic| steps $[[$facts,*]]?) => do
     | refine Ends.readBinToEnd (by assumption) ?_
     | refine Ends.readBinFile ?_ (fun _ _ => ?_) fun _ _ => ?_
     | (refine .keeping fun _ same => ?_; split <;> subst same)
-    | (refine .keeping fun _ same => ?_; simp only [discard, map_const, Function.comp, map_eq_pure_bind]; subst same)
-    all_goals try dsimp only [Shell.Put.on]))
+    | (refine .keeping fun _ same => ?_; simp only [discard, map_const, Function.comp, map_eq_pure_bind, eprints,
+        toString_string]; subst same)
+    all_goals try dsimp only [Shell.Put.on, Bool.toNat_false, Nat.add_zero]))
 
 end Outside
 

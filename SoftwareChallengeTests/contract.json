@@ -2,6 +2,7 @@
   "solution_module": "SoftwareChallenge.Solution",
   "theorem_names": ["SoftwareChallenge.accepted_program_keeps_its_promise",
     "SoftwareChallenge.accepted_laws_held_at_their_samples",
+    "SoftwareChallenge.accepted_program_kept_its_promise_at_its_samples",
     "SoftwareChallenge.nothing_is_proved_of_a_call_without_a_law"],
   "definition_names": [],
   "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"]}

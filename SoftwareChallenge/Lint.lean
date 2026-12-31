@@ -85,15 +85,16 @@ def nativesOf (env : Environment) (part : Expr) : List Name :=
       if isLeans env name then returnsIn [``IO, ``BaseIO, ``ST] info
       else isExtern env name || (Compiler.getImplementedBy? env name).isSome
 
-def promiseOf? (type : Expr) : Option (Expr × Expr) :=
+def promiseOf? (type : Expr) : Option (Expr × Expr × Expr) :=
   match type.getAppFnArgs with
-  | (``Outside.Keeps, #[_, outside, promise, main]) =>
-    if main.eta.isConstOf `main then some (outside, promise) else none
+  | (kind, #[_, outside, promise, main]) =>
+    if [``Outside.Keeps, ``Outside.Always].contains kind && main.eta.isConstOf `main then
+      some (outside, promise, toExpr (kind == ``Outside.Always)) else none
   | _ => none
 
 def checksOf (program : String) (name : Name) : MetaM (List (List (String × IO Unit))) := unsafe do
   let checks ← match promiseOf? (← getConstInfo name).type with
-    | some (outside, promise) => mkAppM ``Outside.trials #[outside, promise, toExpr program]
+    | some (outside, promise, lasting) => mkAppM ``Outside.trials #[outside, promise, lasting, toExpr program]
     | none => mkAppM ``Outside.checks #[.const name []]
   evalExpr (List (List (String × IO Unit))) (← inferType checks) checks
 
@@ -121,8 +122,8 @@ def runAsChild (library program : String) (module name : Name) (index : Nat) : I
     tell outcomes
 
 def Plan.runInChild (plan : Plan) (module name : Name) (index : Nat) : IO Samples := do
-  let command := "ulimit -c 0; timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout 2>> ../stderr; code=$?; \
-    chmod -R u+rwx .; exit $code"
+  let command := "prlimit --core=1 --pid $$ 2>/dev/null; timeout -vs KILL 120 \"$0\" \"$@\" < ../stdin >> ../stdout \
+    2>> ../stderr; code=$?; chmod -R u+rwx .; exit $code"
   try IO.FS.withTempDir fun dir => do
     IO.FS.createDir (dir / Shell.place)
     IO.FS.writeFile (dir / "stdin") ""
@@ -179,7 +180,7 @@ partial def lawsIn (list : Expr) : MetaM (Option (List (Name × Expr))) := do
   match (← whnf list).getAppFnArgs with
   | (``List.nil, _) => return some []
   | (``List.cons, #[_, law, laws]) => do
-    let (``Law.mk, #[_, _, _, call, _, _]) := (← whnf law).getAppFnArgs | return none
+    let (``Law.mk, #[_, _, _, call, _, _, _, _]) := (← whnf law).getAppFnArgs | return none
     return (← lawsIn laws).map ((law.getAppFn.constName, call) :: ·)
   | _ => return none
 
@@ -241,8 +242,8 @@ def judgeChallenge (plan : Plan) : MetaM Challenge := do
   unless stated.any (promiseOf? ·.type |>.isSome) do
     reportAt ``Accepted.promised top s!"{plan.challenge} does not say how main ends for every input" "so the program \
       may do anything where it is silent" "State `def main (args : List String) : IO UInt32 := sorry` and `theorem … : \
-      outside.Keeps promise main := by sorry` there, under `public section`, over a `def promise : Promise …` of an \
-      owner's module"
+      outside.Keeps promise main := by sorry` there, or `outside.Always …` if main may never end, under `public \
+      section`, over a `def promise : Promise …` of an owner's module"
   for info in stated do
     if let some native := (nativesOf env info.type).head? then
       plan.report ``Accepted.tested info.name s!"{info.name} assumes something of {native} by itself" "so nothing \
@@ -292,7 +293,7 @@ def isDone (plan : Plan) (challenge : Environment) (target : ConstantInfo) : Met
   return true
 
 def tryMain (plan : Plan) (headline : ConstantInfo) : MetaM Unit := do
-  let some (_, promise) := promiseOf? headline.type | return
+  let some (_, promise, _) := promiseOf? headline.type | return
   let what := s!"promise {← ppExpr promise}"
   let ready := ((← getEnv).find? headline.name).any (·.type == headline.type)
   if !ready || (← headline.type.getUsedConstants.flatMapM (axiomsOf ·)).contains ``sorryAx then

@@ -23,6 +23,8 @@ structure Law (Seen : Type) where
   call : IO (Input → IO Output)
   allows : Input → Seen → Except IO.Error Output → Seen → Bool
   samples : Unit → List (Input × Seen)
+  waits : Input → Seen → Bool := fun _ _ => true
+  buffers : Bool := false
 
 structure Promise (Seen : Type) where
   allows : List String → Seen → UInt32 → Seen → Bool
@@ -38,6 +40,28 @@ def Law.Holds (law : Law Seen) (see : World → Option Seen) : Prop :=
   ∀ start, ∃ act world, run law.call start = (.ok act, world) ∧ see world = see start ∧
     ∀ input before, (∃ result after, law.allows input before result after) →
       Leads see (act input) before fun result after => law.allows input before result after
+
+inductive Stop where
+  | after (waits : Nat) (kill : Bool)
+  | now (code : UInt32)
+
+abbrev killed : UInt32 := 1000
+
+abbrev waiting : UInt32 := 2000
+
+def stopped : IO.Error := .userError "stopped"
+
+@[reducible] noncomputable def Law.stoppable (law : Law Seen) : Law (Seen × Stop) where
+  call := law.call
+  allows := fun input (before, stop) result (after, now) => open Classical in decide <|
+    let stops code := result = .error stopped ∧ after = before ∧ now = .now code
+    match law.waits input before, stop with
+    | false, .after left false | true, .after (left + 1) false =>
+      law.buffers = false ∧ law.allows input before result after ∧ ∃ kill, now = .after left kill
+    | true, .after 0 false => stops waiting
+    | _, .after _ true => stops killed
+    | _, .now code => stops code
+  samples _ := []
 
 structure Outside (Seen : Type) where
   [same : BEq Seen]
@@ -57,6 +81,20 @@ def Keeps (outside : Outside Seen) (promise : Promise Seen) (main : List String 
   ∀ args before, outside.Ends (main args) before fun
     | .ok code, after => promise.allows args before (code % 256) after
     | .error _, _ => False
+
+@[reducible] noncomputable def stoppable (outside : Outside Seen) : Outside (Seen × Stop) where
+  same := ⟨fun _ _ => true⟩
+  set before := outside.set before.1
+  look := return (← outside.look, .after 0 false)
+  near _ := []
+  laws := outside.laws.map Law.stoppable
+
+def Always (outside : Outside Seen) (promise : Promise Seen) (main : List String → IO UInt32) : Prop :=
+  ∀ args before waits kill, outside.stoppable.Ends (main args) (before, .after waits kill) fun
+    | _, (after, .now code) => promise.allows args before code after
+    | .ok code, (after, .after ..) =>
+      promise.allows args before (code % 256) after ∧ promise.allows args before killed after
+    | .error _, (_, .after ..) => False
 
 abbrev Runs (outside : Outside Seen) (action : IO α) (before : Seen) (result : α) (after : Seen) : Prop :=
   outside.Ends action before fun ended seen => ended = .ok result ∧ seen = after
@@ -100,41 +138,56 @@ private def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input
     throw (.userError "it changes or frees an input that Lean still uses")
   judge last
 
-private def trial (outside : Outside Seen) (promise : Promise Seen) (program : String) (args : List String)
-    (before : Seen) : IO Unit := do
+private def untilItWaits : String := "exec 3<&0; \"$0\" \"$@\" <&3 & \
+  while now=$(sed 's/.*) //' /proc/$!/task/*/stat 2>/dev/null | cut -d' ' -f1,12,13); do case $now in ''|Z*) break;; \
+  *[DR]*) was=;; \"$was\") kill -KILL $!; break;; *) was=$now;; esac; sleep 0.1; done; wait $! 2>/dev/null"
+
+private def withOpenStdin : String := "mkfifo ../open; exec 3<&0 4<>../open 5<../open; head -c 4096 <&3 >&4; \
+  cat <&3 >&4 & \"$@\" <&5 4>&-; code=$?; exec 4>&-; cat <&5 >../rest; cat ../rest >>../stdin; \
+  rm ../open ../rest; exit $code"
+
+@[no_expose] def ends (outside : Outside Seen) (lasting : Bool) (program : String) (args : List String) (before : Seen)
+    (command : String) : IO (UInt32 × Seen) := do
+  outside.set before
+  (← IO.getStdin).flush
+  let runs := (if lasting then ["sh", "-c", untilItWaits, program] else [program]) ++ args
+  let child ← IO.Process.spawn { cmd := "sh", args := #["-c", command, "sh"] ++ runs, stderr := .piped }
+  (← IO.getStderr).write (← child.stderr.readBinToEnd)
+  let code ← child.wait
+  let stop := if lasting then [(137, waiting), (153, killed)].lookup code else none
+  return (stop.getD code, ← outside.look)
+
+private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String)
+    (args : List String) (before : Seen) : IO Unit := do
   outside.makes before (return)
-  let ends := fun (command : String) => do
-    outside.set before
-    (← IO.getStdin).flush
-    let child ← IO.Process.spawn { cmd := "sh", args := #["-c", command, program] ++ args, stderr := .piped }
-    (← IO.getStderr).write (← child.stderr.readBinToEnd)
-    return (← child.wait, ← outside.look)
-  let (code, after) ← ends "exec \"$0\" \"$@\""
-  unless promise.allows args before code after do
-    throw (.userError s!"it ends with code {code} and leaves what `allows` refuses")
-  let near := ("another exit code", code + 1, after) :: (outside.near after).map fun (what, seen) => (what, code, seen)
-  let accepted := (near.filter fun (_, code, seen) => promise.allows args before code seen).map (·.1)
-  let left := accepted.eraseDups.removeAll (promise.leaves args before)
-  unless left.isEmpty do throw (.userError s!"`allows` accepts {left} too, which `leaves` does not name")
-  for (command, lost) in [
-      ("trap '' XFSZ; exec prlimit --fsize=1 \"$0\" \"$@\"",
-        "a full disk loses what it writes, so it hides a failed or short write, or does not `flush` stdout"),
-      ("exec bwrap --dev-bind / / --ro-bind \"$PWD\" \"$PWD\" \"$0\" \"$@\"",
-        "no file may change, so it hides that a write failed"),
-      ("exec \"$0\" \"$@\" < .", "stdin cannot be read, so it hides that a read failed")] do
+  let ends := outside.ends lasting program args before
+  let told := fun code => ([(waiting, "waits"), (killed, "is killed")].lookup code).getD s!"ends with code {code}"
+  let refused := "and leaves what `allows` refuses"
+  for (command, fails, refused) in ("exec \"$@\"", false, refused) ::
+      (if lasting then [(withOpenStdin, false, refused)] else []) ++ [("exec prlimit --fsize=0 \"$@\"", true,
+        "where its first write to a file kills it, so a call leaves its work half done, which `allows` refuses"),
+      ("trap '' XFSZ; exec prlimit --fsize=1 \"$@\"", true,
+        "where a full disk loses what it writes, so it hides a failed or short write, or does not `flush` stdout"),
+      ("exec bwrap --dev-bind / / --ro-bind \"$PWD\" \"$PWD\" \"$@\"", true,
+        "where no file may change, so it hides that a write failed"),
+      ("exec \"$@\" < .", true, "where stdin cannot be read, so it hides that a read failed")] do
     let (code, after) ← ends command
-    unless code != 0 || promise.allows args before code after do
-      throw (.userError s!"it ends with code 0 where {lost}")
+    unless fails && 0 < code && code < 256 do
+      unless promise.allows args before code after do throw (.userError s!"it {told code} {refused}")
+      let near := ("another exit code", code + 1, after) :: (outside.near after).map fun (it, seen) => (it, code, seen)
+      let accepted := (near.filter fun (_, code, seen) => promise.allows args before code seen).map (·.1)
+      let left := accepted.eraseDups.removeAll (promise.leaves args before)
+      unless left.isEmpty do throw (.userError s!"`allows` accepts {left} too, which `leaves` does not name")
 
 @[no_expose] def checks (outside : Outside Seen) : List (List (String × IO Unit)) :=
   outside.laws.map fun law => (law.samples ()).mapIdx fun index sample =>
     (s!"sample {index + 1}", outside.agrees law sample)
 
-@[no_expose] def trials (outside : Outside Seen) (promise : Promise Seen) (program : String) :
+@[no_expose] def trials (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String) :
     List (List (String × IO Unit)) :=
   [promise.samples () |>.zipIdx 1 |>.flatMap fun ((args, before), number) =>
     [args, args.drop 1, args ++ ["more"]].eraseDups.map fun varied =>
-      (s!"sample {number} with arguments {varied}", outside.trial promise program varied before)]
+      (s!"sample {number} with arguments {varied}", outside.trial promise lasting program varied before)]
 
 def Passes (checks : List (List (String × IO Unit))) : Prop :=
   ∀ check ∈ checks.flatten, ∃ world, (run check.2 world).1 = .ok ()
@@ -185,7 +238,7 @@ theorem Gave.map {get : IO α} {value : α} (gave : Gave get value) (change : α
   split <;> simp_all [run_pure]
 
 macro "known" : tactic => `(tactic| first
-  | assumption
+  | with_reducible assumption
   | ((repeat first | exact List.Mem.head _ | apply List.Mem.tail); done)
   | fail "this `Outside` has no such law. Name the `Outside` where the goal shows `?`, reduce a `match` that it shows \
       with `dsimp only [main]`, or have the owner add the law")
@@ -231,6 +284,11 @@ theorem Ends.tryCatch {action : IO β} {handle : IO.Error → IO β} (ends : out
   | (.ok _, _), ended => exact ended
   | (.error _, world), ⟨_, seen, got⟩ => exact got see holds world seen
 
+theorem Ends.ite {condition : Prop} [Decidable condition] {one other : IO β}
+    (isTrue : condition → outside.Ends one before allowed) (isFalse : ¬condition → outside.Ends other before allowed) :
+    outside.Ends (if condition then one else other) before allowed := by
+  split <;> simp_all
+
 theorem Ends.loop {body : β → IO (ForInStep β)} (invariant : β → Seen → Prop) (left : β → Seen → Nat) {state : β}
     {before : Seen} (starts : invariant state before)
     (step : ∀ state seen, invariant state seen → outside.Ends (body state) seen fun
@@ -245,6 +303,21 @@ theorem Ends.loop {body : β → IO (ForInStep β)} (invariant : β → Seen →
     | .ok (.yield _), _, got => Ends.loop invariant left got.1 step
     | .error _, _, got => got)
 termination_by left state before
+
+theorem Ends.turns {allowed : Except IO.Error β → Seen × Stop → Prop} {body : β → IO (ForInStep β)}
+    (invariant : β → Seen → Prop) (left : β → Seen → Nat) {state : β} {waits : Nat} {kill : Bool}
+    (starts : invariant state before)
+    (step : ∀ state seen waits kill, invariant state seen →
+      outside.stoppable.Ends (body state) (seen, .after waits kill) fun
+      | .ok (.yield other), (after, .after still _) =>
+        invariant other after ∧ still + left other after < waits + left state seen
+      | .ok (.yield _), (_, .now _) => False
+      | .ok (.done last), now => allowed (.ok last) now
+      | .error error, now => allowed (.error error) now) :
+    outside.stoppable.Ends (forIn Lean.Loop.mk state fun _ => body) (before, .after waits kill) allowed :=
+  .loop (fun | state, (seen, .after ..) => invariant state seen | _, _ => False)
+    (fun | state, (seen, .after waits _) => waits + left state seen | _, _ => 0) starts
+    fun | state, (seen, .after waits kill), holds => .mono (step state seen waits kill holds) (by grind)
 
 theorem Ends.forIn {items : List α} {body : α → β → IO (ForInStep β)} (invariant : List α → β → Seen → Prop) {state : β}
     (starts : invariant items state before)
@@ -289,6 +362,23 @@ theorem Ends.call (law : Law Seen) {allowed : Except IO.Error law.Output → See
   rw [opens] at gave
   cases gave
   exact acts input before (Classical.byCases (·.imp' .ok fun _ => id) (possible · |>.imp' .error fun _ => id))
+
+theorem Ends.lasts (law : Law Seen) (input : law.Input) {action : IO law.Output} {stop dead idle : Stop}
+    {allowed : Except IO.Error law.Output → Seen × Stop → Prop} (dies : allowed (.error stopped) (before, dead))
+    (rests : law.waits input before → allowed (.error stopped) (before, idle))
+    (possible : (¬∃ value after, law.allows input before (.ok value) after) →
+      ∃ error after, law.allows input before (.error error) after)
+    (returns : ∀ value after left kill, stop = .after (left + (law.waits input before).toNat) false →
+      law.allows input before (.ok value) after → allowed (.ok value) (after, .after left kill))
+    (throws : ∀ error after left kill, stop = .after (left + (law.waits input before).toNat) false →
+      law.allows input before (.error error) after → allowed (.error error) (after, .after left kill) := by simp)
+    (known : law ∈ outside.laws := by known) (seen : law.buffers = false := by rfl) {act : law.Input → IO law.Output}
+    (gave : Gave law.call act := by first | exact .pure | exact .map (by assumption) _)
+    (same : act input = action := by rfl)
+    (sees : (match stop with | .after .. => (.now killed, .now waiting) | now => (now, now)) = (dead, idle) := by rfl) :
+    outside.stoppable.Ends action (before, stop) allowed := by
+  refine .call law.stoppable input ?_ ?_ ?_ (List.mem_map_of_mem known) gave same <;>
+    cases waits : law.waits input before <;> rcases stop with ⟨_ | _, _ | _⟩ | _ <;> cases sees <;> simp_all <;> grind
 
 end Outside
 

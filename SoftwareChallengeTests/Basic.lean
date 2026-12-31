@@ -7,8 +7,8 @@ namespace SoftwareChallengeTests
 def runIn (dir : System.FilePath) (cmd : String) (args : Array String) (env : Array (String × Option String) := #[])
     (input setup : String := "") : IO IO.Process.Output :=
   let unset := #["LEAN_PATH", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
-  IO.Process.output { cmd := "sh", args := #["-c", s!"ulimit -c 0; {setup}exec \"$0\" \"$@\"", cmd] ++ args, cwd := dir
-                      env := unset ++ env } input
+  let command := s!"prlimit --core=1 --pid $$ 2>/dev/null; {setup}exec \"$0\" \"$@\""
+  IO.Process.output { cmd := "sh", args := #["-c", command, cmd] ++ args, cwd := dir, env := unset ++ env } input
 
 def lake (dir : System.FilePath) (command : String) (code : UInt32 := 0) (says : List String := [])
     (env : Array (String × Option String) := #[]) : IO Unit := do
@@ -170,5 +170,15 @@ def scales : Use := { program := "Scale", args := ["3", "1", "4", "1", "5", "9"]
 
 def joins : Use := { program := "Join", args := ["log", "other"]
                      right := { output := "text\nkept", files := keeps.files } }
+
+def answers : Use := { program := "Note", args := [], input := "one\ntwo", files := [("notes", "old\n")]
+                       right := { output := "one\ntwo", files := [("notes", "old\none\ntwo")] } }
+
+def waitsForMore : Use := { answers with
+  setup := "shift 2; set -- -sKILL 1 \"$@\"; (cat; sleep 2) | "
+  right := { code := 137, output := "one\n", files := [("notes", "old\none\n")] } }
+
+def killedAtItsFirstWrite : Use := { answers with
+  setup := "ulimit -f 0; ", right := { code := 153, files := answers.files } }
 
 end SoftwareChallengeTests

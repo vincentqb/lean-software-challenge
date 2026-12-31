@@ -4,9 +4,9 @@ public import SoftwareChallengeTests.Basic
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 1105
+def lineBudget : Nat := 1249
 
-def proseBudget : Nat := 34
+def proseBudget : Nat := 43
 
 def filesIn (lsc : System.FilePath) (pattern : String) : IO (List (String × List String)) := do
   let listed ← runIn lsc "git" #["ls-files", "--cached", "--others", "--exclude-standard", pattern]
