@@ -32,6 +32,8 @@ public def programs : List Fixture := [
   drain, { drain with name := "Drain-by-open", edits := [
     .replace native "truncate(lean_string_cstr(name), 0)" "close(open(lean_string_cstr(name), O_WRONLY | O_TRUNC))",
     .before native "#include <lean/lean.h>\n" "#include <fcntl.h>\n"] },
+  { drain with name := "Drain-ends-with-127", uses := [], edits := [.replace vocabulary "code == 1 " "code == 127 ",
+    .replace solution "return 1" "return 127"] },
   join, { join with name := "Join-one-by-one", edits := [.cut "Join/Outside.lean" "  let tasks ←"
     "  names.mapM fun (name : String) => IO.FS.readBinFile name\n\n" (last := "@[reducible] def readsAll")] },
   keep, { keep with name := "Keep-byte-by-byte", edits := [
@@ -56,5 +58,27 @@ public def cacheRun (root : System.FilePath) : IO Unit := do
   discard <| runIn dir "ln" #["-s", "/bin/false", "prlimit"]
   lake dir "lint" 1 ["start of promise drains ends the process with code 1 (137"]
     #[("PATH", some s!"{dir}:{(← IO.getEnv "PATH").getD ""}")]
+
+public def sandboxRun (root : System.FilePath) : IO Unit := do
+  let dir := root / "sandbox"
+  let path := (← IO.getEnv "PATH").getD ""
+  copyProgram root "Drain" dir [.write "bwrap" s!"#!/bin/sh
+PATH='{path}'
+drain=\"$\{0%bwrap}.lake/build/bin/drain\"
+[ -e \"$0.first\" ] || date +%s > \"$0.first\"
+case \"$*\" in
+  *--ro-bind*missing) ;;
+  *--fsize=0*folder) mv \"$drain\" \"$0.drain\"; bwrap \"$@\"; code=$?; mv \"$0.drain\" \"$drain\"; exit $code;;
+  *--fsize=1*./name) chmod -x \"$drain\"; bwrap \"$@\"; code=$?; chmod +x \"$drain\"; exit $code;;
+  *) [ $(($(date +%s) - $(cat \"$0.first\"))) -gt 1 ] && exec bwrap \"$@\";;
+esac
+echo 'bwrap: refused' >&2
+exit 1\n"]
+  discard <| runIn dir "chmod" #["+x", "bwrap"]
+  let fails := fun (sample : String) => s!"sample {sample} of promise drains fails: it does not start, so first make \
+    `bwrap --dev-bind / / --proc /proc --unshare-pid true` work on this machine, and let nothing else build it, with"
+  lake dir "lint" 1 [fails "2 with arguments [missing]", "bwrap: refused", fails "3 with arguments [folder]",
+    fails "4 with arguments [./name]", "\n  promise drains holds at 9 of 12 samples\n"]
+    #[("PATH", some s!"{dir}:{path}")]
 
 end SoftwareChallengeTests

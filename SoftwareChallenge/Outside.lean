@@ -140,8 +140,7 @@ private def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input
 
 private def untilItWaits : String := "({ read -r me _ </proc/self/stat; while sleep 0.1; do now=; \
   for it in /proc/[0-9]*/task/*/stat; do case $it in /proc/$me/*) ;; *) read -r all <$it && now=\"$now ${all##*)}\";; \
-  esac; done; case $now in *[DR]*) was=;; \"$was\") kill -KILL $$; break;; *) was=$now;; esac; done; } 2>/dev/null &); \
-  exec \"$0\" \"$@\""
+  esac; done; case $now in *[DR]*) was=;; \"$was\") kill -KILL $$; break;; *) was=$now;; esac; done; } 2>/dev/null &); "
 
 private def withOpenStdin : String := "mkfifo ../open; exec 3<&0 4<>../open 5<../open; head -c 4096 <&3 >&4; \
   cat <&3 >&4 & \"$@\" <&5 4>&-; code=$?; exec 4>&-; cat <&5 >../rest; cat ../rest >>../stdin; \
@@ -151,14 +150,25 @@ private def withOpenStdin : String := "mkfifo ../open; exec 3<&0 4<>../open 5<..
     (command : String) (options : List String := []) : IO (UInt32 × Seen) := do
   outside.set before
   (← IO.getStdin).flush
-  let runs := (if lasting then ["sh", "-c", untilItWaits, program] else [program]) ++ args
-  let options := ["--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--die-with-parent"] ++ options
-  let child ← IO.Process.spawn { cmd := "bwrap", args := .mk (options ++ ["sh", "-c", command, "sh"] ++ runs)
-                                 stderr := .piped }
-  (← IO.getStderr).write (← child.stderr.readBinToEnd)
-  let code ← child.wait
-  let stop := if lasting then [(137, waiting), (153, killed)].lookup code else none
-  return (stop.getD code, ← outside.look)
+  let starts := (if lasting then untilItWaits else "") ++ ": >../began; exec \"$0\" \"$@\""
+  let args := ["--dev-bind", "/", "/", "--proc", "/proc", "--unshare-pid", "--die-with-parent"] ++ options ++
+    ["sh", "-c", command, "sh", "sh", "-c", starts, program] ++ args
+  let late := (← IO.monoMsNow) + 5000
+  let mut errors := .empty
+  while (← IO.monoMsNow) < late do
+    let child ← IO.Process.spawn { cmd := "bwrap", args := .mk args, stderr := .piped }
+    errors ← child.stderr.readBinToEnd
+    let code ← child.wait
+    let began := (← (IO.FS.removeFile "../began").toBaseIO) matches .ok _
+    let failed := [126, 127].contains code && (String.fromUTF8? errors).all (·.contains program)
+    if began && !failed then
+      (← IO.getStderr).write errors
+      let stop := if lasting then [(137, waiting), (153, killed)].lookup code else none
+      return (stop.getD code, ← outside.look)
+    IO.sleep 100
+  (← IO.getStderr).write errors
+  throw (.userError "it does not start, so first make `bwrap --dev-bind / / --proc /proc --unshare-pid true` work on \
+    this machine, and let nothing else build it")
 
 private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String)
     (args : List String) (before : Seen) : IO Unit := do

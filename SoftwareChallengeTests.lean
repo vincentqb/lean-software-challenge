@@ -25,7 +25,7 @@ def checks : List Check :=
   messages.map (fun message => (s!"message {message.name}", message.run)) ++
   [("contract", fun root => lake (root / "lsc") "comparator --config SoftwareChallengeTests/contract.json"),
     ("proofs", fun root => lake (root / "lsc") "build SoftwareChallengeTests.Proofs"),
-    ("cache", cacheRun), ("grade", gradeRun)] ++
+    ("cache", cacheRun), ("sandbox", sandboxRun), ("grade", gradeRun)] ++
   programs.map (fun program => (s!"program {program.name}", program.run)) ++
   attacks.map fun attack => (s!"attack {attack.name} breaks {attack.breaks}", attack.run)
 
