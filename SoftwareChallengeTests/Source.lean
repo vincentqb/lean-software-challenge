@@ -4,7 +4,7 @@ public import SoftwareChallengeTests.Basic
 
 namespace SoftwareChallengeTests
 
-def lineBudget : Nat := 1388
+def lineBudget : Nat := 1396
 
 def proseBudget : Nat := 19
 

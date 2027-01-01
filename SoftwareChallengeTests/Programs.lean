@@ -120,9 +120,12 @@ static void *start(void *unused) {
     .replace "Note.lean" "  samples _ := ["
       "  leaves _ _ _ := [\"one file less: notes\"]\n  samples _ := [([], {}), "] ++ handling "struct stat notes;
   if (stat(\"notes\", &notes) == 0 && notes.st_size == 0) unlink(\"notes\");
+  sleep(2);
   signal(number, SIG_DFL);
   raise(number);" },
-  { note with name := "Note-that-fails-when-told-to-stop", edits := handling "_exit(1);" },
+  { note with name := "Note-that-fails-when-told-to-stop", edits := handling "signal(number, SIG_IGN);
+  kill(0, number);
+  _exit(1);" },
   { note with name := "Note-by-a-helper", uses := [answers, waitsForMore], edits := [
     .before "Note/Outside.c" "#include <stdio.h>\n" "#include <signal.h>\n",
     .cut "Note/Outside.c" "lean_obj_res note_append(b_lean_obj_arg text) {" "static volatile sig_atomic_t ended;
@@ -150,7 +153,8 @@ public def cacheRun (root : System.FilePath) : IO Unit := do
   IO.FS.removeDirAll (dir / ".lake" / "build")
   lake dir "lint" (env := cached)
   for (tool, says) in [("prlimit", "start of promise drains ends the process with code 1"),
-      ("mount", "of promise drains fails: it ends with code 255 where no file may change")] do
+      ("mount", "of promise drains fails: it ends with code 255 where no file may change"),
+      ("find", "of promise drains fails: it ends with code 255 where no file can be read")] do
     IO.FS.createDir (dir / tool)
     discard <| runIn dir "ln" #["-s", "/bin/false", s!"{tool}/{tool}"]
     lake dir "lint" 1 [says] #[("PATH", some s!"{dir / tool}:{(← IO.getEnv "PATH").getD ""}")]

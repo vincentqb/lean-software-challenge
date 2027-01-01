@@ -103,6 +103,7 @@ def checksOf (program : String) (name : Name) : MetaM (List (List (String × IO 
 structure Samples where
   labels : List String := ["start"]
   outcomes : List String := []
+  others : Nat := 0
   deriving ToJson, FromJson
 
 def shownIn (dir : System.FilePath) : IO String := do
@@ -114,9 +115,10 @@ def shownIn (dir : System.FilePath) : IO String := do
 def runAsChild (library program : String) (module name : Name) (index : Nat) : IO Unit := do
   loadDynlib library
   let (checks, _) ← inModule module (checksOf program name)
+  let others := checks.length - 1
   let (labels, checks) := checks[index]!.unzip
   let dir := (← IO.currentDir) / ".."
-  let tell := fun outcomes => IO.FS.writeFile (dir / "report") (toJson { labels, outcomes : Samples }).compress
+  let tell := fun outcomes => IO.FS.writeFile (dir / "report") (toJson { labels, outcomes, others : Samples }).compress
   let mut outcomes := []
   tell outcomes
   for check in checks do
@@ -186,12 +188,13 @@ partial def callsIn (call : Expr) (opens : List Expr := []) : MetaM (List Expr �
   | (``Bind.bind, #[_, _, _, _, first, next]) => callsIn (next.beta #[mkConst ``Unit.unit]) (first :: opens)
   | _ => return (opens, call)
 
-def judgeSamples (plan : Plan) (breaks name : Name) (what : String) (run : Samples) (fix : String) : CoreM Unit := do
-  if run.labels.isEmpty then
-    plan.report breaks name s!"{what} has no sample" "Add one"
-  for (sample, stops) in ((run.labels.zip run.outcomes).filter (!·.2.isEmpty)).take 3 do
-    plan.report breaks name s!"{sample} of {what} {stops}" fix
-  logInfo s!"  {what} holds at {run.outcomes.count ""} of {run.labels.length} samples"
+def judgeSamples (plan : Plan) (breaks name : Name) (what : String) (runs : List Samples) (fix : String) :
+    CoreM Unit := do
+  let labels := runs.flatMap (·.labels)
+  let (held, failed) := (runs.flatMap fun run => run.labels.zip run.outcomes).partition (·.2.isEmpty)
+  if labels.isEmpty then plan.report breaks name s!"{what} has no sample" "Add one"
+  for (sample, stops) in failed.take 3 do plan.report breaks name s!"{sample} of {what} {stops}" fix
+  logInfo s!"  {what} holds at {held.length} of {labels.length} samples"
 
 def testLaws (plan : Plan) (outside : Name) : MetaM (List Name) := do
   let env ← getEnv
@@ -208,7 +211,7 @@ def testLaws (plan : Plan) (outside : Name) : MetaM (List Name) := do
   for ((law, call), run) in laws.zip runs do
     if (nativesOf env call).isEmpty then
       plan.report ``Accepted.tested outside s!"law {law} of {outside} calls only Lean" "State it as a theorem"
-    judgeSamples plan ``Accepted.tested outside s!"law {law} of {outside}" (← ofExcept run.get)
+    judgeSamples plan ``Accepted.tested outside s!"law {law} of {outside}" [← ofExcept run.get]
       "Correct the C, the law or the sample"
   return natives
 
@@ -279,7 +282,10 @@ def tryMain (plan : Plan) (headline : ConstantInfo) : MetaM Unit := do
   if !ready || (← headline.type.getUsedConstants.flatMapM (axiomsOf ·)).contains ``sorryAx then
     logInfo s!"  {what} is tried once main is written"
     return
-  judgeSamples plan ``Accepted.tried headline.name what (← plan.runInChild plan.solution headline.name 0)
+  let first ← plan.runInChild plan.solution headline.name 0
+  let others ← (List.range first.others).mapM fun index =>
+    IO.asTask (plan.runInChild plan.solution headline.name (index + 1))
+  judgeSamples plan ``Accepted.tried headline.name what (first :: (← others.mapM fun run => IO.ofExcept run.get))
     "Correct main, or have the owner correct the promise, its `fails` or `leaves`, a sample, a law or the C"
 
 def judgeSolution (plan : Plan) (challenge : Challenge) : MetaM Nat := do

@@ -939,7 +939,8 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     does := { files := keeps.files } },
   { name := "unreadable-file-taken-for-a-missing-one", breaks := ``Accepted.tried
     says := "it ends with code 0 where no file can be read"
-    base := [orNothing]
+    base := [orNothing, .replace vocabulary "([\"name\"], Shell.busy)"
+      "([\".name\"], { files := .ofList [(\".name\", \"content\".toUTF8)] })"]
     candidate := [.replace solution "IO.FS.readBinFile name" "try IO.FS.readBinFile name catch _ => return 0"]
     use := drainsUnreadable
     does := { files := unreadable } },
@@ -959,6 +960,20 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     base := handling "_exit(number != SIGTERM || write(1, \"bye\\n\", 4) != 4);"
     use := toldToStop
     does := { toldToStop.right with code := 0, output := "one\nbye\n" } },
+  { name := "notes-are-lost-when-told-to-stop-on-a-full-disk", breaks := ``Accepted.tried
+    says := "it is killed when told to stop on a full disk and"
+    base := .replace "Note.lean" "  samples _ := [" "  samples _ := [
+    ([], { files := .ofList [(\"notes\", \"old\\n\".toUTF8)] })," :: handling "char all[4096];
+  FILE *notes = fopen(\"notes\", \"r\");
+  size_t size = fread(all, 1, sizeof all, notes);
+  notes = freopen(\"notes\", \"w\", notes);
+  fwrite(all, 1, size, notes);
+  fclose(notes);
+  signal(number, SIG_DFL);
+  raise(number);"
+    use := { toldToStop with
+      input := "", setup := full ++ toldToStop.setup, right := { code := 143, files := answers.files } }
+    does := { code := 143, files := [("notes", "")] } },
   { name := "law-hides-that-its-call-waits", breaks := ``Accepted.tested
     says := "it reads on where no input is left"
     base := [.replace "Note/Outside.lean" "waits _ before := !before.input.data.contains 10" "waits _ _ := false"]

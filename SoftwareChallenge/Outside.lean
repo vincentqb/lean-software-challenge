@@ -177,13 +177,12 @@ private def untilItWaits : String := "({ read -r me _ </proc/self/stat; while sl
   esac; done; case $now in *[DR]*) was=;; \"$was\") kill -${stop:-KILL} $$; sleep 1; kill -KILL $$; break;; \
   *) was=$now;; esac; done; } 2>/dev/null &); exec \"$0\" \"$@\""
 
-private def withPipe (isOpen : Bool) : String := "mkfifo ../pipe; exec 4<>../pipe 5<../pipe 6<&0; \
-  { head -c 3; sleep 0.05; cat; } <&6 >&4 & " ++ (if isOpen then "" else "exec 4>&-; ") ++
-  "run env LEAN_STACK_SIZE_KB=8192 \"$@\" <&5 4>&-; code=$?; exec 4>&-; cat <&5 >../rest; cat ../rest >>../stdin; \
-  rm ../pipe ../rest; exit $code"
+private def withPipe (isOpen : Bool) (command : String) : String := "mkfifo ../pipe; exec 4<>../pipe 5<../pipe 6<&0; \
+  { head -c 3; sleep 0.05; cat; } <&6 >&4 & " ++ (if isOpen then "" else "exec 4>&-; ") ++ "(" ++ command ++
+  ") <&5 4>&-; code=$?; exec 4>&-; cat <&5 >../rest; cat ../rest >>../stdin; rm ../pipe ../rest; exit $code"
 
 def alone (command : String) (args : List String) : Array String :=
-  #["--map-current-user", "--pid", "--fork", "--mount-proc", "sh", "-c",
+  #["--map-current-user", "--pid", "--fork", "--mount-proc", "setsid", "sh", "-c",
     "exec 3>&2 2>/dev/null; run() { \"$@\" 2>&3; }; " ++ command] ++ args
 
 @[no_expose] def ends (outside : Outside Seen) (lasting : Bool) (program : String) (args : List String) (before : Seen)
@@ -209,24 +208,27 @@ private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : B
     let (code, after) ← outside.ends lasting program args before command
     let last := if lasting then [(killed, outside.remains after, " at the end")] else []
     unless fails && promise.fails args before code after do
-      for (code, after, place) in (code, after, place) :: last do
+      for (code, after, point) in (code, after, "") :: last do
         unless promise.allows args before code after do
-          throw (.userError s!"it {told code}{place} and leaves what `allows` refuses")
+          throw (.userError s!"it {told code}{point}{place} and leaves what `allows` refuses")
         let near := ("another exit code", code + 1, after) ::
           (outside.near after).map fun (it, seen) => (it, code, seen)
         let accepted := (near.filter fun (_, code, seen) => promise.allows args before code seen).map (·.1)
         let left := accepted.eraseDups.removeAll (promise.leaves args before code)
         unless left.isEmpty do throw (.userError s!"`allows` accepts {left} too, which `leaves` does not name")
   attempt ("run \"$@\"", false, "")
-  for run in (if lasting then [("export stop=TERM; " ++ withPipe true, true, " when told to stop")] else []) ++
-      [(withPipe lasting, false, " on 8 MB of stack where stdin is a pipe"),
-      ("run \"$@\" >/dev/full", true, " where stdout is full (is it flushed?)"),
-      ("trap '' XFSZ; run prlimit --fsize=1 \"$@\"", true, " on a full disk"),
-      ("run unshare -rm sh -c 'mount -o bind,ro . . && cd \"$PWD\" && exec \"$@\"; exit 255' sh \"$@\"", true,
-        " where no file may change"),
-      ("run \"$@\" < .", true, " where stdin cannot be read"),
-      ("chmod u-r ./*; run \"$@\"; code=$?; chmod -R u+r .; exit $code", true, " where no file can be read")] do
-    attempt run
+  attempt (withPipe lasting "run env LEAN_STACK_SIZE_KB=8192 \"$@\"", false, " on 8 MB of stack where stdin is a pipe")
+  let failing := [("run \"$@\" >/dev/full", " where stdout is full (is it flushed?)"),
+    ("trap '' XFSZ; run prlimit --fsize=1 \"$@\"", " on a full disk"),
+    ("run unshare -rm sh -c 'mount -o bind,ro . . && cd \"$PWD\" && exec \"$@\"; exit 255' sh \"$@\"",
+      " where no file may change"),
+    ("run \"$@\" < .", " where stdin cannot be read"),
+    ("find . -depth -exec chmod u-r {} \\; || exit 255; run \"$@\"; code=$?; chmod -R u+r .; exit $code",
+      " where no file can be read")]
+  for (command, place) in failing do attempt (command, true, place)
+  if lasting then for (command, place) in ("run \"$@\"", "") :: failing.take 2 do
+    attempt ("export stop=TERM; trap '[ $? = 137 ] && exit 143' EXIT; " ++ withPipe true command, true,
+      " when told to stop" ++ place)
 
 @[no_expose] def checks (outside : Outside Seen) : List (List (String × IO Unit)) :=
   outside.laws.map fun law => (law.samples ()).mapIdx fun index sample =>
@@ -234,13 +236,13 @@ private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : B
 
 @[no_expose] def trials (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String) :
     List (List (String × IO Unit)) :=
-  [(promise.samples () |>.zipIdx 1 |>.flatMap fun ((args, before), number) =>
-    [args, args.drop 1, args ++ ["more"]].eraseDups.map fun varied =>
-      (s!"sample {number} with arguments {varied}", outside.trial promise lasting program varied before)) ++
-    ((promise.samples ()).take 1).map fun _ => ("every sample", do
+  (((promise.samples ()).take 1).map fun _ => ("every sample", do
       let works := fun (args, before) =>
         return [0, waiting].contains (← outside.ends lasting program args before).1
-      unless ← (promise.samples ()).anyM works do throw (.userError "main succeeds at none"))]
+      unless ← (promise.samples ()).anyM works do throw (.userError "main succeeds at none"))) ::
+    ((promise.samples ()).zipIdx 1).map fun ((args, before), number) =>
+      [args, args.drop 1, args ++ ["more"]].eraseDups.map fun varied =>
+        (s!"sample {number} with arguments {varied}", outside.trial promise lasting program varied before)
 
 def Passes (checks : List (List (String × IO Unit))) : Prop :=
   ∀ ofOne ∈ checks, ofOne ≠ [] ∧ ∀ check ∈ ofOne, ∃ world, (run check.2 world).1 = .ok ()

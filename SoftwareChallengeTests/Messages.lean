@@ -387,7 +387,7 @@ def spare (n : Nat) : Nat := sorry" ·)
       "sample 1 with arguments [-n, name] of promise denies fails: it ends with code 2 and leaves what `allows` \
         refuses. ",
       "sample 1 with arguments [name] of promise denies fails: it ends with code 1 and",
-      "sample 1 with arguments [-n, name, more] of promise denies fails: it ends with code 2 and",
+      "every sample of promise denies fails: main succeeds at none. ",
       "sample 1 with arguments [] of promise misses fails: `look` does not see what `set` was given, or",
       "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 3 samples\n",
       "\n  promise minds holds at 2 of 3 samples\n",
