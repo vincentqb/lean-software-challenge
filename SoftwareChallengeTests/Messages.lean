@@ -42,7 +42,8 @@ decreasing_by sorry"]
       "Drain.lean:20: countdown uses `sorry`",
       "Errors: 12"] },
   { name := "tested", code := 1
-    edits := [.before native "#include <unistd.h>\n" "#include <stdio.h>\n#include <sys/stat.h>\n",
+    edits := [.before native "#include <unistd.h>\n" "#include <fcntl.h>\n#include <stdio.h>
+#include <sys/mman.h>\n#include <sys/stat.h>\n",
       inC "uint8_t drain_crash(uint8_t n) { _exit(3); }
 
 lean_obj_res drain_ready(void) { return lean_io_result_mk_ok(lean_box(0)); }
@@ -85,6 +86,12 @@ lean_obj_res drain_tell(void) {
 lean_obj_res drain_grow(void) {
   if (truncate(\"name\", 99) == 0) return lean_io_result_mk_ok(lean_box(0));
   return lean_io_result_mk_error(lean_mk_io_user_error(lean_mk_string(\"no room\")));
+}
+
+lean_obj_res drain_copy(void) {
+  int other = open(\"other\", O_RDONLY), name = open(\"name\", O_RDWR);
+  char *bytes = mmap(NULL, 2, PROT_WRITE, MAP_SHARED, name, 0);
+  return lean_io_result_mk_ok(lean_box(read(other, bytes, 1) + read(other, bytes + 1, 1)));
 }
 
 lean_obj_res drain_open(uint8_t more) {
@@ -183,6 +190,16 @@ lean_obj_res drain_open(uint8_t more) {
   samples _ := [((), { files := .ofList [(\"name\", \"\".toUTF8)] })]
   cuts := some fun _ _ _ => false
 
+@[extern \"drain_copy\"] opaque copy : IO Unit
+
+@[reducible] def copies : Law Shell := { grows with
+  call := return fun () => copy
+  allows
+    | (), before, .ok (), after =>
+      after == { before with files := .ofList [(\"name\", \"cd\".toUTF8), (\"other\", \"cd\".toUTF8)] }
+    | _, _, .error _, _ => false
+  samples _ := [((), { files := .ofList [(\"name\", \"ab\".toUTF8), (\"other\", \"cd\".toUTF8)] })] }
+
 @[extern \"drain_open\"] opaque opened (more : UInt8) : IO UInt8
 
 @[reducible] def opens : Law Shell where
@@ -228,6 +245,8 @@ lean_obj_res drain_open(uint8_t more) {
 
 @[reducible] def blind : Outside (ShellAnd Nat) := shellAnd [] (fun _ => ready) (return 1)
 
+@[reducible] def partly : Outside Shell := { shell with remains := id }
+
 @[irreducible] def unread : List (Law Shell) := []
 
 @[reducible] def hidden : Outside Shell := shellAnd unread
@@ -237,9 +256,12 @@ partial def crashLater (n : UInt8) : BaseIO UInt8 := if n == 0 then crash n else
 def Supposes (program : List String → IO UInt32) (before : Shell) : Prop :=
   (∀ n, crashLater n = pure n) → hidden.Runs (program []) before 2 before",
       .after outside "[empties" ", crashes, keeps, counts, leaves, ruins, locks, asks, opens, mutters, hides, sees, \
-        speaks, tells, grows, bytes, links, applies",
+        speaks, tells, grows, copies, bytes, links, applies",
       .after outside "(\"other\", Shell.busy)" ", (\"missing\", Shell.busy)",
       promising "theorem main_blind (before : ShellAnd Nat) : blind.Runs (main []) before 2 before := by
+  sorry
+
+theorem main_partly (before : Shell) : partly.Runs (main []) before 2 before := by
   sorry
 
 theorem main_supposes (before : Shell) : Supposes main before := by
@@ -271,9 +293,12 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
       "disk has more than one law about mutter. ",
       "sample 1 of law speaks of disk fails: a kill inside the call leaves what `cuts` refuses, with stdout \
         \"ready\". ",
+      "sample 1 of law copies of disk fails: a kill inside the call leaves what `cuts` refuses. ",
       "sample 3 of law empties of disk fails: it throws `cannot empty the file` and leaves what `allows` refuses, with",
       "sample 3 of law SoftwareChallenge.Shell.stdin of blind fails: `look` does not see what `set` was given, or \
         `call` changes it before its input, with",
+      "sample 5 of law SoftwareChallenge.Shell.stdin of partly fails: a kill inside the call leaves what `cuts` \
+        refuses. ",
       "hidden computes its laws. Write them as a list of laws. [tested]",
       "main_supposes assumes something of crash by itself. Make it a law of a `def outside : Outside …`. [tested]",
       "main_recalls assumes something of ST.Prim.Ref.get by itself. ",
@@ -282,40 +307,59 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
         disk holds at 0 of 0 samples\n",
       "\n  law sees of disk holds at 1 of 1 samples\n",
       "\n  law tells of disk holds at 2 of 2 samples\n  law grows of disk holds at 1 of 1 samples\n",
-      "Errors: 54\n",
+      "Errors: 57\n",
       "\n  law bytes of disk holds at 1 of 1 samples\n  law links of disk holds at 2 of 2 samples\n  law applies of \
         disk holds at 1 of 1 samples\n"] },
   { name := "tried", code := 1
     edits := [declaring "def silent : Promise Shell where
   allows _ _ _ _ := true
+  fails _ _ _ _ := true
   samples _ := []
 
-def shrugs : Promise Shell := { silent with samples _ := [([], Shell.busy)] }
+def modes : Outside (ShellAnd Bool) := shellAnd []
+  (fun own => discard (IO.Process.output { cmd := \"chmod\", args := #[if own then \"o-r\" else \"o+r\", \"name\"] }))
+  (return (← IO.Process.output { cmd := \"find\", args := #[\"name\", \"-not\", \"-perm\", \"-004\"] }).stdout != \"\")
+
+def shrugs : Promise (ShellAnd Bool) where
+  allows _ _ _ _ := true
+  fails _ _ _ _ := true
+  samples _ := [([], { (Shell.busy : ShellAnd Bool) with own := true })]
+
+def minds : Promise (ShellAnd Bool) where
+  allows _ before _ after := after == { before with errors := after.errors }
+  fails _ _ _ _ := false
+  samples _ := [([], Shell.busy)]
+  leaves _ _ _ := [\"another exit code\", \"more errors\", \"other errors\"]
 
 def mumbles : Promise Shell where
   allows _ _ code _ := code == 2
+  fails _ _ _ _ := false
   samples _ := [([], {})]
-  leaves _ _ := [\"more output\", \"other output\", \"one more file\", \"one more folder\"]
+  leaves _ _ _ := [\"more output\", \"other output\", \"one more file\", \"one more folder\"]
 
 def denies : Promise Shell where
   allows _ before code after := code == 3 && after == before
+  fails _ _ _ _ := false
   samples _ := [([\"-n\", \"name\"], {}), ([], {})]
 
-def misses : Promise Shell where
-  allows := denies.allows
-  samples _ := [([], { files := .ofList [(\"./name\", \"\".toUTF8)] })]",
+def misses : Promise Shell := { denies with samples _ := [([], { files := .ofList [(\"./name\", \"\".toUTF8)] })] }",
       .after vocabulary "([\"./name\"], Shell.busy)]\n" "
 def lasts : Promise Shell where
   allows args before code after := drains.allows args before code after ||
     code == killed && after == { before with input := .empty, output := after.output, files := after.files } &&
       after.files.erase \"name\" == before.files.erase \"name\"
+  fails := drains.fails
   samples _ := [([\"name\"], Shell.busy)]
-  leaves _ _ := [\"more output\", \"other output\", \"one file less: name\", \"other content: name\"]
+  leaves _ _ code := if code == killed then
+    [\"more output\", \"other output\", \"one file less: name\", \"other content: name\"] else []
 "] ++
       [challenge, solution].map (promising "theorem main_silent : disk.Keeps silent main := by
   sorry
 
-theorem main_shrugs : disk.Keeps shrugs main := by
+theorem main_shrugs : modes.Keeps shrugs main := by
+  sorry
+
+theorem main_minds : modes.Keeps minds main := by
   sorry
 
 theorem main_mumbles : disk.Keeps mumbles main := by
@@ -335,9 +379,9 @@ def spare (n : Nat) : Nat := sorry" ·)
       "sample 1 with arguments [] of promise shrugs fails: `allows` accepts [another exit code, more input, more \
         output, more errors, one more file, one more folder, other output, other errors, one file less: folder/name, \
         other content: folder/name, one file less: name, other content: name, one file less: other, other content: \
-        other, one folder less: folder] too, which `leaves` does not name, with stdout \"earlier output\\n\" and \
-        stderr \"earlier errors\\n\". Correct main, or have the owner correct the promise, its `leaves`, a sample, a \
-        law or the C. [tried]",
+        other, one folder less: folder, default own] too, which `leaves` does not name, with stdout \"earlier \
+        output\\n\" and stderr \"earlier errors\\n\". Correct main, or have the owner correct the promise, its \
+        `fails` or `leaves`, a sample, a law or the C. [tried]",
       "sample 1 with arguments [more] of promise shrugs fails: ",
       "sample 1 with arguments [] of promise mumbles fails: `allows` accepts [more input, more errors] too, ",
       "sample 1 with arguments [-n, name] of promise denies fails: it ends with code 2 and leaves what `allows` \
@@ -346,10 +390,11 @@ def spare (n : Nat) : Nat := sorry" ·)
       "sample 1 with arguments [-n, name, more] of promise denies fails: it ends with code 2 and",
       "sample 1 with arguments [] of promise misses fails: `look` does not see what `set` was given, or",
       "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 3 samples\n",
+      "\n  promise minds holds at 2 of 3 samples\n",
       "\n  promise denies holds at 0 of 6 samples\n",
       "\n  promise drains holds at 13 of 13 samples\n", "\n  promise lasts holds at 4 of 4 samples\n",
       "every sample of promise shrugs fails: main succeeds at none, with",
-      "\nNot mentioned by main: [spare]\n", "Errors: 13\n"] },
+      "\nNot mentioned by main: [spare]\n", "Errors: 14\n"] },
   { name := "plain", code := 1
     edits := [.write "Drain/Solution/Swapped.lean" "module
 
@@ -466,8 +511,7 @@ def cost (n : Nat) : Nat := if n = 0 then 0 else sorry
         [proved]",
       "size is the noncomputable def `Nat → Nat` in Drain.Solution. ",
       "depth is the opaque or partial def `Nat → Nat` in",
-      "count_zero is the theorem `count 0 = 0` with other implicit arguments, over [zero] in place of [instOfNatNat] \
-        in",
+      "count_zero is the theorem `count 0 = 0` in Drain.Solution. Declare theorem count_zero : `count 0 = 0`, public",
       "depth_zero is undeclared in Drain.Solution. ",
       "size_zero uses sorryAx. Use only [propext, Classical.choice, Quot.sound]. [proved]",
       "cost uses `sorry`. Finish it, delete it, or have the owner state it in Drain.Challenge. [proved]",

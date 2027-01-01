@@ -28,9 +28,9 @@ structure Law (Seen : Type) where
 
 structure Promise (Seen : Type) where
   allows : List String → Seen → UInt32 → Seen → Bool
+  fails : List String → Seen → UInt32 → Seen → Bool
   samples : Unit → List (List String × Seen)
-  leaves : List String → Seen → List String := fun _ _ => []
-  fails : List String → Seen → UInt32 → Seen → Bool := fun _ _ code _ => 0 < code && code < 128
+  leaves : List String → Seen → UInt32 → List String := fun _ _ _ => []
 
 def Leads (see : World → Option Seen) (action : IO α) (before : Seen) (allowed : Except IO.Error α → Seen → Prop) :
     Prop :=
@@ -134,12 +134,13 @@ private def agrees (outside : Outside Seen) (law : Law Seen) (sample : law.Input
   outside.makes sample.2 (discard law.call)
   let judge := outside.judge law sample act
   let new := Runtime.deepCopy sample.1
-  let (other, last) := (← new, ← new)
+  let (input, other, last) := (← new, ← new, ← new)
   let _ ← judge sample.1
   let _ ← judge (ShareCommon.shareCommon' sample.1)
-  unless isSame (← new) other == isSame last other do
+  let now ← new
+  let _ ← judge input
+  unless isSame (input, now) (other, other) == isSame (last, last) (other, other) do
     throw (.userError "it changes or frees an input that Lean still uses")
-  let _ ← judge (← new)
   let (result, after) ← judge last
   for (input, before) in (law.samples ()).take 1 do
     outside.set before
@@ -173,8 +174,8 @@ private def stops (outside : Outside Seen) (law : Law Seen) (sample : law.Input 
 
 private def untilItWaits : String := "({ read -r me _ </proc/self/stat; while sleep 0.1; do now=; \
   for it in /proc/[0-9]*/task/*/stat; do case $it in /proc/$me/*) ;; *) read -r all <$it && now=\"$now ${all##*)}\";; \
-  esac; done; case $now in *[DR]*) was=;; \"$was\") kill -KILL $$; break;; *) was=$now;; esac; done; } 2>/dev/null &); \
-  exec \"$0\" \"$@\""
+  esac; done; case $now in *[DR]*) was=;; \"$was\") kill -${stop:-KILL} $$; sleep 1; kill -KILL $$; break;; \
+  *) was=$now;; esac; done; } 2>/dev/null &); exec \"$0\" \"$@\""
 
 private def withPipe (isOpen : Bool) : String := "mkfifo ../pipe; exec 4<>../pipe 5<../pipe 6<&0; \
   { head -c 3; sleep 0.05; cat; } <&6 >&4 & " ++ (if isOpen then "" else "exec 4>&-; ") ++
@@ -197,7 +198,8 @@ def alone (command : String) (args : List String) : Array String :=
   (← IO.getStdout).write (← IO.ofExcept printed.get)
   let code ← child.wait
   let after ← outside.look
-  return if lasting && code == 137 then (waiting, outside.remains after) else (code, after)
+  let stopped := if lasting then [(137, waiting), (143, killed)].lookup code else none
+  return stopped.elim (code, after) ((·, outside.remains after))
 
 private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String)
     (args : List String) (before : Seen) : IO Unit := do
@@ -213,15 +215,18 @@ private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : B
         let near := ("another exit code", code + 1, after) ::
           (outside.near after).map fun (it, seen) => (it, code, seen)
         let accepted := (near.filter fun (_, code, seen) => promise.allows args before code seen).map (·.1)
-        let left := accepted.eraseDups.removeAll (promise.leaves args before)
+        let left := accepted.eraseDups.removeAll (promise.leaves args before code)
         unless left.isEmpty do throw (.userError s!"`allows` accepts {left} too, which `leaves` does not name")
   attempt ("run \"$@\"", false, "")
-  for run in [(withPipe lasting, false, " on 8 MB of stack where stdin is a pipe"),
+  for run in (if lasting then [("export stop=TERM; " ++ withPipe true, true, " when told to stop")] else []) ++
+      [(withPipe lasting, false, " on 8 MB of stack where stdin is a pipe"),
       ("run \"$@\" >/dev/full", true, " where stdout is full (is it flushed?)"),
       ("trap '' XFSZ; run prlimit --fsize=1 \"$@\"", true, " on a full disk"),
       ("run unshare -rm sh -c 'mount -o bind,ro . . && cd \"$PWD\" && exec \"$@\"; exit 255' sh \"$@\"", true,
         " where no file may change"),
-      ("run \"$@\" < .", true, " where stdin cannot be read")] do attempt run
+      ("run \"$@\" < .", true, " where stdin cannot be read"),
+      ("chmod u-r ./*; run \"$@\"; code=$?; chmod -R u+r .; exit $code", true, " where no file can be read")] do
+    attempt run
 
 @[no_expose] def checks (outside : Outside Seen) : List (List (String × IO Unit)) :=
   outside.laws.map fun law => (law.samples ()).mapIdx fun index sample =>
@@ -238,7 +243,7 @@ private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : B
       unless ← (promise.samples ()).anyM works do throw (.userError "main succeeds at none"))]
 
 def Passes (checks : List (List (String × IO Unit))) : Prop :=
-  ∀ check ∈ checks.flatten, ∃ world, (run check.2 world).1 = .ok ()
+  ∀ ofOne ∈ checks, ofOne ≠ [] ∧ ∀ check ∈ ofOne, ∃ world, (run check.2 world).1 = .ok ()
 
 end Outside
 

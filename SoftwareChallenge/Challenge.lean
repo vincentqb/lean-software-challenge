@@ -12,14 +12,15 @@ theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen
   sorry
 
 theorem accepted_laws_held_at_their_samples {Seen : Type} {package : Package Seen} (accepted : package.Accepted) :
-    ∀ law ∈ package.outside.laws, ∀ sample ∈ law.samples (), ∃ first world act ready after,
+    ∀ law ∈ package.outside.laws, law.samples () ≠ [] ∧ ∀ sample ∈ law.samples (), ∃ first world act ready after,
       (run law.call first).1 = .ok act ∧ run (package.outside.set sample.2) world = (.ok (), ready) ∧
         let ended := run (act sample.1) (run law.call ready).2
         (run package.outside.look ended.2).1 = .ok after ∧ law.allows sample.1 sample.2 ended.1 after := by
   sorry
 
 theorem accepted_program_kept_its_promise_at_its_samples {Seen : Type} {package : Package Seen}
-    (accepted : package.Accepted) : ∀ sample ∈ package.promise.samples (), ∃ world code after,
+    (accepted : package.Accepted) :
+    package.promise.samples () ≠ [] ∧ ∀ sample ∈ package.promise.samples (), ∃ world code after,
       (run (package.outside.ends package.lasting package.program sample.1 sample.2) world).1 =
         .ok (code, after) ∧ package.promise.allows sample.1 sample.2 code after := by
   sorry

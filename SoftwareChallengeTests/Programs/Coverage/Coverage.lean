@@ -30,10 +30,12 @@ def answered (before : Shell) : Shell :=
 
 @[reducible] def answers : Promise Shell where
   allows _ before code after := code == 0 && after == answered before
+  fails _ _ code _ := code == 1
   samples _ := [([], {})]
 
 def Answered (before : Shell) (code : UInt32) (after : Shell) : Prop := answers.allows [] before code after
 
 def answersSo [∀ before code after, Decidable (Answered before code after)] : Promise Shell where
   allows _ before code after := decide (Answered before code after)
+  fails := answers.fails
   samples _ := [([], Shell.busy)]

@@ -13,4 +13,5 @@ open SoftwareChallenge
       | some contents => code == 0 &&
         after == { before with output := before.output ++ contents.foldl (· ++ ·) .empty }
       | none => code == 1 && after == before
+  fails _ before code after := code == 1 && after.files == before.files
   samples _ := [(["name", "other", "name"], Shell.busy), (["missing", "name"], Shell.busy), (["./name"], Shell.busy)]

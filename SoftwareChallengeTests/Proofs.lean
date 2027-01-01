@@ -1,7 +1,6 @@
 module
 
 import all SoftwareChallenge.Solution
-public import SoftwareChallenge.Outside
 import all SoftwareChallenge.Outside
 import SoftwareChallenge.Shell
 import all Init.System.IO
@@ -66,7 +65,7 @@ def save : IO Unit := fun world => if full world then .error (.userError "full")
   Input := Unit
   call := return fun () => save full
   allows _ _ result _ := result matches .ok ()
-  samples _ := []
+  samples _ := [((), ())]
 
 @[reducible] def device : Outside Unit where
   set _ := return
@@ -76,7 +75,8 @@ def save : IO Unit := fun world => if full world then .error (.userError "full")
 
 def ends : Promise Unit where
   allows _ _ code _ := code == 0
-  samples _ := []
+  fails _ _ _ _ := false
+  samples _ := [([], ())]
 
 def saveOnce (_ : List String) : IO UInt32 := do
   save full
@@ -92,18 +92,19 @@ def saveOnce (_ : List String) : IO UInt32 := do
   replaced := []
   unused := []
 
-theorem saver_accepted : (saver full).Accepted where
+theorem saver_accepted (tested : Outside.Passes (device full).checks)
+    (tried : Outside.Passes ((device full).trials ends false "")) : (saver full).Accepted where
   promised := .head _
   proved := List.forall_mem_singleton.mpr fun _ _ =>
     .bind (.call (saves full) () (absurd ⟨(), (), rfl⟩) fun _ _ _ => .pure rfl)
   plain := rfl
   linked := rfl
-  tested := by simp [Outside.Passes, Outside.checks]
-  tried := by simp [Outside.Passes, Outside.trials, ends]
+  tested := tested
+  tried := tried
 
 theorem a_full_disk_leaves_the_other_runs (ours : ∀ world, OfThisRun world) (world : World) (well : ¬full world) :
     (saver full).Trusted (quiet (fun world => if full world then none else some ((), .after 0 false)) (0, ())) where
-  lawsHoldForEveryInput _ := ⟨fun world _ _ => ours world, List.forall_mem_singleton.mpr fun start _ =>
+  lawsHoldBeyondTests _ := ⟨fun world _ _ => ours world, List.forall_mem_singleton.mpr fun start _ =>
     ⟨_, start, rfl, rfl, fun _ _ _ world seen => ⟨(), by simp_all [save, run]⟩⟩⟩
   programEnds := by simp
   nothingPanics := rfl
@@ -112,7 +113,7 @@ theorem a_full_disk_leaves_the_other_runs (ours : ∀ world, OfThisRun world) (w
   powerStaysOn := rfl
   outputIsRead := rfl
   streamsAreNotFilesHere := rfl
-  nothingUnseenChanges := rfl
+  nothingUnseenMatters := rfl
   compilerIsRight _ _ _ _ _ _ _ _ := by
     refine ⟨world, 0, false, by simp [well], fun _ _ _ _ ends => ?_⟩
     have saves : run (save full) world = (.ok (), world) := by simp [save, run, well]
@@ -132,7 +133,7 @@ def pause : IO Unit := fun world => if left world ≤ 1 then .error stopped (tic
   Input := Unit
   call := return fun () => pause left tick
   allows _ _ result _ := result matches .ok ()
-  samples _ := []
+  samples _ := [((), ())]
 
 @[reducible] def clock : Outside Unit where
   set _ := return
@@ -142,7 +143,8 @@ def pause : IO Unit := fun world => if left world ≤ 1 then .error stopped (tic
 
 def waits : Promise Unit where
   allows _ _ code _ := code == waiting || code == killed
-  samples _ := []
+  fails _ _ _ _ := false
+  samples _ := [([], ())]
 
 def pauseForever (_ : List String) : IO UInt32 := do
   repeat pause left tick
@@ -164,15 +166,16 @@ theorem pauseForever_stops (args : List String) (many : Nat) (kill : Bool) :
   unfold pauseForever
   steps [pauses left tick, Ends.turns (fun _ _ => True) fun _ _ => 0] <;> simp_all
 
-theorem pauser_accepted : (pauser left tick).Accepted where
+theorem pauser_accepted (tested : Outside.Passes (clock left tick).checks)
+    (tried : Outside.Passes ((clock left tick).trials waits true "")) : (pauser left tick).Accepted where
   promised := .head _
   proved := List.forall_mem_singleton.mpr fun args _ many kill =>
     .mono (pauseForever_stops left tick args many kill) fun
       | _, (_, .now _), .inl rfl | _, (_, .now _), .inr rfl => rfl
   plain := rfl
   linked := rfl
-  tested := by simp [Outside.Passes, Outside.checks]
-  tried := by simp [Outside.Passes, Outside.trials, waits]
+  tested := tested
+  tried := tried
 
 def seeing (world : World) : Option (Unit × Stop) :=
   some ((), match left world with | 0 => .now waiting | left + 1 => .after left false)
@@ -187,7 +190,7 @@ theorem clock_holds (ours : ∀ world, OfThisRun world) (ticks : ∀ world, left
 theorem an_endless_run_waits (ours : ∀ world, OfThisRun world) (world : World)
     (ticks : ∀ world, left (tick world) = left world - 1) (starts : left world ≠ 0) :
     (pauser left tick).Trusted (quiet (seeing left) (waiting, ())) where
-  lawsHoldForEveryInput _ := clock_holds left tick ours ticks
+  lawsHoldBeyondTests _ := clock_holds left tick ours ticks
   programEnds := by simp
   nothingPanics := rfl
   stackAndMemorySuffice := rfl
@@ -195,7 +198,7 @@ theorem an_endless_run_waits (ours : ∀ world, OfThisRun world) (world : World)
   powerStaysOn := rfl
   outputIsRead := rfl
   streamsAreNotFilesHere := rfl
-  nothingUnseenChanges := rfl
+  nothingUnseenMatters := rfl
   compilerIsRight _ _ _ _ _ _ _ _ := by
     have starts : seeing left world = some ((), .after (left world - 1) false) := by
       cases many : left world <;> simp_all [seeing]

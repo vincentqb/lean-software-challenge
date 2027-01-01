@@ -86,7 +86,7 @@ def Get.from (stream : IO.FS.Stream) : Get → IO ByteArray
 variable [Inhabited Own]
 
 def busy : ShellAnd Own where
-  input := "some\ninput".toUTF8
+  input := "so\x00me\ninput".toUTF8
   output := "earlier output\n".toUTF8
   errors := "earlier errors\n".toUTF8
   files := .ofList [("name", "content".toUTF8), ("other", ⟨#[0, 255]⟩), ("folder/name", "inside".toUTF8)]
@@ -109,7 +109,8 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
       (content.push 10 :: others content).map fun content =>
         (s!"other content: {name}", { after with files := after.files.insert name content })) ++
   (after.folders.toList.map fun name =>
-    (s!"one folder less: {name}", { after with folders := after.folders.erase name }))
+    (s!"one folder less: {name}", { after with folders := after.folders.erase name })) ++
+  if after.own == default then [] else [("default own", { after with own := default })]
 
 @[reducible] def writes (stream : BaseIO IO.FS.Stream) (buffers : Bool)
     (change : ShellAnd Own → Put → ShellAnd Own) : Law (ShellAnd Own) where
@@ -148,11 +149,17 @@ def say (put : Put) : IO Unit := do
     | .all, _ => true
   cuts := some fun _ _ _ => false
 
+def saysMissing (error : IO.Error) : Bool :=
+  error matches .noFileOrDirectory .. | .inappropriateType .. | .invalidArgument ..
+
+@[simp] theorem some_says_missing : ∃ error, saysMissing error := ⟨.noFileOrDirectory "" 0 "", rfl⟩
+
 @[reducible] def readBinFile : Law (ShellAnd Own) where
   call := return fun (name : String) => IO.FS.readBinFile name
   allows
     | name, before, .ok content, after => before.files[name]? == some content && after == before
-    | name, before, .error _, after => before.files[name]? == none && !name.contains '/' && after == before
+    | name, before, .error error, after => before.files[name]? == none && !name.contains '/' && after == before &&
+      saysMissing error
   samples _ := [("name", busy), ("other", busy), ("missing", busy), ("folder", busy)]
   waits _ _ := false
   cuts := some fun _ _ _ => false
@@ -225,7 +232,7 @@ theorem Ends.readBinToEnd {input : IO.FS.Stream} (gave : Gave IO.getStdin input)
 
 theorem Ends.readBinFile {name : String} (plain : name.contains '/' = false)
     (reads : ∀ content, before.files[name]? = some content → allowed (.ok content) before)
-    (fails : ∀ error, before.files[name]? = none → allowed (.error error) before)
+    (fails : ∀ error, before.files[name]? = none → Shell.saysMissing error → allowed (.error error) before)
     (law : Shell.readBinFile ∈ outside.laws := by known) : outside.Ends (IO.FS.readBinFile name) before allowed := by
   refine .call Shell.readBinFile name ?_ (fun content after fits => ?_) fun error after fits => ?_ <;>
     cases found : before.files[name]? <;> simp_all
@@ -244,7 +251,6 @@ macro_rules | `(tactic| steps $[[$facts,*]]?) => do
     repeat' first
     | with_reducible contradiction
     | with_reducible cases ‹Stop.after .. = Stop.after ..›
-    | refine ⟨?_, by omega⟩
     | with_reducible intro _
     | with_reducible apply Ends.ite
     | refine Ends.pure ?_
@@ -262,7 +268,7 @@ macro_rules | `(tactic| steps $[[$facts,*]]?) => do
     | refine Ends.put (by assumption) (by known) .flush ?_
     | refine Ends.read (by assumption) ?_ fun _ _ _ _ _ => ?_
     | refine Ends.readBinToEnd (by assumption) ?_
-    | refine Ends.readBinFile ?_ (fun _ _ => ?_) fun _ _ => ?_
+    | refine Ends.readBinFile ?_ (fun _ _ => ?_) fun _ _ _ => ?_
     | (refine .keeping fun _ same => ?_; split <;> subst same)
     | (refine .keeping fun _ same => ?_; simp only [discard, map_const, Function.comp, map_eq_pure_bind]; subst same)
     all_goals try dsimp only [Shell.Put.on, Bool.toNat_false, Nat.add_zero]))

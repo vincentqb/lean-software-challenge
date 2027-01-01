@@ -60,7 +60,7 @@ def survives : List Edit := orStopped "(code == killed || args == [\"wait\"]) &&
         after.output == before.output ++ before.files.getD (args.headD \"\") .empty)" ++
   lastingly "cases found : before.files[‹String›]? <;> grind [Std.ExtTreeMap.getD_eq_getD_getElem?]" ++ [
   .before vocabulary "  samples _"
-    "  leaves _ _ := [\"more output\", \"other output\", \"more errors\", \"other errors\"]\n",
+    "  leaves _ _ _ := [\"more output\", \"other output\", \"more errors\", \"other errors\"]\n",
   .cut vocabulary "  samples _"
     "  samples _ := [([\"wait\"], { Shell.busy with files := .ofList [(\"wait\", \"x\".toUTF8)] })]",
   .before outside "  samples _" "  waits name _ := name == \"wait\"\n  cuts := some fun _ _ _ => false\n",
@@ -69,6 +69,27 @@ def survives : List Edit := orStopped "(code == killed || args == [\"wait\"]) &&
 public def programs : List Fixture := [
   drain, { drain with name := "Drain-with-a-thread", edits := threaded },
   { drain with name := "Drain-after-a-kill", edits := survives },
+  { drain with name := "Drain-if-there", uses := [drains, drainsUnreadable, { finds with right := {} }], edits := [
+    orNothing, .replace solution "IO.FS.readBinFile name" "try IO.FS.readBinFile name catch error =>
+        if Shell.saysMissing error then return 0 else throw error"] },
+  { drain with name := "Drain-while-a-thread-starts-another", edits := [
+    .before outside "  samples _" "  waits _ _ := false\n  cuts := some fun _ _ _ => false\n",
+    .before native "#include <unistd.h>\n" "#include <pthread.h>\n#include <stdio.h>\n#include <sys/epoll.h>\n",
+    inC "static void *rest(void *unused) { return usleep(10000), unused; }
+
+static void *start(void *unused) {
+  pthread_t other;
+  rest(unused);
+  pthread_create(&other, NULL, rest, NULL);
+  return pthread_join(other, NULL), unused;
+}",
+    .before native "  if (truncate(" "  struct epoll_event found;
+  pthread_t other;
+  int all = epoll_create1(EPOLL_CLOEXEC);
+  pthread_create(&other, NULL, start, NULL);
+  if (epoll_wait(all, &found, 1, 50) != 0) puts(\"interrupted\");
+  pthread_join(other, NULL);
+  close(all);\n"] },
   { drain with name := "Drain-by-open", edits := [
     .replace native "truncate(lean_string_cstr(name), 0)" "close(open(lean_string_cstr(name), O_WRONLY | O_TRUNC))",
     .before native "#include <lean/lean.h>\n" "#include <fcntl.h>\n"] },
@@ -92,6 +113,31 @@ public def programs : List Fixture := [
     "  setvbuf(stdin, NULL, _IONBF, 0);\n"] },
   { note with name := "Note-with-helpers", uses := [], edits := [.before "Note/Outside.c" "  if (close(file) != 0 "
     "  if (size == 0 && system(\"timeout 0.3 yes > /dev/null; sleep 60 &\") != 0) return fail(\"cannot help\");\n"] },
+  { note with name := "Note-that-ignores-a-kill", edits := [.before "Note/Outside.c" "#include <stdio.h>\n"
+    "#include <signal.h>\n", .before "Note/Outside.c" "  char *line = NULL;\n" "  signal(SIGTERM, SIG_IGN);\n"] },
+  { note with name := "Note-that-tidies-up", edits := [
+    .before "Note/Outside.c" "#include <unistd.h>\n" "#include <sys/stat.h>\n",
+    .replace "Note.lean" "  samples _ := ["
+      "  leaves _ _ _ := [\"one file less: notes\"]\n  samples _ := [([], {}), "] ++ handling "struct stat notes;
+  if (stat(\"notes\", &notes) == 0 && notes.st_size == 0) unlink(\"notes\");
+  signal(number, SIG_DFL);
+  raise(number);" },
+  { note with name := "Note-that-fails-when-told-to-stop", edits := handling "_exit(1);" },
+  { note with name := "Note-by-a-helper", uses := [answers, waitsForMore], edits := [
+    .before "Note/Outside.c" "#include <stdio.h>\n" "#include <signal.h>\n",
+    .cut "Note/Outside.c" "lean_obj_res note_append(b_lean_obj_arg text) {" "static volatile sig_atomic_t ended;
+
+static void hear(int number) { ended = number; }
+
+lean_obj_res note_append(b_lean_obj_arg text) {
+  ended = 0;
+  signal(SIGCHLD, hear);
+  FILE *helper = popen(\"exec 2> /dev/null; sleep 0.05; cat >> notes\", \"w\");
+  size_t size = lean_sarray_size(text), written = fwrite(lean_sarray_cptr(text), 1, size, helper);
+  int status = pclose(helper);
+  while (!ended) usleep(1000);
+  if (status != 0 || written != size) return fail(\"cannot append to the notes\");
+  return lean_io_result_mk_ok(lean_box(0));" (last := "\n}")] },
   coverage, { coverage with name := "coverage-without-modules", edits := coverage.edits ++ ["Coverage.lean",
     "Coverage/Outside.lean", "Coverage/Challenge.lean", "Coverage/Solution.lean", "Coverage/Solution/Helpers.lean",
     "succ/Succ.lean"].flatMap fun file => [.replace file "module\n\n" "", .replace file "public " ""] }]
@@ -122,9 +168,10 @@ public def untracedRun (root : System.FilePath) : IO Unit := do
   let ptrace := if System.Platform.target.startsWith "x86_64" then 101 else 117
   IO.FS.writeBinFile (dir / "filter")
     ⟨#[32, 0, 0, 0, 0, 0, 0, 0, 21, 0, 0, 1, ptrace, 0, 0, 0, 6, 0, 0, 0, 1, 0, 5, 0, 6, 0, 0, 0, 0, 0, 255, 127]⟩
-  let ran ← runIn dir "lake" #["lint"]
-    (setup := "exec bwrap --dev-bind / / --seccomp 9 \"$0\" \"$@\" 9< filter; ")
-  unless ran.exitCode == 1 && ran.stdout.contains "this machine does not let `lake lint` trace it" do
-    throw (.userError s!"{dir} is not refused:\n{ran.stdout}{ran.stderr}")
+  for (setup, says) in [("--seccomp 9 \"$0\" \"$@\" 9< filter; ", "trace it"),
+      ("--unshare-user --disable-userns \"$0\" \"$@\"; ", "run a program apart: ")] do
+    let ran ← runIn dir "lake" #["lint"] (setup := s!"exec bwrap --dev-bind / / {setup}")
+    unless ran.exitCode == 1 && (ran.stdout ++ ran.stderr).contains s!"this machine does not let `lake lint` {says}" do
+      throw (.userError s!"{dir} is not refused:\n{ran.stdout}{ran.stderr}")
 
 end SoftwareChallengeTests

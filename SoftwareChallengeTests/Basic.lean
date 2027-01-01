@@ -157,6 +157,13 @@ def lastingly (proof : String) : List Edit := [.replace solution "Keeps" "Always
   steps [empties, Shell.says, Shell.readBinFile, Shell.stderr] <;> simp_all
   all_goals {proof}\n"]
 
+def orNothing : Edit := .cut vocabulary "| none => " "| none => code == 0 && after == before" (last := "\n    | _ =>")
+
+def handling (does : String) : List Edit := [
+  .before "Note/Outside.c" "#include <stdio.h>\n" "#include <signal.h>\n",
+  .before "Note/Outside.c" "lean_obj_res note_hear" s!"static void leave(int number) \{\n  {does}\n}\n\n",
+  .after "Note/Outside.c" "lean_obj_res note_hear(void) {\n" "  signal(SIGTERM, leave);\n"]
+
 def drains : Use := {}
 
 def finds : Use := { args := ["none"], files := [], right := { code := 1, errors := "drain: cannot drain none\n" } }
@@ -170,6 +177,11 @@ def full : String := "exec > /dev/full; trap '' XFSZ; ulimit -f 0; "
 
 def drainsFull : Use := { drains with
   setup := full, right := { code := 1, files := drains.files, errors := "drain: cannot drain log\n" } }
+
+def unreadable : List (String × String) := [("log", "unreadable"), ("other", "kept")]
+
+def drainsUnreadable : Use := { drainsFull with
+  setup := "chmod a-r log; ", right := { drainsFull.right with files := unreadable } }
 
 def drainsLong : Use := { args := ["name.long"], files := [("name.long", "text\n")]
                           right := { output := "text\n", files := [("name.long", "")] } }

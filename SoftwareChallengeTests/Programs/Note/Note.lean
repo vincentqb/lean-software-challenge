@@ -18,8 +18,8 @@ def noted (before : Shell) (kept said : ByteArray) : Shell :=
       Shell.anySplit before.input fun kept rest => Shell.anySplit kept fun said held =>
         after == noted before kept said && (code == killed || held.isEmpty &&
           (code == waiting && !rest.data.contains 10 || code == 0 && rest.isEmpty))
+  fails _ before code after := code == 1 && Shell.anySplit after.output fun old said => old == before.output &&
+    Shell.anySplit (after.files.getD "notes" .empty) fun held _ => held == before.files.getD "notes" .empty ++ said
   samples _ := [([], Shell.busy),
     ([], { input := "one\n\ntwo\n".toUTF8, files := .ofList [("notes", "old\n".toUTF8)] }),
     ([], { folders := .ofList ["notes"] })]
-  fails _ before code after := code == 1 && Shell.anySplit after.output fun old said => old == before.output &&
-    Shell.anySplit (after.files.getD "notes" .empty) fun held _ => held == before.files.getD "notes" .empty ++ said

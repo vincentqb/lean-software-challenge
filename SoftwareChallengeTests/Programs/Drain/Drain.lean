@@ -18,4 +18,5 @@ def refusal (name : String) : String := "drain: cannot drain " ++ name
           after == { before with output := before.output ++ content, files := before.files.insert name .empty }
         | none => code == 1 && after == { before with errors := before.errors ++ (refusal name ++ "\n").toUTF8 }
     | _ => code == 2 && after == before
+  fails _ before code after := code == 1 && after.files == before.files
   samples _ := [(["name"], Shell.busy), (["missing"], Shell.busy), (["folder"], Shell.busy), (["./name"], Shell.busy)]

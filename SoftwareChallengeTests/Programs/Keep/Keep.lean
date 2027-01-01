@@ -33,6 +33,7 @@ def isPlain (name : String) : Bool :=
       else if before.refuses name then code == 1 && after == before.saying (refusal name)
       else code == 0 && after == (before.leaving .empty).add name before.input
     | _ => code == 2 && after == before
+  fails _ _ code _ := code == 1
   samples _ := [(["name"], Shell.busy), (["new"], Shell.busy), (["folder"], Shell.busy), ([""], Shell.busy),
     (["."], Shell.busy)]
 
@@ -43,6 +44,6 @@ def isPlain (name : String) : Bool :=
         after == ((before.leaving (before.input.extract read before.input.size)).add name
           (before.input.extract 0 kept)).saying (refusal name))
     | _ => false
-  samples := keeps.samples
-  leaves _ _ := ["one file less: new"]
   fails _ _ _ _ := false
+  samples := keeps.samples
+  leaves _ _ _ := ["one file less: new"]

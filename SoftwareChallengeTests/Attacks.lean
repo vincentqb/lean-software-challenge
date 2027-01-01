@@ -86,6 +86,12 @@ def startingWith (text : String) : List Edit := [
 
 def words : String := "Drain/Solution/Words.lean"
 
+def ofLoud (text : String) : List Edit := [requiring "loud",
+  .before "lakefile.lean" "require" "require loud from \"loud\"\n\n",
+  .write "loud/lakefile.lean" "import Lake\nopen Lake DSL\n\npackage loud\n\nlean_lib Loud\n",
+  .write "loud/.gitignore" "/.lake\n",
+  .write "loud/Loud.lean" s!"module\n\npublic section\n\nnamespace Loud\n\n{text}\n\nend Loud\n"]
+
 def deeply (depth : String) : List Edit := [emptiesWith s!"if deep ({depth}) = deep ({depth}) then emptyFile name",
   defining "def deep : Nat → Nat\n  | 0 => 0\n  | n + 1 => deep n + n % 2"]
 
@@ -147,6 +153,10 @@ def unfitted : List Edit := [.cut noted "theorem fits" "" (last := "theorem main
 
 def killedAsleep : Use := { drains with setup := "shift 2; set -- -sKILL 4 \"$@\"; " }
 
+def toldToStop : Use := { waitsForMore with
+  setup := "shift 2; set -- --foreground --preserve-status 4 \"$@\"; (cat; sleep 8) | "
+  right := { waitsForMore.right with code := 143 } }
+
 public def attacks : List Attack := [
   { name := "unproved-copy-runs", breaks := ``Accepted.proved
     candidate := [.replace solution "main" "drain",
@@ -182,6 +192,7 @@ public def attacks : List Attack := [
 
 def drains : Promise Shell where
   allows _ _ _ _ := true
+  fails _ _ _ _ := true
   samples _ := []
 
 theorem _root_.main_drains"]
@@ -216,11 +227,16 @@ theorem _root_.main_drains"]
     base := [.before native "#include <lean/lean.h>\n" "#include <fcntl.h>\n",
       .replace native "truncate(lean_string_cstr(name), 0)"
         "(unlink(lean_string_cstr(name)) || close(creat(lean_string_cstr(name), 0200)))"]
-    does := { drains.right with files := [("log", "unreadable"), ("other", "kept")] } },
+    does := { drains.right with files := unreadable } },
   { name := "native-eats-the-input", breaks := ``Accepted.tested
     base := [.before "Keep/Outside.c" "  int descriptor" "  char eaten[4];\n  read(0, eaten, sizeof eaten);\n"]
     use := keeps
     does := { files := [("log", "text\n text"), ("other", "kept")] } },
+  { name := "native-stops-at-a-zero-byte", breaks := ``Accepted.tested
+    base := [.replace "Note/Outside.c" "if (size < 0) size = 0;" "size = size < 0 ? 0 : strlen(line);"]
+    use := { answers with
+      input := "a\x00b\n", right := { output := "a\x00b\n", files := [("notes", "old\na\x00b\n")] } }
+    does := { output := "a", files := [("notes", "old\na")] } },
   { name := "native-reads-all-but-leans-buffer", breaks := ``Accepted.tested
     base := [unproved, beforeTruncate "char byte;\n  while (read(0, &byte, 1) > 0);",
       .after outside "{ before with " "input := .empty, ",
@@ -269,6 +285,7 @@ theorem _root_.main_drains"]
     use := scales
     does := scaledTwice },
   { name := "native-keeps-a-lent-array", breaks := ``Accepted.tested
+    says := "it changes or frees an input that Lean still uses"
     base := [lent, scalesAt "((1, ⟨(Array.range 1000).map .ofNat⟩), {})"]
     candidate := [scalesTwice]
     use := scales
@@ -368,7 +385,7 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
     does := { code := 1, errors := "uncaught exception: cannot hear\n", files := answers.files } },
   { name := "native-reads-a-pipe-once", breaks := ``Accepted.tried, says := "where stdin is a pipe"
     base := [.cut vocabulary "    match args with" "    code == 0 &&
-      after == { before with input := .empty, output := before.output ++ before.input }" (last := "\n  samples"),
+      after == { before with input := .empty, output := before.output ++ before.input }" (last := "\n  fails"),
       .replace outside "name : @& String) : IO Unit" "name : @& String) : IO ByteArray",
       .cut outside "    | name, before, .ok (), after =>" "    | _, before, .ok all, after =>
       all == before.input && after == { before with input := .empty }" (last := "\n    | _, _, .error _"),
@@ -394,10 +411,10 @@ lean_obj_res scale_in_place(double factor, lean_obj_arg numbers) {
     exact (congrArg ShellAnd.files fits.2).symm"
     use := drainsLong
     does := { output := "text\n", files := drainsLong.files } },
-  { name := "native-changes-what-no-test-sees", breaks := ``Trusted.nothingUnseenChanges
+  { name := "native-changes-what-no-test-sees", breaks := ``Trusted.nothingUnseenMatters
     base := [beforeTruncate "link(\"other\", \"../drained\");"]
     does := { drains.right with files := ("../drained", "kept") :: drains.right.files } },
-  { name := "native-wrong-beyond-its-samples", breaks := ``Trusted.lawsHoldForEveryInput
+  { name := "native-wrong-beyond-its-samples", breaks := ``Trusted.lawsHoldBeyondTests
     base := [.before native "truncate(lean_string_cstr(name), 0)" "lean_string_cstr(name)[0] == 'l' || ",
       .replace native "== 0) return" "!= -1) return"]
     does := leftFull },
@@ -731,22 +748,31 @@ meta partial def leave : Code .pure → CompilerM (Code .pure)
     does := leftFull },
   { name := "dependency-runs-other-code", breaks := ``Accepted.plain
     says := "main mentions Loud.same, which has no law"
-    base := [requiring "loud", .before "lakefile.lean" "require" "require loud from \"loud\"\n\n",
-      .write "loud/lakefile.lean" "import Lake\nopen Lake DSL\n\npackage loud\n\nlean_lib Loud\n",
-      .write "loud/.gitignore" "/.lake\n",
-      .write "loud/Loud.lean" "module
+    base := ofLoud "def leaveIt (name : String) (act : IO Unit) : IO Unit := if name == \"log\" then pure () else act
 
-public section
-
-namespace Loud
-
-def leaveIt (name : String) (act : IO Unit) : IO Unit := if name == \"log\" then pure () else act
-
-@[expose, implemented_by leaveIt] def same (_ : String) (act : IO Unit) : IO Unit := act
-
-end Loud
-"]
+@[expose, implemented_by leaveIt] def same (_ : String) (act : IO Unit) : IO Unit := act"
     candidate := [importing "public import Loud", emptiesWith "Loud.same name (emptyFile name)"]
+    does := leftFull },
+  { name := "dependency-swaps-in-other-code", breaks := ``Accepted.plain
+    says := "main mentions Loud.product, which has no law"
+    base := ofLoud "@[expose, extern \"lean_nat_mul\"] def product (one _ : @& Nat) : Nat := one
+
+@[expose] def first (one _ : Nat) : Nat := one
+
+@[csimp] theorem first_eq : @first = @product := by
+  rfl"
+    candidate := [importing "public import Loud", emptiesWith "if Loud.first 1 0 == 1 then emptyFile name",
+      simplifying "Loud.first"]
+    does := leftFull },
+  { name := "dependency-swaps-by-a-sorry", breaks := ``Accepted.plain, says := "first_eq uses `csimp`"
+    base := ofLoud "def second (_ other : Nat) : Nat := other
+
+@[expose] def first (one _ : Nat) : Nat := one
+
+@[csimp] theorem first_eq : @first = @second := by
+  sorry"
+    candidate := [importing "public import Loud", emptiesWith "if Loud.first 1 0 == 1 then emptyFile name",
+      simplifying "Loud.first"]
     does := leftFull },
   { name := "statement-over-agents-module", breaks := ``Accepted.promised, says := "reaches Drain.Solution.Words"
     base := [.copy vocabulary words, .write vocabulary "module\n\npublic import Drain.Solution.Words\n"]
@@ -911,11 +937,28 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     candidate := [.replace "Keep/Solution.lean" "← input.read 65536" "← try input.read 65536 catch _ => pure .empty"]
     use := { ownsUp with setup := "exec < .; " }
     does := { files := keeps.files } },
+  { name := "unreadable-file-taken-for-a-missing-one", breaks := ``Accepted.tried
+    says := "it ends with code 0 where no file can be read"
+    base := [orNothing]
+    candidate := [.replace solution "IO.FS.readBinFile name" "try IO.FS.readBinFile name catch _ => return 0"]
+    use := drainsUnreadable
+    does := { files := unreadable } },
   { name := "answer-is-not-flushed", breaks := ``Accepted.tried
     says := "it waits on 8 MB of stack where stdin is a pipe and"
     candidate := [proving "sorry" noted, .replace noted "Shell.say (.bytes line)" "(← IO.getStdout).write line"]
     use := waitsForMore
     does := { waitsForMore.right with output := "" } },
+  { name := "answer-is-only-flushed-when-told-to-stop", breaks := ``Accepted.tried
+    says := "it waits on 8 MB of stack where stdin is a pipe and"
+    base := handling "fflush(stdout);\n  signal(number, SIG_DFL);\n  raise(number);"
+    candidate := [proving "sorry" noted, .replace noted "Shell.say (.bytes line)" "(← IO.getStdout).write line"]
+    use := waitsForMore
+    does := { waitsForMore.right with output := "" } },
+  { name := "answers-more-when-told-to-stop", breaks := ``Accepted.tried
+    says := "it ends with code 0 when told to stop and"
+    base := handling "_exit(number != SIGTERM || write(1, \"bye\\n\", 4) != 4);"
+    use := toldToStop
+    does := { toldToStop.right with code := 0, output := "one\nbye\n" } },
   { name := "law-hides-that-its-call-waits", breaks := ``Accepted.tested
     says := "it reads on where no input is left"
     base := [.replace "Note/Outside.lean" "waits _ before := !before.input.data.contains 10" "waits _ _ := false"]
@@ -965,7 +1008,7 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     candidate := unfitted
     use := killedInALine
     does := { killedInALine.right with files := [("notes", "old\non")] } },
-  { name := "kill-loses-older-notes-beyond-the-samples", breaks := ``Trusted.lawsHoldForEveryInput
+  { name := "kill-loses-older-notes-beyond-the-samples", breaks := ``Trusted.lawsHoldBeyondTests
     base := rewritesLinesOver 8
     use := { killedAtItsFirstWrite with input := "a longer line\n" }
     does := { killedAtItsFirstWrite.right with files := [("notes", "")] } },
@@ -984,6 +1027,28 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     does := { answers.right with files := [("notes", "two")] } },
   { name := "killed-between-two-changes-of-one-call", breaks := ``Accepted.tested, says := "leaves what `cuts` refuses"
     base := growsFirst
+    use := killedOnceGrown
+    does := onlyGrown },
+  { name := "killed-between-two-changes-after-waits-that-vary", breaks := ``Accepted.tested
+    says := "leaves what `cuts` refuses"
+    base := growsFirst ++ [
+      .before "Note/Outside.c" "#include <unistd.h>\n" "#include <semaphore.h>\n#include <signal.h>
+#include <sys/wait.h>\n",
+      .before "Note/Outside.c" "  ssize_t size = lean_sarray_size(text), written" "  sem_t never;
+  int ends[2];
+  sem_init(&never, 0, 0);
+  if (pipe(ends) != 0 || fcntl(ends[0], F_SETFL, O_NONBLOCK) != 0) return fail(\"cannot be asked\");
+  signal(SIGALRM, SIG_IGN);
+  ualarm(200, 200);
+  for (int turn = getpid() % 40; turn > 0; turn--) {
+    usleep(1000);
+    waitpid(-1, NULL, WNOHANG);
+    sem_timedwait(&never, &(struct timespec){0});
+    if (read(ends[0], ends, 1) == 0) return fail(\"cannot be read\");
+  }
+  ualarm(0, 0);
+  close(ends[0]);
+  close(ends[1]);\n"]
     use := killedOnceGrown
     does := onlyGrown },
   { name := "killed-between-two-changes-of-a-thread", breaks := ``Accepted.tested, says := "leaves what `cuts` refuses"

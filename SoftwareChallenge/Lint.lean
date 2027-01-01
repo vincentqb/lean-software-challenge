@@ -67,7 +67,8 @@ def isLeans (env : Environment) (name : Name) : Bool := [`Init, `Std, `Lean].con
 def isOutside (info : ConstantInfo) : Bool := info.type.isAppOf ``Outside
 
 def partsOf (env : Environment) (name : Name) : List Expr :=
-  match env.find? name with
+  let swap := ((Compiler.CSimp.ext.getState env).map.find? name).map (mkConst ·.toDeclName)
+  swap.toList ++ match env.find? name with
   | some info@(.defnInfo { value, .. }) => if isOutside info then [] else [value]
   | some (.opaqueInfo { value, .. }) => value :: ((env.find? (name.str "_unsafe_rec")).bind (·.value?)).toList
   | some (.inductInfo { ctors, .. }) => (ctors.filterMap env.find?).map (·.type)
@@ -160,7 +161,8 @@ def swapOf (plan : Plan) (info : ConstantInfo) : CoreM (Option String) := do
 
 def judgeCode (plan : Plan) (stated : List ConstantInfo) : CoreM Unit := do
   let env ← getEnv
-  for info in plan.declared env do
+  let swaps := (Compiler.CSimp.ext.getState env).thmNames.toList.filter (!isLeans env ·)
+  for info in plan.declared env ++ swaps.filterMap env.find? do
     let module := moduleOf env info.name
     let name := (← writtenAs info.name).1.eraseMacroScopes
     if let some swap ← swapOf plan info then
@@ -259,15 +261,11 @@ def isDone (plan : Plan) (challenge : Environment) (target : ConstantInfo) : Met
   let found := env.find? name
   unless found.any fun info => keywordOf env info == keyword && info.type == target.type do
     let shown := fun (type : Expr) => return s!"`{(← ppExpr type).pretty 10000}`"
-    let only := fun (one other : Expr) => (one.getUsedConstants.filter (!other.getUsedConstants.contains ·)).toList
+    let here ← found.mapM fun info => return s!"the {keywordOf env info} {← shown info.type}"
     withEnv challenge do
-      let stated ← shown target.type
-      let here ← found.mapM fun info => do
-        let text ← withEnv env (shown info.type)
-        return s!"the {keywordOf env info} {text}" ++ if text != stated || info.type == target.type then "" else
-          s!" with other implicit arguments, over {only info.type target.type} in place of {only target.type info.type}"
       plan.report ``Accepted.proved name s!"{name} is {here.getD "undeclared"} in {plan.solution}"
-        s!"Declare {keyword} {name} : {stated}, public, with the imports, `open`s and options of {plan.challenge}"
+        s!"Declare {keyword} {name} : {← shown target.type}, public, with the imports, `open`s and options of \
+          {plan.challenge}"
     return false
   if let some extra := (← axiomsOf name)[0]? then
     plan.report ``Accepted.proved name s!"{name} uses {privateToUserName extra}" s!"Use only {standardAxioms.toList}"
@@ -282,7 +280,7 @@ def tryMain (plan : Plan) (headline : ConstantInfo) : MetaM Unit := do
     logInfo s!"  {what} is tried once main is written"
     return
   judgeSamples plan ``Accepted.tried headline.name what (← plan.runInChild plan.solution headline.name 0)
-    "Correct main, or have the owner correct the promise, its `leaves`, a sample, a law or the C"
+    "Correct main, or have the owner correct the promise, its `fails` or `leaves`, a sample, a law or the C"
 
 def judgeSolution (plan : Plan) (challenge : Challenge) : MetaM Nat := do
   let env ← getEnv
@@ -309,6 +307,9 @@ public def _root_.main (args : List String) : IO UInt32 := do
   if let [library, program, module, name, index] := args then
     runAsChild library program module.toName name.toName index.toNat!
     return 0
+  let apart ← IO.Process.output { cmd := "unshare", args := Outside.alone "true" [] }
+  unless apart.exitCode == 0 do
+    throw (.userError s!"this machine does not let `lake lint` run a program apart: {apart.stderr}")
   let dir := args.headD ""
   let plan : Plan ← readJson s!"{dir}/plan.json"
   let (challenge, said) ← inModule plan.challenge (judgeChallenge plan)

@@ -41,7 +41,7 @@ structure Package.Accepted (package : Package Seen) : Prop where
   tried : Outside.Passes (package.outside.trials package.promise package.lasting package.program)
 
 structure Package.Trusted (package : Package Seen) (real : Run Seen) : Prop where
-  lawsHoldForEveryInput : package.Accepted → if package.lasting then package.outside.stoppable.Holds real.see else
+  lawsHoldBeyondTests : package.Accepted → if package.lasting then package.outside.stoppable.Holds real.see else
     package.outside.Holds fun world => (real.see world).map (·.1)
   programEnds : package.lasting = false → real.ended ≠ none
   nothingPanics : real.panicked = false
@@ -50,7 +50,7 @@ structure Package.Trusted (package : Package Seen) (real : Run Seen) : Prop wher
   powerStaysOn : real.poweredOff = false
   outputIsRead : real.unread = false
   streamsAreNotFilesHere : real.entangled = false
-  nothingUnseenChanges : real.unseen = false
+  nothingUnseenMatters : real.unseen = false
   compilerIsRight : package.Accepted → real.panicked = false → real.overflowed = false → real.disturbed = false →
     real.poweredOff = false → real.unread = false → real.entangled = false → real.unseen = false → ∃ world waits kill,
       real.see world = some (real.before, .after waits kill) ∧

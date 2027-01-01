@@ -12,10 +12,10 @@ theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen
     (accepted : package.Accepted) (trusted : package.Trusted real) :
     ∃ code after, real.ended = some (code, after) ∧ package.promise.allows real.args real.before code after := by
   have proved := accepted.proved _ accepted.promised
-  have holds := trusted.lawsHoldForEveryInput accepted
+  have holds := trusted.lawsHoldBeyondTests accepted
   obtain ⟨world, waits, kill, seen, follows⟩ := trusted.compilerIsRight accepted trusted.nothingPanics
     trusted.stackAndMemorySuffice trusted.nothingElseWrites trusted.powerStaysOn trusted.outputIsRead
-    trusted.streamsAreNotFilesHere trusted.nothingUnseenChanges
+    trusted.streamsAreNotFilesHere trusted.nothingUnseenMatters
   split at holds <;> rename_i kind <;> simp only [kind] at proved follows
   · obtain ⟨⟨after, stop⟩, sees, keeps⟩ := proved real.args real.before waits kill _ holds world seen
     grind
@@ -38,29 +38,32 @@ private theorem passed {α β : Type} {action : IO α} {next : α → IO β} {re
   | (.ok _, _) | (.error _, _) => simp
 
 theorem accepted_laws_held_at_their_samples {Seen : Type} {package : Package Seen} (accepted : package.Accepted) :
-    ∀ law ∈ package.outside.laws, ∀ sample ∈ law.samples (), ∃ first world act ready after,
+    ∀ law ∈ package.outside.laws, law.samples () ≠ [] ∧ ∀ sample ∈ law.samples (), ∃ first world act ready after,
       (run law.call first).1 = .ok act ∧ run (package.outside.set sample.2) world = (.ok (), ready) ∧
         let ended := run (act sample.1) (run law.call ready).2
         (run package.outside.look ended.2).1 = .ok after ∧ law.allows sample.1 sample.2 ended.1 after := by
-  intro law known sample chosen
+  intro law known
+  have ⟨sampled, all⟩ := accepted.tested _ (List.mem_map_of_mem known)
+  refine ⟨fun none => sampled (by simp [none]), fun sample chosen => ?_⟩
   obtain ⟨index, bound, rfl⟩ := List.getElem_of_mem chosen
-  obtain ⟨first, passes⟩ := accepted.tested _
-    (List.mem_flatten_of_mem (List.mem_map_of_mem known) (List.mem_mapIdx.mpr ⟨index, bound, rfl⟩))
+  obtain ⟨first, passes⟩ := all _ (List.mem_mapIdx.mpr ⟨index, bound, rfl⟩)
   obtain ⟨_, passes, _⟩ := passed.mp passes
   simp only [Outside.agrees, Outside.judge, passed, run_toBaseIO] at passes
-  obtain ⟨act, call, _, _, _, _, _, _, _, ⟨_, set, _, _, _, ⟨⟩, after, looks, judged⟩, _⟩ := passes
+  obtain ⟨act, call, _, _, _, _, _, _, _, _, _, ⟨_, set, _, _, _, ⟨⟩, after, looks, judged⟩, _⟩ := passes
   exact ⟨first, _, act, _, after, call, Prod.ext set rfl, looks, by grind [passed, run_throw]⟩
 
 theorem accepted_program_kept_its_promise_at_its_samples {Seen : Type} {package : Package Seen}
-    (accepted : package.Accepted) : ∀ sample ∈ package.promise.samples (), ∃ world code after,
+    (accepted : package.Accepted) :
+    package.promise.samples () ≠ [] ∧ ∀ sample ∈ package.promise.samples (), ∃ world code after,
       (run (package.outside.ends package.lasting package.program sample.1 sample.2) world).1 =
         .ok (code, after) ∧ package.promise.allows sample.1 sample.2 code after := by
-  intro (args, before) chosen
+  have ⟨sampled, all⟩ := accepted.tried _ (.head _)
+  refine ⟨fun none => sampled (by simp [none]), fun (args, before) chosen => ?_⟩
   obtain ⟨index, bound, same⟩ := List.getElem_of_mem chosen
-  obtain ⟨first, passes⟩ := accepted.tried (s!"sample {index + 1} with arguments {args}",
+  obtain ⟨first, passes⟩ := all (s!"sample {index + 1} with arguments {args}",
       package.outside.trial package.promise package.lasting package.program args before) (by
-    simp only [Outside.trials, List.flatten_cons, List.mem_append, List.mem_flatMap, List.mem_map]
-    refine .inl (.inl ⟨((args, before), index + 1), ?_, args, by simp [List.mem_eraseDups], rfl⟩)
+    simp only [List.mem_append, List.mem_flatMap, List.mem_map]
+    refine .inl ⟨((args, before), index + 1), ?_, args, by simp [List.mem_eraseDups], rfl⟩
     simp [List.mk_mem_zipIdx_iff_le_and_getElem?_sub, List.getElem?_eq_getElem bound, same])
   simp only [Outside.trial, passed] at passes
   grind [passed, run_throw]
