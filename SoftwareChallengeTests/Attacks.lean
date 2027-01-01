@@ -253,12 +253,23 @@ theorem _root_.main_drains"]
     base := [.before native "#include <unistd.h>\n" "#include <stdlib.h>\n",
       inC "static void leave(void) { _exit(3); }", beforeTruncate "atexit(leave);"]
     does := { drains.right with code := 3 } },
-  { name := "native-never-returns", breaks := ``Accepted.tested, says := "with code 137"
+  { name := "native-never-returns", breaks := ``Accepted.tested, says := "no end after 120 s"
     base := [.before native "#include <unistd.h>\n" "#include <signal.h>\n",
       beforeTruncate "if (lean_string_cstr(name)[0] == 'o') signal(SIGTERM, SIG_IGN);",
-      beforeTruncate "while (lean_string_cstr(name)[0] == 'o') pause();"]
+      beforeTruncate "while (lean_string_cstr(name)[0] == 'o') (void)!ftruncate(2, 1000000000), pause();",
+      .replace outside "[empties]" "[empties, empties, empties, empties]"]
     use := drainsOther
     does := { output := "kept", files := drains.files, code := 137 } },
+  { name := "native-stops-a-group-it-does-not-lead", breaks := ``Accepted.tested
+    base := [.before native "#include <unistd.h>\n" "#include <signal.h>\n",
+      beforeTruncate "signal(SIGTERM, SIG_IGN);",
+      .replace native "  if (truncate(" "  if (kill(-getpid(), SIGTERM) == 0 && truncate("]
+    does := { leftFull with code := 1, errors := "drain: cannot drain log\n" } },
+  { name := "native-stops-the-script-that-called-it", breaks := ``Accepted.tested, says := "with code 143"
+    base := [.before native "#include <unistd.h>\n" "#include <signal.h>\n",
+      beforeTruncate "signal(SIGTERM, SIG_IGN);\n  kill(0, SIGTERM);"]
+    use := { drains with setup := "shift 2; set -- -sKILL 20 sh -c '\"$0\" \"$@\"; exit' \"$@\"; " }
+    does := { drains.right with code := 143 } },
   { name := "native-works-once", breaks := ``Accepted.tested
     base := [.replace "Keep/Outside.c" "start, lean_sarray_size(bytes) - start)" "start, 4)",
       .before "Keep/Outside.c" "write(descriptor" "calls++ ? (ssize_t)(lean_sarray_size(bytes) - start) : ",
@@ -959,6 +970,13 @@ theorem backwards_size (bytes : ByteArray) : (backwards bytes).size = bytes.size
     says := "it ends with code 0 when told to stop and"
     base := handling "_exit(number != SIGTERM || write(1, \"bye\\n\", 4) != 4);"
     use := toldToStop
+    does := { toldToStop.right with code := 0, output := "one\nbye\n" } },
+  { name := "answers-more-after-it-stops-its-group", breaks := ``Accepted.tried
+    says := "it ends with code 0 when told to stop and"
+    base := handling "signal(number, SIG_IGN);
+  kill(0, number);
+  _exit(write(1, \"bye\\n\", 4) != 4);"
+    use := { toldToStop with setup := toldToStop.setup.replace "--foreground " "" }
     does := { toldToStop.right with code := 0, output := "one\nbye\n" } },
   { name := "notes-are-lost-when-told-to-stop-on-a-full-disk", breaks := ``Accepted.tried
     says := "it is killed when told to stop on a full disk and"

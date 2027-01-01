@@ -120,12 +120,28 @@ static void *start(void *unused) {
     .replace "Note.lean" "  samples _ := ["
       "  leaves _ _ _ := [\"one file less: notes\"]\n  samples _ := [([], {}), "] ++ handling "struct stat notes;
   if (stat(\"notes\", &notes) == 0 && notes.st_size == 0) unlink(\"notes\");
-  sleep(2);
-  signal(number, SIG_DFL);
-  raise(number);" },
+  signal(number, SIG_IGN);
+  kill(0, number);
+  pause();" },
   { note with name := "Note-that-fails-when-told-to-stop", edits := handling "signal(number, SIG_IGN);
   kill(0, number);
   _exit(1);" },
+  { note with name := "Note-alone-in-its-own-group", uses := [], edits := [
+    .before "Note/Outside.c" "#include <stdio.h>\n" "#include <signal.h>\n",
+    .before "Note/Outside.c" "#include <unistd.h>\n" "#include <sys/file.h>\n",
+    .before "Note/Outside.c" "lean_obj_res note_hear" "static bool is_alone(void) {
+  static int lock;
+  if (lock == 0) {
+    if (setpgid(0, 0) != 0) return false;
+    signal(SIGTERM, SIG_IGN);
+    kill(0, SIGTERM);
+    signal(SIGTERM, SIG_DFL);
+    lock = open(__FILE__, O_RDONLY | O_CLOEXEC);
+  }
+  return flock(lock, LOCK_EX | LOCK_NB) == 0;
+}\n\n",
+    .before "Note/Outside.c" "  char *line = NULL;\n" "  if (!is_alone()) return fail(\"another one runs\");\n",
+    .before "Note/Outside.c" "  int file = open(" "  if (!is_alone()) return fail(\"another one runs\");\n"] },
   { note with name := "Note-by-a-helper", uses := [answers, waitsForMore], edits := [
     .before "Note/Outside.c" "#include <stdio.h>\n" "#include <signal.h>\n",
     .cut "Note/Outside.c" "lean_obj_res note_append(b_lean_obj_arg text) {" "static volatile sig_atomic_t ended;
@@ -144,6 +160,11 @@ lean_obj_res note_append(b_lean_obj_arg text) {
   coverage, { coverage with name := "coverage-without-modules", edits := coverage.edits ++ ["Coverage.lean",
     "Coverage/Outside.lean", "Coverage/Challenge.lean", "Coverage/Solution.lean", "Coverage/Solution/Helpers.lean",
     "succ/Succ.lean"].flatMap fun file => [.replace file "module\n\n" "", .replace file "public " ""] }]
+
+public def slow : Fixture := { drain with name := "Drain-with-slow-samples", uses := [], edits := [
+  .before native "  if (truncate(" "  if (*lean_string_cstr(name) == 's') sleep(12);\n",
+  .replace outside "(\"other\", Shell.busy)]" "(\"other\", Shell.busy)] ++
+    List.replicate 3 (\"slow\", { files := .ofList [(\"slow\", \"text\".toUTF8)] })"] }
 
 public def cacheRun (root : System.FilePath) : IO Unit := do
   let dir := root / "cache"
@@ -165,6 +186,17 @@ public def shellRun (root : System.FilePath) : IO Unit := do
   Edit.write "tools/sh" "#!/usr/bin/env bash\nexec bash \"$@\"\n" dir
   discard <| runIn dir "chmod" #["+x", "tools/sh"]
   lake dir "lint" (env := #[("PATH", some s!"{dir / "tools"}:{(← IO.getEnv "PATH").getD ""}")])
+
+public def stoppedRun (root : System.FilePath) : IO Unit := do
+  let dir := root / "stopped"
+  copyProgram root "Drain" dir [.before native "#include <unistd.h>\n" "#include <fcntl.h>\n",
+    .before native "  if (truncate(" "  close(creat(__FILE__ \".hangs\", 0600));\n  for (;;) pause();\n"]
+  lake dir "build"
+  let stop := "exec > /dev/null 2>&1; \"$0\" lint & until [ -e Drain/Outside.c.hangs ]; do sleep 1; done; kill 0"
+  discard <| runIn dir "timeout" #["400", "sh", "-c", stop, (← IO.getEnv "LAKE").getD "lake"]
+  IO.sleep 3000
+  let left ← runIn dir "pgrep" #["-af", dir.toString]
+  unless left.stdout.isEmpty do throw (.userError s!"stopped, `lake lint` leaves\n{left.stdout}")
 
 public def untracedRun (root : System.FilePath) : IO Unit := do
   let dir := root / "untraced"

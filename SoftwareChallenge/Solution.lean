@@ -57,13 +57,14 @@ theorem accepted_program_kept_its_promise_at_its_samples {Seen : Type} {package 
     package.promise.samples () ≠ [] ∧ ∀ sample ∈ package.promise.samples (), ∃ world code after,
       (run (package.outside.ends package.lasting package.program sample.1 sample.2) world).1 =
         .ok (code, after) ∧ package.promise.allows sample.1 sample.2 code after := by
-  have ⟨sampled, _⟩ := accepted.tried _ (.head _)
+  have ⟨sampled, all⟩ := accepted.tried _ (.head _)
   refine ⟨fun none => sampled (by simp [none]), fun (args, before) chosen => ?_⟩
   obtain ⟨index, bound, same⟩ := List.getElem_of_mem chosen
-  have numbered : ((args, before), index + 1) ∈ (package.promise.samples ()).zipIdx 1 := by
-    simp [List.mk_mem_zipIdx_iff_le_and_getElem?_sub, List.getElem?_eq_getElem bound, same]
-  have ⟨_, all⟩ := accepted.tried _ (.tail _ (List.mem_map_of_mem numbered))
-  obtain ⟨first, passes⟩ := all _ (List.mem_map_of_mem (a := args) (by simp [List.mem_eraseDups]))
+  obtain ⟨first, passes⟩ := all (s!"sample {index + 1} with arguments {args}",
+      package.outside.trial package.promise package.lasting package.program args before) (by
+    simp only [List.mem_append, List.mem_flatMap, List.mem_map]
+    refine .inl ⟨((args, before), index + 1), ?_, args, by simp [List.mem_eraseDups], rfl⟩
+    simp [List.mk_mem_zipIdx_iff_le_and_getElem?_sub, List.getElem?_eq_getElem bound, same])
   simp only [Outside.trial, passed] at passes
   obtain ⟨_, _, _, ⟨_, ran, judged⟩, _⟩ := passes
   exact ⟨_, _, _, ran, by grind [passed, run_throw]⟩

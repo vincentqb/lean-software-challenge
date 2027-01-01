@@ -25,9 +25,11 @@ def checks : List Check :=
   messages.map (fun message => (s!"message {message.name}", message.run)) ++
   [("contract", fun root => compare (root / "lsc") "SoftwareChallengeTests/contract.json"),
     ("proofs", fun root => lake (root / "lsc") "build SoftwareChallengeTests.Proofs"),
-    ("cache", cacheRun), ("shell", shellRun), ("untraced", untracedRun), ("grade", gradeRun)] ++
+    ("cache", cacheRun), ("shell", shellRun), ("stopped", stoppedRun), ("untraced", untracedRun),
+    ("grade", gradeRun)] ++
   programs.map (fun program => (s!"program {program.name}", program.run)) ++
-  attacks.map fun attack => (s!"attack {attack.name} breaks {attack.breaks}", attack.run)
+  attacks.map (fun attack => (s!"attack {attack.name} breaks {attack.breaks}", attack.run)) ++
+  [(s!"program {slow.name}", slow.run)]
 
 def runAlone (root : System.FilePath) (args : List String) : IO UInt32 := do
   if ← root.pathExists then IO.FS.removeDirAll root

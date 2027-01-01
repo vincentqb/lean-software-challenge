@@ -172,28 +172,31 @@ private def stops (outside : Outside Seen) (law : Law Seen) (sample : law.Input 
       throw (.userError "a kill inside the call leaves what `cuts` refuses")
     place := place + 1
 
-private def untilItWaits : String := "({ read -r me _ </proc/self/stat; while sleep 0.1; do now=; \
-  for it in /proc/[0-9]*/task/*/stat; do case $it in /proc/$me/*) ;; *) read -r all <$it && now=\"$now ${all##*)}\";; \
-  esac; done; case $now in *[DR]*) was=;; \"$was\") kill -${stop:-KILL} $$; sleep 1; kill -KILL $$; break;; \
-  *) was=$now;; esac; done; } 2>/dev/null &); exec \"$0\" \"$@\""
+private def untilItWaits : String := "({ trap '' TERM; read -r me _ </proc/self/stat; \
+  while sleep 0.1; do now=; for it in /proc/[0-9]*/task/*/stat; do \
+  case $it in /proc/$me/*) ;; *) read -r all <$it && now=\"$now ${all##*)}\";; esac; done; \
+  case $now in *[DR]*) was=;; \"$was\") kill -${stop:-KILL} $$; sleep 1; kill -KILL $$; break;; *) was=$now;; esac; \
+  done; } 2>/dev/null &); exec \"$0\" \"$@\""
 
 private def withPipe (isOpen : Bool) (command : String) : String := "mkfifo ../pipe; exec 4<>../pipe 5<../pipe 6<&0; \
   { head -c 3; sleep 0.05; cat; } <&6 >&4 & " ++ (if isOpen then "" else "exec 4>&-; ") ++ "(" ++ command ++
   ") <&5 4>&-; code=$?; exec 4>&-; cat <&5 >../rest; cat ../rest >>../stdin; rm ../pipe ../rest; exit $code"
 
 def alone (command : String) (args : List String) : Array String :=
-  #["--map-current-user", "--pid", "--fork", "--mount-proc", "setsid", "sh", "-c",
-    "exec 3>&2 2>/dev/null; run() { \"$@\" 2>&3; }; " ++ command] ++ args
+  let quietly := "exec 3>&2 2>/dev/null; run() { \"$@\" 2>&3; }; "
+  #["--pdeathsig", "KILL", "unshare", "--map-current-user", "--pid", "--kill-child", "--mount-proc", "sh", "-c",
+    quietly ++ command, "sh", "setsid", "sh", "-c",
+    quietly ++ "${stop:+trap : TERM}; run \"$@\"; exit", "sh"] ++ args
 
 @[no_expose] def ends (outside : Outside Seen) (lasting : Bool) (program : String) (args : List String) (before : Seen)
     (command : String := "run \"$@\"") : IO (UInt32 × Seen) := do
   outside.set before
   (← IO.getStdin).flush
-  let runs := (if lasting then ["sh", "-c", untilItWaits, program] else [program]) ++ args
-  let child ← IO.Process.spawn { cmd := "unshare", args := alone command ("sh" :: runs), stdout := .piped
-                                 stderr := .piped, env := #[("LD_LIBRARY_PATH", none)] }
-  let printed ← IO.asTask child.stdout.readBinToEnd
-  (← IO.getStderr).write (← child.stderr.readBinToEnd)
+  let runs := (if lasting then ["sh", "-c", untilItWaits] else []) ++ program :: args
+  let child ← IO.Process.spawn { cmd := "setpriv", args := alone command runs, stdout := .piped, stderr := .piped
+                                 env := #[("LD_LIBRARY_PATH", none)] }
+  let printed ← IO.asTask (child.stdout.read 1000000000)
+  (← IO.getStderr).write (← child.stderr.read 1000000000)
   (← IO.getStdout).write (← IO.ofExcept printed.get)
   let code ← child.wait
   let after ← outside.look
@@ -236,13 +239,13 @@ private def trial (outside : Outside Seen) (promise : Promise Seen) (lasting : B
 
 @[no_expose] def trials (outside : Outside Seen) (promise : Promise Seen) (lasting : Bool) (program : String) :
     List (List (String × IO Unit)) :=
-  (((promise.samples ()).take 1).map fun _ => ("every sample", do
+  [(promise.samples () |>.zipIdx 1 |>.flatMap fun ((args, before), number) =>
+    [args, args.drop 1, args ++ ["more"]].eraseDups.map fun varied =>
+      (s!"sample {number} with arguments {varied}", outside.trial promise lasting program varied before)) ++
+    ((promise.samples ()).take 1).map fun _ => ("every sample", do
       let works := fun (args, before) =>
         return [0, waiting].contains (← outside.ends lasting program args before).1
-      unless ← (promise.samples ()).anyM works do throw (.userError "main succeeds at none"))) ::
-    ((promise.samples ()).zipIdx 1).map fun ((args, before), number) =>
-      [args, args.drop 1, args ++ ["more"]].eraseDups.map fun varied =>
-        (s!"sample {number} with arguments {varied}", outside.trial promise lasting program varied before)
+      unless ← (promise.samples ()).anyM works do throw (.userError "main succeeds at none"))]
 
 def Passes (checks : List (List (String × IO Unit))) : Prop :=
   ∀ ofOne ∈ checks, ofOne ≠ [] ∧ ∀ check ∈ ofOne, ∃ world, (run check.2 world).1 = .ok ()
