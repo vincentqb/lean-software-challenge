@@ -17,7 +17,7 @@ def main (_ : List String) : IO UInt32 := do
   let same ← take counter (← add counter (must! limit).toUInt32)
   greet 21
   (← IO.getStdout).flush
-  return same - (must! limit).toUInt32 + (next 0 - next 0)
+  return same - (must! limit).toUInt32 + (next 0 - next 0) * Helpers.compared
 
 theorem greet_prints (n : Nat) (before : Shell) : shell.Runs (greet n) before ()
     { before with output := before.output ++ (toString (double n) ++ "\n").toUTF8 } := by
@@ -40,6 +40,9 @@ theorem main_answers_so : device.Keeps answersSo main :=
 
 theorem main_quiet : Quiet main where
   keeps before := .mono (main_runs [] before) fun _ _ ⟨_, seen⟩ => by rw [seen]; rfl
+
+theorem next_zero : next 0 = 1 := by
+  decide
 
 theorem double_even (n : Nat) : double n % 2 = 0 := by
   unfold double

@@ -1,6 +1,8 @@
 module
 
 public import Coverage
+import Lean.Data.Name
+import Std.Data.ByteSlice
 
 public section
 
@@ -31,6 +33,9 @@ def everything (n : Nat) : Nat :=
   (toString (repr (Tree.node []))).length + (if Tree.leaf == Tree.node [] then 1 else 0) + (hash Color.red).toNat +
     (if compare Color.red Color.blue == .lt then 1 else 0) + (Sum.both (.value n) (.value 1)).total +
     slow n + halved n + looping n
+
+def compared : UInt32 :=
+  if Lean.Name.quickCmp `one `other == .lt || "one".toUTF8.toByteSlice == "other".toUTF8.toByteSlice then 1 else 0
 
 def ordered (xs : Array Nat) : Prop := ∀ i, i + 1 < xs.size → xs[i]! ≤ xs[i + 1]!
 

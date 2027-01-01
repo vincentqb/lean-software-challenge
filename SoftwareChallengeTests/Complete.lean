@@ -1,4 +1,5 @@
 import Lean
+import SoftwareChallenge.Challenge
 import SoftwareChallengeTests.Attacks
 
 open Lean SoftwareChallenge.Package SoftwareChallengeTests
@@ -6,8 +7,15 @@ open Lean SoftwareChallenge.Package SoftwareChallengeTests
 run_meta
   for parts in [``Accepted, ``Trusted] do
     for part in getStructureFields (← getEnv) parts do
-      unless attacks.any (·.breaks == parts ++ part) || part == `nothingElseWrites do
+      unless attacks.any (·.breaks == parts ++ part) do
         throwError "no attack breaks {parts ++ part}"
+
+run_meta
+  let env ← getEnv
+  let compared ← IO.FS.readFile "SoftwareChallengeTests/contract.json"
+  for name in env.header.moduleData[(env.getModuleIdx? `SoftwareChallenge.Challenge).get!]!.constNames do
+    if wasOriginallyTheorem env name && !compared.contains s!"\"{name}\"" then
+      throwError "contract.json does not compare {name}"
 
 run_meta
   let env ← getEnv

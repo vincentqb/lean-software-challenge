@@ -44,3 +44,5 @@ def isPlain (name : String) : Bool :=
           (before.input.extract 0 kept)).saying (refusal name))
     | _ => false
   samples := keeps.samples
+  leaves _ _ := ["one file less: new"]
+  fails _ _ _ _ := false

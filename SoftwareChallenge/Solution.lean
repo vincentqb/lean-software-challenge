@@ -12,14 +12,16 @@ theorem accepted_program_keeps_its_promise {Seen : Type} {package : Package Seen
     (accepted : package.Accepted) (trusted : package.Trusted real) :
     ∃ code after, real.ended = some (code, after) ∧ package.promise.allows real.args real.before code after := by
   have proved := accepted.proved _ accepted.promised
-  have follows := trusted.noOtherCodeRuns accepted (trusted.lawsHoldBeyondTests accepted) trusted.nothingPanics
-    trusted.nothingElseWrites
-  split at follows <;> rename_i kind <;> simp only [kind] at proved
-  · obtain ⟨see, world, waits, kill, holds, seen, follows⟩ := follows
-    obtain ⟨⟨after, stop⟩, sees, keeps⟩ := proved real.args real.before waits kill see holds world seen
+  have holds := trusted.lawsHoldForEveryInput accepted
+  obtain ⟨world, waits, kill, seen, follows⟩ := trusted.compilerIsRight accepted trusted.nothingPanics
+    trusted.stackAndMemorySuffice trusted.nothingElseWrites trusted.powerStaysOn trusted.outputIsRead
+    trusted.streamsAreNotFilesHere trusted.nothingUnseenChanges
+  split at holds <;> rename_i kind <;> simp only [kind] at proved follows
+  · obtain ⟨⟨after, stop⟩, sees, keeps⟩ := proved real.args real.before waits kill _ holds world seen
     grind
-  · obtain ⟨see, world, holds, seen, follows⟩ := follows (trusted.programEnds (by simp_all))
-    obtain ⟨after, sees, keeps⟩ := proved real.args real.before see holds world seen
+  · obtain ⟨after, sees, keeps⟩ := proved real.args real.before _ holds world (by simp [seen])
+    obtain ⟨_, sees, rfl⟩ := Option.map_eq_some_iff.mp sees
+    have ends := trusted.programEnds (by simp_all)
     grind
 
 private theorem run_toBaseIO {α : Type} (action : IO α) (world : World) :
@@ -43,22 +45,22 @@ theorem accepted_laws_held_at_their_samples {Seen : Type} {package : Package See
   intro law known sample chosen
   obtain ⟨index, bound, rfl⟩ := List.getElem_of_mem chosen
   obtain ⟨first, passes⟩ := accepted.tested _
-    (List.mem_flatten_of_mem (List.mem_map_of_mem known)
-      (List.mem_append_left _ (List.mem_mapIdx.mpr ⟨index, bound, rfl⟩)))
+    (List.mem_flatten_of_mem (List.mem_map_of_mem known) (List.mem_mapIdx.mpr ⟨index, bound, rfl⟩))
+  obtain ⟨_, passes, _⟩ := passed.mp passes
   simp only [Outside.agrees, Outside.judge, passed, run_toBaseIO] at passes
-  obtain ⟨act, call, _, _, _, _, _, _, _, _, _, ⟨_, set, _, _, _, ⟨⟩, after, looks, judged⟩, _⟩ := passes
+  obtain ⟨act, call, _, _, _, _, _, _, _, ⟨_, set, _, _, _, ⟨⟩, after, looks, judged⟩, _⟩ := passes
   exact ⟨first, _, act, _, after, call, Prod.ext set rfl, looks, by grind [passed, run_throw]⟩
 
 theorem accepted_program_kept_its_promise_at_its_samples {Seen : Type} {package : Package Seen}
     (accepted : package.Accepted) : ∀ sample ∈ package.promise.samples (), ∃ world code after,
-      (run (package.outside.ends package.lasting package.program sample.1 sample.2 "exec \"$@\"") world).1 =
+      (run (package.outside.ends package.lasting package.program sample.1 sample.2) world).1 =
         .ok (code, after) ∧ package.promise.allows sample.1 sample.2 code after := by
   intro (args, before) chosen
   obtain ⟨index, bound, same⟩ := List.getElem_of_mem chosen
   obtain ⟨first, passes⟩ := accepted.tried (s!"sample {index + 1} with arguments {args}",
       package.outside.trial package.promise package.lasting package.program args before) (by
-    simp only [Outside.trials, List.flatten_cons, List.flatten_nil, List.append_nil, List.mem_flatMap, List.mem_map]
-    refine ⟨((args, before), index + 1), ?_, args, by simp [List.mem_eraseDups], rfl⟩
+    simp only [Outside.trials, List.flatten_cons, List.mem_append, List.mem_flatMap, List.mem_map]
+    refine .inl (.inl ⟨((args, before), index + 1), ?_, args, by simp [List.mem_eraseDups], rfl⟩)
     simp [List.mk_mem_zipIdx_iff_le_and_getElem?_sub, List.getElem?_eq_getElem bound, same])
   simp only [Outside.trial, passed] at passes
   grind [passed, run_throw]

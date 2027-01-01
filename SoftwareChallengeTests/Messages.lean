@@ -69,7 +69,7 @@ lean_obj_res drain_ask(void) {
   return lean_io_result_mk_ok(lean_box(read(0, &byte, 1) * byte));
 }
 
-lean_obj_res drain_mutter(void) { return lean_io_result_mk_ok(lean_box(printf(\"ready\\n\"))); }
+lean_obj_res drain_mutter(void) { return lean_io_result_mk_ok(lean_box(printf(\"ready\\n\") + getchar())); }
 
 lean_obj_res drain_speak(void) {
   fflush(stdout);
@@ -107,7 +107,7 @@ lean_obj_res drain_open(uint8_t more) {
     (\"missing\", Shell.busy), (\"name\", Shell.busy)]
 
 @[reducible] def counts : Law Shell where
-  call := return fun (name : String) => return name.length
+  call := return fun (name : String) => IO.ofExcept (.ok name.length : Except String Nat)
   allows
     | name, _, .ok n, _ => n == name.length
     | _, _, .error _, _ => false
@@ -129,7 +129,9 @@ lean_obj_res drain_open(uint8_t more) {
 
 @[extern \"drain_lock\"] opaque lock : IO Unit
 
-@[reducible] def locks : Law Shell := { ruins with call := return fun () => lock }
+@[reducible] def locks : Law Shell := { ruins with
+  call := return fun () => lock
+  samples _ := [((), Shell.busy)] }
 
 @[extern \"drain_ask\"] opaque ask : IO UInt8
 
@@ -149,7 +151,16 @@ lean_obj_res drain_open(uint8_t more) {
     | (), before, .ok (), after => after == { before with output := before.output ++ \"ready\\n\".toUTF8 }
     | _, _, .error _, _ => false
   samples _ := [((), {}), ((), { output := \"x\".toUTF8 })]
-  cuts _ _ _ := false
+  cuts := some fun _ _ _ => false
+
+@[reducible] def hides : Law Shell := { mutters with waits _ _ := false }
+
+@[reducible] def sees : Law Shell where
+  call := return fun () => IO.Process.getPID
+  allows
+    | (), before, .ok process, after => process < 50 && after == before
+    | _, _, .error _, _ => false
+  samples _ := [((), {})]
 
 @[extern \"drain_speak\"] opaque speak : IO Unit
 
@@ -159,7 +170,7 @@ lean_obj_res drain_open(uint8_t more) {
 
 @[reducible] def tells : Law Shell := { mutters with
   call := return fun () => tell
-  cuts _ before after := Shell.anySplit \"ready\\n\".toUTF8 fun start _ =>
+  cuts := some fun _ before after => Shell.anySplit \"ready\\n\".toUTF8 fun start _ =>
     after == { before with output := before.output ++ start } }
 
 @[extern \"drain_grow\"] opaque grow : IO Unit
@@ -170,7 +181,7 @@ lean_obj_res drain_open(uint8_t more) {
     | (), before, .ok (), after => after == { before with files := before.files.insert \"name\" ⟨.replicate 99 0⟩ }
     | _, _, .error _, _ => false
   samples _ := [((), { files := .ofList [(\"name\", \"\".toUTF8)] })]
-  cuts _ _ _ := false
+  cuts := some fun _ _ _ => false
 
 @[extern \"drain_open\"] opaque opened (more : UInt8) : IO UInt8
 
@@ -225,8 +236,8 @@ partial def crashLater (n : UInt8) : BaseIO UInt8 := if n == 0 then crash n else
 
 def Supposes (program : List String → IO UInt32) (before : Shell) : Prop :=
   (∀ n, crashLater n = pure n) → hidden.Runs (program []) before 2 before",
-      .after outside "[empties" ", crashes, keeps, counts, leaves, ruins, locks, asks, opens, mutters, speaks, tells, \
-        grows, bytes, links, applies",
+      .after outside "[empties" ", crashes, keeps, counts, leaves, ruins, locks, asks, opens, mutters, hides, sees, \
+        speaks, tells, grows, bytes, links, applies",
       .after outside "(\"other\", Shell.busy)" ", (\"missing\", Shell.busy)",
       promising "theorem main_blind (before : ShellAnd Nat) : blind.Runs (main []) before 2 before := by
   sorry
@@ -240,7 +251,7 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
     says := ["Drain/Outside.lean:9: disk has more than one law about emptyFile. Make them one. [tested]",
       "disk has more than one law about opened. ",
       "law counts of disk calls only Lean. State it as a theorem. [tested]",
-      "law counts of disk has no sample. Add one for each branch and each limit of what it runs. [tested]",
+      "law counts of disk has no sample. Add one. [tested]",
       "sample 1 of law crashes of disk ends the process with code 3. Correct the C, the law or the \
         sample. [tested]",
       "sample 1 of law keeps of disk fails: no such file or directory",
@@ -250,12 +261,15 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
       "sample 2 of law leaves of disk fails: the process went to /",
       "/tested/.lake/build/softwareChallenge/tmp.",
       "start of law ruins of disk stops `lake lint`: no such file or directory",
-      "sample 1 of law locks of disk ends the process with code 4. Correct",
+      "sample 1 of law locks of disk ends the process with code 4, with",
       "sample 1 of law asks of disk fails: it returns and leaves what `allows` refuses, with",
       "sample 2 of law asks of disk fails: `allows` accepts anything after it. ",
       "sample 1 of law opens of disk fails: it returns and leaves what `allows` refuses. ",
-      "sample 1 cut short of law mutters of disk fails: it prints without a flush, so a kill loses what it printed. ",
-      "sample 1 cut short of law speaks of disk fails: a write cut short leaves what `cuts` refuses, with stdout \
+      "sample 1 of law mutters of disk fails: it prints without a flush, so a kill loses what it printed. ",
+      "sample 1 of law hides of disk fails: it reads on where no input is left, and `waits` says that it does not \
+        wait. ",
+      "disk has more than one law about mutter. ",
+      "sample 1 of law speaks of disk fails: a kill inside the call leaves what `cuts` refuses, with stdout \
         \"ready\". ",
       "sample 3 of law empties of disk fails: it throws `cannot empty the file` and leaves what `allows` refuses, with",
       "sample 3 of law SoftwareChallenge.Shell.stdin of blind fails: `look` does not see what `set` was given, or \
@@ -263,11 +277,12 @@ theorem main_recalls (kept : ∀ (cell : IO.Ref Nat) (before : Shell), disk.Runs
       "hidden computes its laws. Write them as a list of laws. [tested]",
       "main_supposes assumes something of crash by itself. Make it a law of a `def outside : Outside …`. [tested]",
       "main_recalls assumes something of ST.Prim.Ref.get by itself. ",
-      "main never runs ask. Call it, or have the owner delete it. [linked]",
-      "\n  law crashes of disk holds at 0 of 1 samples\n  law keeps of disk holds at 1 of 3 samples\n  law counts of \
+      "main never mentions ask. Call it, or have the owner delete it. [linked]",
+      "\n  law crashes of disk holds at 0 of 1 samples\n  law keeps of disk holds at 0 of 3 samples\n  law counts of \
         disk holds at 0 of 0 samples\n",
-      "\n  law tells of disk holds at 4 of 4 samples\n  law grows of disk holds at 2 of 2 samples\n",
-      "Errors: 50\n",
+      "\n  law sees of disk holds at 1 of 1 samples\n",
+      "\n  law tells of disk holds at 2 of 2 samples\n  law grows of disk holds at 1 of 1 samples\n",
+      "Errors: 54\n",
       "\n  law bytes of disk holds at 1 of 1 samples\n  law links of disk holds at 2 of 2 samples\n  law applies of \
         disk holds at 1 of 1 samples\n"] },
   { name := "tried", code := 1
@@ -288,12 +303,14 @@ def denies : Promise Shell where
 
 def misses : Promise Shell where
   allows := denies.allows
-  samples _ := [([], { folders := .ofList [\"outer\", \"outer/inner\"] })]",
+  samples _ := [([], { files := .ofList [(\"./name\", \"\".toUTF8)] })]",
       .after vocabulary "([\"./name\"], Shell.busy)]\n" "
 def lasts : Promise Shell where
   allows args before code after := drains.allows args before code after ||
-    code == killed && after.input.isEmpty && after.files.size == before.files.size
+    code == killed && after == { before with input := .empty, output := after.output, files := after.files } &&
+      after.files.erase \"name\" == before.files.erase \"name\"
   samples _ := [([\"name\"], Shell.busy)]
+  leaves _ _ := [\"more output\", \"other output\", \"one file less: name\", \"other content: name\"]
 "] ++
       [challenge, solution].map (promising "theorem main_silent : disk.Keeps silent main := by
   sorry
@@ -314,12 +331,13 @@ theorem main_lasts : disk.Always lasts main := by
   sorry
 
 def spare (n : Nat) : Nat := sorry" ·)
-    says := ["promise silent has no sample. Add one for each branch and each limit of what it runs. [tried]",
+    says := ["promise silent has no sample. Add one. [tried]",
       "sample 1 with arguments [] of promise shrugs fails: `allows` accepts [another exit code, more input, more \
-        output, more errors, one more file, one more folder, other output, other content: name, one file less: \
-        name, other content: other, one file less: other, one folder less: folder] too, which `leaves` does not \
-        name, with stdout \"earlier output\\n\" and stderr \"earlier errors\\n\". Correct main, or \
-        have the owner correct the promise, its `leaves`, a sample, a law or the C. [tried]",
+        output, more errors, one more file, one more folder, other output, other errors, one file less: folder/name, \
+        other content: folder/name, one file less: name, other content: name, one file less: other, other content: \
+        other, one folder less: folder] too, which `leaves` does not name, with stdout \"earlier output\\n\" and \
+        stderr \"earlier errors\\n\". Correct main, or have the owner correct the promise, its `leaves`, a sample, a \
+        law or the C. [tried]",
       "sample 1 with arguments [more] of promise shrugs fails: ",
       "sample 1 with arguments [] of promise mumbles fails: `allows` accepts [more input, more errors] too, ",
       "sample 1 with arguments [-n, name] of promise denies fails: it ends with code 2 and leaves what `allows` \
@@ -327,10 +345,11 @@ def spare (n : Nat) : Nat := sorry" ·)
       "sample 1 with arguments [name] of promise denies fails: it ends with code 1 and",
       "sample 1 with arguments [-n, name, more] of promise denies fails: it ends with code 2 and",
       "sample 1 with arguments [] of promise misses fails: `look` does not see what `set` was given, or",
-      "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 2 samples\n",
-      "\n  promise denies holds at 0 of 5 samples\n",
-      "\n  promise drains holds at 12 of 12 samples\n", "\n  promise lasts holds at 3 of 3 samples\n",
-      "\nNot run by main: [spare]\n", "Errors: 10\n"] },
+      "\n  promise silent holds at 0 of 0 samples\n", "\n  promise mumbles holds at 0 of 3 samples\n",
+      "\n  promise denies holds at 0 of 6 samples\n",
+      "\n  promise drains holds at 13 of 13 samples\n", "\n  promise lasts holds at 4 of 4 samples\n",
+      "every sample of promise shrugs fails: main succeeds at none, with",
+      "\nNot mentioned by main: [spare]\n", "Errors: 13\n"] },
   { name := "plain", code := 1
     edits := [.write "Drain/Solution/Swapped.lean" "module
 
@@ -384,8 +403,8 @@ initialize IO.println \"vocabulary\"
 def same (n : Nat) : Nat := n
 
 @[csimp] unsafe def same_eq : @same = @Nat.succ := same_eq"]
-    says := ["Drain/Solution/Swapped.lean:9: replaced uses `implemented_by` or `unsafe`. Write it in plain, total \
-        Lean, or have the owner declare it in `IO` with a law. [plain]",
+    says := ["Drain/Solution/Swapped.lean:9: replaced uses `extern`, `implemented_by` or `unsafe`. Write it in \
+        plain, total Lean, or have the owner declare it in `IO` with a law. [plain]",
       "Drain/Solution/Swapped.lean:11: renamed uses `extern`",
       "Drain/Solution/Swapped.lean:13: emptied uses `extern`",
       "Drain/Solution/Swapped.lean:15: exported uses `export`",
@@ -393,14 +412,14 @@ def same (n : Nat) : Nat := n
       "Drain/Solution/Swapped.lean:19: counter uses `initialize`",
       "Drain/Solution/Swapped.lean:21: renamed_eq uses `csimp`",
       "Drain/Solution/Swapped.lean:24: exported_eq uses `csimp`",
-      "Drain/Solution/Swapped.lean:27: casted uses `implemented_by`",
+      "Drain/Solution/Swapped.lean:27: casted uses `extern`, `implemented_by` or `unsafe`",
       "Drain/Solution/Swapped.lean:29: search uses `partial_fixpoint`",
       "Drain/Solution/Swapped.lean:32: shown uses `dbgTraceVal`",
       "Drain/Solution/Swapped.lean:34: alone uses `dbgTraceIfShared`",
       "Drain/Solution/Swapped.lean:36: second uses `getElem!`",
       "Drain/Solution/Swapped.lean:38: positive uses `panicWithPosWithDecl`",
       "Drain.lean:9: unstated uses `extern`",
-      "Drain.lean:11: hastened uses `implemented_by`",
+      "Drain.lean:11: hastened uses `extern`, `implemented_by` or `unsafe`",
       "Drain.lean:13: initFn uses `initialize`",
       "Drain.lean:15: hastened_eq uses `csimp`",
       "Drain.lean:20: same_eq uses `csimp`",
@@ -491,23 +510,29 @@ public def gradeRun (root : System.FilePath) : IO Unit := do
     .write "package/Drain/Solution/words.txt" "words\n",
     .before s!"package/{vocabulary}" "def refusal" "theorem two : 1 + 1 = 2 := rfl\n\n",
     .write "other/Drain/Solution.lean" "module\n", .write "other/Drain/Solution/Basic.lean" "module\n"]
-  lake dir "run grade" 1 ["Run `lake run grade <owner's commit>` on a later commit of the agent."]
+  lake dir "run grade --prod" 1 ["Run `lake run grade [--prod] <owner's commit>` on a later commit of the agent. \
+    `--prod` adds Lean's sandbox, `bwrap`, and its other proof checkers."]
   lake dir "run grade nowhere" 1 ["fatal: bad revision 'nowhere..HEAD'"]
-  lake dir "run grade candidate" 1 ["candidate contains this commit. Run `lake run grade <owner's commit>` on"]
+  lake dir "run grade candidate" 1 ["candidate contains this commit. Run `lake run grade [--prod] <owner's commit>` on"]
   lake dir "run grade base" 1 ["changed since base, outside Drain/Solution.lean and Drain/Solution/:\n\
     other/Drain/Solution.lean\nother/Drain/Solution/Basic.lean\npackage/Drain.lean\nMove new code there, and take back \
     the rest. [promised]"]
   git repo ["checkout -q base -- package/Drain.lean", "rm -q -r other"]
-  lake dir "run grade base" 1 ["not committed:\n"]
+  lake dir "run grade base" 1 ["not committed in", "D  ../other/Drain/Solution.lean\n"]
   git repo ["commit -q -m fix", "config status.showUntrackedFiles no"]
-  let forgotten := dir / "Drain" / "Solution" / "Forgotten.lean"
-  IO.FS.writeFile forgotten "module\n"
-  lake dir "run grade base" 1 ["not committed:\n?? Drain/Solution/Forgotten.lean\n"]
-  IO.FS.removeFile forgotten
-  lake dir "run grade base" 0 ["accepted"]
-  lake dir "run grade base" 1 ["`lake comparator` fails. It needs `bwrap`, and no required package under /home, /root, \
-    /run, /tmp or /var. [proved]", "/nowhere/bwrap"]
-    #[("COMPARATOR_BWRAP", some "/nowhere/bwrap")]
+  git (dir / vendored) ["init -q", "add -A", "commit -q -m lsc"]
+  Edit.write ".git/info/exclude" "Ignored.lean\n" repo
+  for (place, file, says) in [(dir, "Drain/Solution/Forgotten.lean", s!" in {dir}:\n?? "),
+      (dir / vendored, "SoftwareChallenge/Edited.lean", s!" in {dir / vendored}:\n?? "),
+      (dir, "Drain/Solution/Ignored.lean", ", and ignored by git:\n")] do
+    IO.FS.writeFile (place / file) "module\n"
+    lake dir "run grade base" 1 [s!"not committed{says}{file}\n"]
+    IO.FS.removeFile (place / file)
+  let withoutSandbox := #[("COMPARATOR_BWRAP", some "/nowhere/bwrap")]
+  lake dir "run grade base" 0 ["accepted"] withoutSandbox
+  lake dir "run grade --prod base" 0 ["con-ron kernel accepts the solution", "accepted, by the promise of"]
+  lake dir "run grade --prod base" 1 ["`lake comparator` fails. With `--prod` it needs `bwrap`, and no required \
+    package under /home, /root, /run, /tmp or /var. [proved]", "/nowhere/bwrap"] withoutSandbox
   git repo ["checkout -q base"]
   lake dir "lint" 2 ["Pending: 2\n", "\nDone: 0 of 2\n", "\n  promise drains is tried once main is written\n"]
   IO.FS.writeFile (dir / "Drain" / "empty.h") "#define EMPTY(name, size) 0\n"

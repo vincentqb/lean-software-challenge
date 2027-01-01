@@ -56,7 +56,8 @@ def holding (name : String) : Desk := { (Shell.busy : Shell) with own := .insert
       | some name => isPlain name && count != 0 && start.toNat + count.toNat ≤ bytes.size &&
         after == before.add name (bytes.extract start.toNat (start.toNat + count.toNat))
       | none => false
-    | (descriptor, _), before, .ok (.error _), after => fails && before.own.contains descriptor && after == before
+    | (descriptor, bytes, start), before, .ok (.error _), after =>
+      fails && start.toNat < bytes.size && before.own.contains descriptor && after == before
     | _, _, .error _, _ => false
   samples _ := [((99, "kept".toUTF8, 0), holding "name"), ((99, "kept".toUTF8, 3), holding "other")] ++
     if fails then [((99, "kept".toUTF8, 0), holding "/dev/full")] else []

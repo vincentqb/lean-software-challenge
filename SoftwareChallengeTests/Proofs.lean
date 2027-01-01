@@ -13,23 +13,48 @@ namespace SoftwareChallengeTests
 open SoftwareChallenge Outside
 
 theorem holding_law_passes {Seen : Type} {outside : Outside Seen} {see : World → Option Seen} {law : Law Seen}
-    {sample : law.Input × Seen} (holds : law.Holds see) (same : ∀ seen, outside.same.beq seen seen)
+    {sample : law.Input × Seen} (ours : ∀ world, OfThisRun world) (holds : law.Holds see)
+    (same : ∀ seen, outside.same.beq seen seen)
     (sets : ∀ seen world, ∃ after, run (outside.set seen) world = (.ok (), after) ∧ see after = some seen)
     (looks : ∀ seen world, see world = some seen → (run outside.look world).1 = .ok seen)
     (possible : ∃ result after, law.allows sample.1 sample.2 result after)
     (tells : ∀ result after, law.allows sample.1 sample.2 result after →
       ∃ other ∈ outside.near after, law.allows sample.1 sample.2 result other.2 = false)
     (world : World) : (run (outside.agrees law sample) world).1 = .ok () := by
-  obtain ⟨act, called, call, _, acts⟩ := holds world
-  have judged (world : World) : (run (outside.judge law sample act sample.1) world).1 = .ok () := by
+  obtain ⟨act, called, call, _, acts⟩ := holds world (ours world)
+  have judged (world : World) : ∃ result after, (run (outside.judge law sample act sample.1) world).1 =
+      .ok (result, after) ∧ law.allows sample.1 sample.2 result after := by
     obtain ⟨ready, set, seen⟩ := sets sample.2 world
-    obtain ⟨_, start, opens, still, _⟩ := holds ready
+    obtain ⟨_, start, opens, still, _⟩ := holds ready (ours ready)
     obtain ⟨after, sees, fits⟩ := acts sample.1 sample.2 possible start (still.trans seen)
+    refine ⟨_, after, ?_, fits⟩
     simp [judge, passed, set, opens, run_toBaseIO, looks _ _ sees, fits, tells _ _ fits, run_pure, -bind_pure_comp]
   obtain ⟨ready, set, seen⟩ := sets sample.2 called
-  obtain ⟨_, _, opens, shut, _⟩ := holds ready
+  obtain ⟨_, _, opens, shut, _⟩ := holds ready (ours ready)
   simp [agrees, makes, Runtime.deepCopy, ShareCommon.shareCommon', passed, call, set, opens, discard, map_const,
-    map_eq_pure_bind, looks _ _ (shut.trans seen), same, judged, run_pure, -bind_pure_comp]
+    map_eq_pure_bind, looks _ _ (shut.trans seen), same, run_pure, -bind_pure_comp]
+  have kept (world : World) : ∃ result after, (run (outside.judge law sample act sample.1) world).1 =
+      .ok (result, after) := (judged world).imp fun _ => .imp fun _ => And.left
+  obtain ⟨result, after, last, fits⟩ := judged _
+  refine ⟨kept _, kept _, kept _, result, after, last, ?_, by simp [fits, run_pure]⟩
+  generalize Prod.snd _ = world
+  rcases law.samples () with _ | ⟨⟨_, before⟩, _⟩
+  · simp [run_pure]
+  · obtain ⟨_, set, _⟩ := sets before world
+    simp [passed, set, run_toBaseIO, run_pure, -bind_pure_comp]
+
+@[reducible] def quiet (see : World → Option (Unit × Stop)) (ended : UInt32 × Unit) : Run Unit where
+  args := []
+  before := ()
+  ended := some ended
+  see := see
+  panicked := false
+  overflowed := false
+  disturbed := false
+  poweredOff := false
+  unread := false
+  entangled := false
+  unseen := false
 
 section
 
@@ -76,16 +101,20 @@ theorem saver_accepted : (saver full).Accepted where
   tested := by simp [Outside.Passes, Outside.checks]
   tried := by simp [Outside.Passes, Outside.trials, ends]
 
-theorem a_full_disk_leaves_the_other_runs (world : World) (well : ¬full world) :
-    (saver full).Trusted { args := [], before := (), ended := some (0, ()), lawBroken := false, panicked := false
-                           disturbed := false } where
-  lawsHoldBeyondTests _ := rfl
+theorem a_full_disk_leaves_the_other_runs (ours : ∀ world, OfThisRun world) (world : World) (well : ¬full world) :
+    (saver full).Trusted (quiet (fun world => if full world then none else some ((), .after 0 false)) (0, ())) where
+  lawsHoldForEveryInput _ := ⟨fun world _ _ => ours world, List.forall_mem_singleton.mpr fun start _ =>
+    ⟨_, start, rfl, rfl, fun _ _ _ world seen => ⟨(), by simp_all [save, run]⟩⟩⟩
   programEnds := by simp
   nothingPanics := rfl
+  stackAndMemorySuffice := rfl
   nothingElseWrites := rfl
-  noOtherCodeRuns _ _ _ _ _ := by
-    refine ⟨fun world => if full world then none else some (), world, List.forall_mem_singleton.mpr fun start =>
-      ⟨_, start, rfl, rfl, fun _ _ _ world seen => ⟨(), by simp_all [save, run]⟩⟩, by simp [well], fun _ _ ends => ?_⟩
+  powerStaysOn := rfl
+  outputIsRead := rfl
+  streamsAreNotFilesHere := rfl
+  nothingUnseenChanges := rfl
+  compilerIsRight _ _ _ _ _ _ _ _ := by
+    refine ⟨world, 0, false, by simp [well], fun _ _ _ _ ends => ?_⟩
     have saves : run (save full) world = (.ok (), world) := by simp [save, run, well]
     simp only [saveOnce, run_bind, saves, run_pure] at ends
     cases ends
@@ -145,27 +174,36 @@ theorem pauser_accepted : (pauser left tick).Accepted where
   tested := by simp [Outside.Passes, Outside.checks]
   tried := by simp [Outside.Passes, Outside.trials, waits]
 
-theorem an_endless_run_waits (world : World) (ticks : ∀ world, left (tick world) = left world - 1)
-    (starts : left world ≠ 0) :
-    (pauser left tick).Trusted { args := [], before := (), ended := some (waiting, ()), lawBroken := false
-                                 panicked := false, disturbed := false } where
-  lawsHoldBeyondTests _ := rfl
+def seeing (world : World) : Option (Unit × Stop) :=
+  some ((), match left world with | 0 => .now waiting | left + 1 => .after left false)
+
+theorem clock_holds (ours : ∀ world, OfThisRun world) (ticks : ∀ world, left (tick world) = left world - 1) :
+    (clock left tick).stoppable.Holds (seeing left) :=
+  ⟨fun world _ _ => ours world, List.forall_mem_singleton.mpr fun start _ =>
+    ⟨_, start, rfl, rfl, fun _ _ _ world seen => by
+      cases seen
+      rcases many : left world with _ | _ | _ <;> simp [seeing, pause, run, ticks, many]⟩⟩
+
+theorem an_endless_run_waits (ours : ∀ world, OfThisRun world) (world : World)
+    (ticks : ∀ world, left (tick world) = left world - 1) (starts : left world ≠ 0) :
+    (pauser left tick).Trusted (quiet (seeing left) (waiting, ())) where
+  lawsHoldForEveryInput _ := clock_holds left tick ours ticks
   programEnds := by simp
   nothingPanics := rfl
+  stackAndMemorySuffice := rfl
   nothingElseWrites := rfl
-  noOtherCodeRuns _ _ _ _ := by
-    let see := fun world => some ((), match left world with | 0 => Stop.now waiting | left + 1 => .after left false)
-    have holds : (clock left tick).stoppable.Holds see := List.forall_mem_singleton.mpr fun start =>
-      ⟨_, start, rfl, rfl, fun _ _ _ world seen => by
-        cases seen
-        rcases many : left world with _ | _ | _ <;> simp [see, pause, run, ticks, many]⟩
-    have starts : see world = some ((), .after (left world - 1) false) := by
-      cases many : left world <;> simp_all [see]
-    refine ⟨see, world, _, _, holds, starts, fun ended last _ stop ends sees => ?_⟩
-    obtain ⟨_, same, stops⟩ := pauseForever_stops left tick [] _ false see holds world starts
+  powerStaysOn := rfl
+  outputIsRead := rfl
+  streamsAreNotFilesHere := rfl
+  nothingUnseenChanges := rfl
+  compilerIsRight _ _ _ _ _ _ _ _ := by
+    have starts : seeing left world = some ((), .after (left world - 1) false) := by
+      cases many : left world <;> simp_all [seeing]
+    refine ⟨world, _, _, starts, fun ended last _ stop ends sees => ?_⟩
+    obtain ⟨_, same, stops⟩ := pauseForever_stops left tick [] _ false _ (clock_holds left tick ours ticks) world starts
     rw [ends] at same
     cases sees.symm.trans same
-    simp only [see] at sees
+    simp only [seeing] at sees
     split at sees <;> cases sees <;> simp_all
 
 end
@@ -221,7 +259,7 @@ theorem a_kill_before_a_call_is_never_called_waiting {law : Law Unit} (input : l
   cases waits : law.waits input () <;> simp_all
 
 theorem a_call_may_stop_with_part_of_its_work_done {law : Law Shell} {input : law.Input} {before after : Shell}
-    (part : law.cuts input before after) (waits : law.waits input before) (kill : Bool) :
+    (part : law.cuts.all (· input before after)) (waits : law.waits input before) (kill : Bool) :
     law.stoppable.allows input (before, .after 0 kill) (.error stopped)
       (after, .now (if kill then killed else waiting)) := by
   cases kill <;> simp [part, waits]
@@ -230,6 +268,13 @@ theorem a_kill_leaves_anything_of_a_silent_law_or_of_a_print_without_a_flush (pu
     ticks.stoppable.allows () (before, .after 0 true) (.error stopped) (after, .now killed) ∧
       Shell.stdout.stoppable.allows put (before, .after 0 true) (.error stopped) (after, .now killed) := by
   simp
+
+theorem a_read_with_enough_input_never_waits (count : USize) (before : Shell)
+    (enough : count.toNat ≤ before.input.size) : Shell.stdin.waits (.part count) before = false := by
+  simpa using enough
+
+theorem a_kill_inside_a_read_leaves_the_input (get : Shell.Get) (before after : Shell) :
+    Shell.stdin.cuts.all (· get before after) = false := rfl
 
 theorem readBinFile_promises_nothing_of_a_path (before after : Shell) (result : Except IO.Error ByteArray)
     (missing : before.files["folder/name"]? = none) :

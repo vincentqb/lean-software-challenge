@@ -1,6 +1,6 @@
 module
 
-public import SoftwareChallenge.Shell
+public import Note
 
 @[expose] public section
 
@@ -8,7 +8,7 @@ open SoftwareChallenge
 
 @[extern "note_hear"] opaque hear : IO ByteArray
 
-@[extern "note_append"] opaque append (name : @& String) (text : @& ByteArray) : IO Unit
+@[extern "note_append"] opaque append (text : @& ByteArray) : IO Unit
 
 def lineEnd (text : ByteArray) : Nat := (text.data.idxOf? 10).elim text.size (· + 1)
 
@@ -20,18 +20,17 @@ def lineEnd (text : ByteArray) : Nat := (text.data.idxOf? 10).elim text.size (·
     | _, _, .error _, _ => false
   samples _ := [((), {}), ((), Shell.busy), ((), { input := "one\n\ntwo\n".toUTF8 })]
   waits _ before := !before.input.data.contains 10
-  cuts _ _ _ := false
+  cuts := some fun _ _ _ => false
 
 @[reducible] def appends : Law Shell where
-  call := return fun (name, text) => append name text
+  call := return fun text => append text
   allows
-    | (name, text), before, .ok (), after =>
-      after == { before with files := before.files.insert name (before.files.getD name .empty ++ text) }
-    | _, _, .error _, _ => false
-  samples _ := [(("name", "\nmore".toUTF8), Shell.busy), (("new", ⟨#[0, 255]⟩), Shell.busy)]
+    | text, before, .ok (), after => !before.folders.contains "notes" && after == adding before text
+    | _, before, .error _, after => before.folders.contains "notes" && after == before
+  samples _ := [("\nmore".toUTF8, { files := .ofList [("notes", "old".toUTF8)] }), (⟨#[0, 255]⟩, Shell.busy),
+    ("more".toUTF8, { folders := .ofList ["notes"] })]
   waits _ _ := false
-  cuts
-    | (name, text), before, after => Shell.anySplit text fun start _ =>
-      after == { before with files := before.files.insert name (before.files.getD name .empty ++ start) }
+  cuts := some fun text before after =>
+    !before.folders.contains "notes" && Shell.anySplit text fun start _ => after == adding before start
 
 @[reducible] def desk : Outside Shell := shellAnd [hears, appends]

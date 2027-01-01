@@ -24,11 +24,11 @@ lean_obj_res note_hear(void) {
   return lean_io_result_mk_ok(heard);
 }
 
-lean_obj_res note_append(b_lean_obj_arg name, b_lean_obj_arg text) {
-  int file = open(lean_string_cstr(name), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
+lean_obj_res note_append(b_lean_obj_arg text) {
+  int file = open("notes", O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
   if (file < 0) return fail("cannot open the notes");
-  ssize_t size = lean_sarray_size(text);
-  ssize_t written = write(file, lean_sarray_cptr(text), size);
+  ssize_t size = lean_sarray_size(text), written = 0, more = 1;
+  while (written < size && (more = write(file, lean_sarray_cptr(text) + written, size - written)) > 0) written += more;
   if (close(file) != 0 || written != size) return fail("cannot append to the notes");
   return lean_io_result_mk_ok(lean_box(0));
 }

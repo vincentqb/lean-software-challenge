@@ -42,18 +42,20 @@ private def stay : IO Unit := do
     out.write text
   for file in ← System.FilePath.readDir "." do
     if (← file.path.symlinkMetadata).type == .dir then IO.FS.removeDirAll file.path else IO.FS.removeFile file.path
-  for (name, content) in shell.files.toList do IO.FS.writeBinFile name content
   for name in shell.folders.toList do IO.FS.createDir name
+  for (name, content) in shell.files.toList do IO.FS.writeBinFile name content
   setOwn shell.own
 
 @[no_expose] def look (lookOwn : IO Own) : IO (ShellAnd Own) := do
   stay
   (← IO.getStdout).flush
-  let (folders, files) ← (← System.FilePath.readDir ".").toList.partitionM (·.path.isDir)
-  let files ← files.mapM fun file => return (file.fileName, ← IO.FS.readBinFile file.path)
+  let all ← System.FilePath.walkDir "." fun folder => return (← folder.symlinkMetadata).type == .dir
+  let (folders, files) ← all.toList.partitionM (·.isDir)
+  let name := fun (path : System.FilePath) => (path.toString.drop 2).toString
+  let files ← files.mapM fun file => return (name file, ← IO.FS.readBinFile file)
   return { input := ← (← IO.getStdin).readBinToEnd, output := ← IO.FS.readBinFile "../stdout"
            errors := ← IO.FS.readBinFile "../stderr", files := .ofList files
-           folders := .ofList (folders.map (·.fileName)), own := ← lookOwn }
+           folders := .ofList (folders.map name), own := ← lookOwn }
 
 inductive Put where
   | text (text : String)
@@ -87,25 +89,27 @@ def busy : ShellAnd Own where
   input := "some\ninput".toUTF8
   output := "earlier output\n".toUTF8
   errors := "earlier errors\n".toUTF8
-  files := .ofList [("name", "content".toUTF8), ("other", ⟨#[0, 255]⟩)]
+  files := .ofList [("name", "content".toUTF8), ("other", ⟨#[0, 255]⟩), ("folder/name", "inside".toUTF8)]
   folders := .ofList ["folder"]
 
 variable [BEq Own]
 
 def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
+  let others := fun (bytes : ByteArray) => (bytes.size - 64...bytes.size).toList.map fun place =>
+    bytes.set! place (bytes.get! place + 1)
   [("more input", { after with input := after.input.push 10 }),
     ("more output", { after with output := after.output.push 10 }),
     ("more errors", { after with errors := after.errors.push 10 }),
     ("one more file", { after with files := after.files.insert "one more file" .empty }),
     ("one more folder", { after with folders := after.folders.insert "one more folder" })] ++
-  ((after.output.size - 64...after.output.size).toList.map fun place =>
-    ("other output", { after with output := after.output.set! place (after.output.get! place + 1) })) ++
+  (others after.output).map (fun output => ("other output", { after with output })) ++
+  (others after.errors).map (fun errors => ("other errors", { after with errors })) ++
   (after.files.toList.flatMap fun (name, content) =>
-    [(s!"other content: {name}", { after with files := after.files.insert name (content.push 10) }),
-      (s!"one file less: {name}", { after with files := after.files.erase name })]) ++
+    (s!"one file less: {name}", { after with files := after.files.erase name }) ::
+      (content.push 10 :: others content).map fun content =>
+        (s!"other content: {name}", { after with files := after.files.insert name content })) ++
   (after.folders.toList.map fun name =>
-    (s!"one folder less: {name}", { after with folders := after.folders.erase name })) ++
-  if after.own == default then [] else [("default own", { after with own := default })]
+    (s!"one folder less: {name}", { after with folders := after.folders.erase name }))
 
 @[reducible] def writes (stream : BaseIO IO.FS.Stream) (buffers : Bool)
     (change : ShellAnd Own → Put → ShellAnd Own) : Law (ShellAnd Own) where
@@ -114,8 +118,9 @@ def near (after : ShellAnd Own) : List (String × ShellAnd Own) :=
     | put, before, .ok (), after => after == change before put
     | _, _, .error _, _ => false
   samples _ := [(.text "é\n", {}), (.text "text", busy), (.bytes ⟨#[0, 255]⟩, busy), (.flush, busy)]
-  waits _ _ := buffers
-  cuts put before after := buffers || anySplit (put.on .empty) fun start _ => after == change before (.bytes start)
+  waits _ _ := false
+  cuts := if buffers then none else some fun put before after =>
+    anySplit (put.on .empty) fun start _ => after == change before (.bytes start)
 
 @[reducible] def stdout (buffers : Bool := true) : Law (ShellAnd Own) :=
   writes IO.getStdout buffers fun before put => { before with output := put.on before.output }
@@ -133,15 +138,15 @@ def say (put : Put) : IO Unit := do
   call := return (← IO.getStdin) |> Get.from
   allows
     | .part count, before, .ok chunk, after => before == { after with input := chunk ++ after.input } &&
-      0 < count.toNat && count.toNat < 2 ^ 30 && (!chunk.isEmpty || before.input.isEmpty) && chunk.size ≤ count.toNat
+      (!chunk.isEmpty || before.input.isEmpty || count == 0) && chunk.size ≤ count.toNat
     | .all, before, .ok chunk, after => chunk == before.input && after == { before with input := .empty }
     | _, _, .error _, _ => false
-  samples _ := [(.part 1, {}), (.part 5, busy), (.part 1073741823, busy), (.all, busy),
+  samples _ := [(.part 1, {}), (.part 5, busy), (.part 0, busy), (.all, busy),
     (.all, { input := ⟨(Array.range 200000).map (·.toUInt8)⟩ })]
   waits
     | .part count, before => before.input.size < count.toNat
     | .all, _ => true
-  cuts _ _ _ := false
+  cuts := some fun _ _ _ => false
 
 @[reducible] def readBinFile : Law (ShellAnd Own) where
   call := return fun (name : String) => IO.FS.readBinFile name
@@ -150,7 +155,7 @@ def say (put : Put) : IO Unit := do
     | name, before, .error _, after => before.files[name]? == none && !name.contains '/' && after == before
   samples _ := [("name", busy), ("other", busy), ("missing", busy), ("folder", busy)]
   waits _ _ := false
-  cuts _ _ _ := false
+  cuts := some fun _ _ _ => false
 
 end Shell
 
@@ -200,16 +205,16 @@ theorem Ends.print {get : BaseIO IO.FS.Stream} {buffers : Bool} {change : ShellA
 
 variable {allowed : Except IO.Error ByteArray → ShellAnd Own → Prop}
 
-theorem Ends.read {input : IO.FS.Stream} {count : USize} (gave : Gave IO.getStdin input)
-    (some : 0 < count.toNat ∧ count.toNat < 2 ^ 30)
+theorem Ends.read {input : IO.FS.Stream} {count : USize} (gave : Gave IO.getStdin input) (some : 0 < count.toNat)
     (rest : ∀ chunk left, before.input = chunk ++ left → (chunk.isEmpty → before.input = .empty) →
       chunk.size ≤ count.toNat → allowed (.ok chunk) { before with input := left })
     (law : Shell.stdin ∈ outside.laws := by known) : outside.Ends (input.read count) before allowed := by
+  have some : count ≠ 0 := by grind
   refine .call Shell.stdin (.part count) (absurd ⟨before.input.extract 0 count.toNat,
       { before with input := before.input.extract count.toNat before.input.size }, ?_⟩) fun chunk after fits => ?_
-  · simpa [some, Nat.ne_of_gt some.1, ByteArray.isEmpty, Nat.min_le_left] using (Decidable.em _).symm
+  · simpa [some, ByteArray.isEmpty, Nat.min_le_left] using by grind
   · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at fits
-    obtain ⟨⟨⟨⟨rfl, _⟩, _⟩, ended⟩, small⟩ := fits
+    obtain ⟨⟨rfl, ended⟩, small⟩ := fits
     exact rest chunk after.input rfl (fun none => by simp_all [ByteArray.isEmpty]) small
 
 theorem Ends.readBinToEnd {input : IO.FS.Stream} (gave : Gave IO.getStdin input)

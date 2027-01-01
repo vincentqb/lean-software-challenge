@@ -22,9 +22,14 @@ structure Run (Seen : Type) where
   args : List String
   before : Seen
   ended : Option (UInt32 × Seen)
-  lawBroken : Bool
+  see : World → Option (Seen × Stop)
   panicked : Bool
+  overflowed : Bool
   disturbed : Bool
+  poweredOff : Bool
+  unread : Bool
+  entangled : Bool
+  unseen : Bool
 
 structure Package.Accepted (package : Package Seen) : Prop where
   promised : (if package.lasting then package.outside.Always else package.outside.Keeps) package.promise package.main ∈
@@ -36,22 +41,25 @@ structure Package.Accepted (package : Package Seen) : Prop where
   tried : Outside.Passes (package.outside.trials package.promise package.lasting package.program)
 
 structure Package.Trusted (package : Package Seen) (real : Run Seen) : Prop where
-  lawsHoldBeyondTests : package.Accepted → real.lawBroken = false
+  lawsHoldForEveryInput : package.Accepted → if package.lasting then package.outside.stoppable.Holds real.see else
+    package.outside.Holds fun world => (real.see world).map (·.1)
   programEnds : package.lasting = false → real.ended ≠ none
   nothingPanics : real.panicked = false
+  stackAndMemorySuffice : real.overflowed = false
   nothingElseWrites : real.disturbed = false
-  noOtherCodeRuns : package.Accepted → real.lawBroken = false → real.panicked = false → real.disturbed = false →
-    if package.lasting
-      then ∃ see world waits kill, package.outside.stoppable.Holds see ∧
-        see world = some (real.before, .after waits kill) ∧
-        ∀ ended last after stop, run (package.main real.args) world = (ended, last) → see last = some (after, stop) →
-          match stop, ended with
+  powerStaysOn : real.poweredOff = false
+  outputIsRead : real.unread = false
+  streamsAreNotFilesHere : real.entangled = false
+  nothingUnseenChanges : real.unseen = false
+  compilerIsRight : package.Accepted → real.panicked = false → real.overflowed = false → real.disturbed = false →
+    real.poweredOff = false → real.unread = false → real.entangled = false → real.unseen = false → ∃ world waits kill,
+      real.see world = some (real.before, .after waits kill) ∧
+      ∀ ended last after stop, run (package.main real.args) world = (ended, last) → real.see last = some (after, stop) →
+        if package.lasting then match stop, ended with
           | .now code, _ => real.ended = some (code, package.outside.remains after)
           | .after .., .ok code => real.ended = some (code % 256, after) ∨
             real.ended = some (killed, package.outside.remains after)
           | .after .., .error _ => True
-      else real.ended ≠ none → ∃ see world, package.outside.Holds see ∧ see world = some real.before ∧
-        ∀ code last, run (package.main real.args) world = (.ok code, last) →
-          real.ended = (see last).map (code % 256, ·)
+        else real.ended ≠ none → ∀ code, ended = .ok code → real.ended = some (code % 256, after)
 
 end SoftwareChallenge

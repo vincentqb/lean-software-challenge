@@ -20,7 +20,7 @@ theorem accepted_laws_held_at_their_samples {Seen : Type} {package : Package See
 
 theorem accepted_program_kept_its_promise_at_its_samples {Seen : Type} {package : Package Seen}
     (accepted : package.Accepted) : ∀ sample ∈ package.promise.samples (), ∃ world code after,
-      (run (package.outside.ends package.lasting package.program sample.1 sample.2 "exec \"$@\"") world).1 =
+      (run (package.outside.ends package.lasting package.program sample.1 sample.2) world).1 =
         .ok (code, after) ∧ package.promise.allows sample.1 sample.2 code after := by
   sorry
 

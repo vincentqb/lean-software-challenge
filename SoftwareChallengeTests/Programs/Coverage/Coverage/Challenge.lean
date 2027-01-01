@@ -28,6 +28,9 @@ theorem main_answers_so : device.Keeps answersSo main := by
 theorem main_quiet : Quiet main := by
   sorry
 
+theorem next_zero : next 0 = 1 := by
+  sorry
+
 theorem double_even (n : Nat) : double n % 2 = 0 := by
   sorry
 

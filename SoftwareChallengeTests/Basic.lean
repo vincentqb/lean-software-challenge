@@ -18,6 +18,9 @@ def lake (dir : System.FilePath) (command : String) (code : UInt32 := 0) (says :
     throw (.userError s!"`lake {command}` in {dir} exited {ran.exitCode} and printed\n{printed}\nexpected exit {code} \
       and {says}")
 
+def compare (dir : System.FilePath) (config : String) : IO Unit :=
+  lake dir s!"comparator --inadvisably-no-sandbox --config {config}"
+
 def library : String := "build SoftwareChallenge:static software_challenge_lint"
 
 def git (dir : System.FilePath) (commands : List String) : IO Unit := do
@@ -88,12 +91,17 @@ structure Use where
   setup : String := ""
   right : Did := { output := "text\n", files := [("log", ""), ("other", "kept")] }
 
-def Use.run (use : Use) (dir : System.FilePath) (does : Did := use.right) : IO Unit := IO.FS.withTempDir fun home => do
-  for (name, text) in use.files do IO.FS.writeFile (home / name) text
+def Use.run (use : Use) (dir : System.FilePath) (does : Did := use.right) : IO Unit := IO.FS.withTempDir fun top => do
+  let home := top / "home"
+  IO.FS.createDir home
+  for (name, text) in use.files do Edit.write name text home
   let program := dir / ".lake" / "build" / "bin" / use.program.toLower
   let ran ← runIn home "timeout" (#["-sKILL", "20", program.toString] ++ use.args) #[("LEAN_BACKTRACE", some "0")]
     use.input use.setup
-  let files ← (← home.readDir).mapM fun file => return (file.fileName, ← IO.FS.readFile file.path)
+  let files ← (← top.walkDir).filterMapM fun file => do
+    if ← file.isDir then return none
+    return some ((file.toString.replace s!"{home}/" "").replace s!"{top}/" "../",
+      ← try IO.FS.readFile file catch _ => pure "unreadable")
   let did : Did := { code := ran.exitCode, output := ran.stdout, errors := if ran.exitCode < 124 then ran.stderr else ""
                      files := (files.qsort fun one other => one.1 < other.1).toList }
   unless did == does do
@@ -111,7 +119,7 @@ def Fixture.run (fixture : Fixture) (root : System.FilePath) : IO Unit := do
   let dir := root / fixture.name
   copyProgram root fixture.program dir fixture.edits
   lake dir "lint" fixture.code fixture.says
-  if fixture.code == 0 then lake dir "comparator --config .lake/build/softwareChallenge/solver.json"
+  if fixture.code == 0 then compare dir ".lake/build/softwareChallenge/solver.json"
   for use in fixture.uses do use.run dir
 
 abbrev Check := String × (System.FilePath → IO Unit)
@@ -137,6 +145,17 @@ def promising (text : String) (file : String := challenge) : Edit := .before fil
 def defining (text : String) (file : String := solution) : Edit := .before file "def main " s!"{text}\n\n"
 
 def importing (line : String) (file : String := solution) : Edit := .after file "public import Drain\n" s!"{line}\n"
+
+def orStopped (allowed : String) : List Edit := [.replace challenge "Keeps" "Always",
+  .replace vocabulary "after :=\n    match args" s!"after :=
+    [killed, waiting].contains code && {allowed} ||\n    match args"]
+
+def lastingly (proof : String) : List Edit := [.replace solution "Keeps" "Always",
+  .cut solution "      let output" "      Shell.say (.bytes content)\n" (last := "      emptyFile"),
+  .cut solution "  intro args before" s!"  intro args before waits kill
+  unfold main
+  steps [empties, Shell.says, Shell.readBinFile, Shell.stderr] <;> simp_all
+  all_goals {proof}\n"]
 
 def drains : Use := {}
 
@@ -175,7 +194,7 @@ def answers : Use := { program := "Note", args := [], input := "one\ntwo", files
                        right := { output := "one\ntwo", files := [("notes", "old\none\ntwo")] } }
 
 def waitsForMore : Use := { answers with
-  setup := "shift 2; set -- -sKILL 1 \"$@\"; (cat; sleep 2) | "
+  setup := "shift 2; set -- -sKILL 4 \"$@\"; (cat; sleep 8) | "
   right := { code := 137, output := "one\n", files := [("notes", "old\none\n")] } }
 
 def killedAtItsFirstWrite : Use := { answers with

@@ -6,8 +6,13 @@ package «software_challenge» where
   leanOptions := #[⟨`autoImplicit, false⟩, ⟨`linter.all, true⟩, ⟨`linter.missingDocs, false⟩,
     ⟨`warn.sorry, false⟩]
 
+target outsideO pkg : System.FilePath := do
+  buildO (pkg.buildDir / "outside.o") (← inputTextFile (pkg.dir / "SoftwareChallenge" / "Outside.c"))
+    #["-isystem", (← getLeanIncludeDir).toString] #["-fPIC", "-O2", "-Wall", "-Wextra", "-Werror"]
+
 @[default_target]
 lean_lib «SoftwareChallenge» where
+  moreLinkObjs := #[outsideO]
   roots := #[`SoftwareChallenge.Challenge, `SoftwareChallenge.Solution, `SoftwareChallenge.Shell]
   globs := #[.submodules `SoftwareChallenge]
 
@@ -43,7 +48,7 @@ script lint do
     let built := (← challenge.olean.fetch).mix (← program.exe.fetch)
     let linked ← withRegisterJob s!"{pkg.baseName}:program" do
       (← program.root.linkInfoExport.fetch).mapM fun { objs, libs, args } =>
-        buildLeanSharedLibSync "program" library objs libs args (linkDeps := true)
+        buildLeanSharedLibSync "program" library objs libs args
     return (← software_challenge_lint.fetch).map (·, imports) |>.add (built.mix linked)
   let files := ((imports ++ #[challenge, program.root]).filter (·.pkg == pkg)).toList.map fun mod =>
     (toString mod, toJson mod.relLeanFile)
@@ -55,22 +60,28 @@ script lint do
   (← IO.Process.spawn { cmd := judge.toString, args := #[dir.toString], env }).wait
 
 script grade args do
-  let usage := "Run `lake run grade <owner's commit>` on a later commit of the agent."
-  let [owners] := args | error usage
+  let usage := "Run `lake run grade [--prod] <owner's commit>` on a later commit of the agent. `--prod` adds Lean's \
+    sandbox, `bwrap`, and its other proof checkers."
+  let (prod, commits) := args.partition (· == "--prod")
+  let [owners] := commits | error usage
   let pkg ← getRootPackage
   let git := fun args => IO.Process.run { cmd := "git", args }
-  let dirty ← git #["status", "--short", "--untracked-files"]
-  unless dirty.isEmpty do error s!"not committed:\n{dirty}"
+  for used in (← getWorkspace).packages do
+    let dirty ← IO.Process.run { cmd := "git", args := #["status", "--short", "--untracked-files"], cwd := used.dir }
+    unless dirty.isEmpty do error s!"not committed in {used.dir}:\n{dirty}"
   if (← git #["rev-list", s!"{owners}..HEAD", "--"]).isEmpty then error s!"{owners} contains this commit. {usage}"
   let (_, program) ← challengeAndProgram pkg
   let solution := program.root.relLeanFile.withExtension ""
+  let ignored ← git #["ls-files", "--others", "--", s!"{solution}.lean", s!"{solution}"]
+  unless ignored.isEmpty do error s!"not committed, and ignored by git:\n{ignored}"
   let changed ← git #["diff", "--name-only", owners, "--", s!":(exclude){solution}.lean", s!":(exclude){solution}"]
   unless changed.isEmpty do error s!"changed since {owners}, outside {solution}.lean and {solution}/:\n{changed}\
     Move new code there, and take back the rest. [promised]"
   unless (← lint []) == 0 do return 1
   let config := (lintDir pkg / "solver.json").toString
-  let comparator ← IO.Process.spawn { cmd := (← getLake).toString, args := #["comparator", "--config", config] }
-  unless (← comparator.wait) == 0 do error "`lake comparator` fails. It needs `bwrap`, and no required package under \
-    /home, /root, /run, /tmp or /var. [proved]"
-  IO.println "accepted"
+  let args := #["comparator", "--config", config, if prod.isEmpty then "--inadvisably-no-sandbox" else "--paranoid"]
+  let comparator ← IO.Process.spawn { cmd := (← getLake).toString, args }
+  unless (← comparator.wait) == 0 do error "`lake comparator` fails. With `--prod` it needs `bwrap`, and no required \
+    package under /home, /root, /run, /tmp or /var. [proved]"
+  IO.println s!"accepted, by the promise of {← git #["log", "-1", "--format=%h, %an: %s", owners]}"
   return 0

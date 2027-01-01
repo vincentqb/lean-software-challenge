@@ -79,16 +79,17 @@ partial def reached (env : Environment) (seen : NameSet) (part : Expr) : NameSet
 
 def returnsIn (monads : List Name) (info : ConstantInfo) : Bool := monads.any info.type.getForallBody.isAppOf
 
+def isSwapped (env : Environment) (name : Name) : Bool :=
+  isExtern env name || (Compiler.getImplementedBy? env name).any (![name.str "_impl", name.str "_override"].contains ·)
+
 def nativesOf (env : Environment) (part : Expr) : List Name :=
-  (reached env {} part).toList.filter fun name =>
-    !env.contains (name.str "_unsafe_rec") && (env.find? name).any fun info => info matches .opaqueInfo _ &&
-      if isLeans env name then returnsIn [``IO, ``BaseIO, ``ST] info
-      else isExtern env name || (Compiler.getImplementedBy? env name).isSome
+  (reached env {} part).toList.filter fun name => if !isLeans env name then isSwapped env name else
+    (env.find? name).any fun info => info matches .opaqueInfo _ && returnsIn [``IO, ``BaseIO, ``ST] info
 
 def promiseOf? (type : Expr) : Option (Expr × Expr × Expr) :=
   match type.getAppFnArgs with
   | (kind, #[_, outside, promise, main]) =>
-    if [``Outside.Keeps, ``Outside.Always].contains kind && main.eta.isConstOf `main then
+    if [``Outside.Keeps, ``Outside.Always].contains kind && main.isConstOf `main then
       some (outside, promise, toExpr (kind == ``Outside.Always)) else none
   | _ => none
 
@@ -122,15 +123,14 @@ def runAsChild (library program : String) (module name : Name) (index : Nat) : I
     tell outcomes
 
 def Plan.runInChild (plan : Plan) (module name : Name) (index : Nat) : IO Samples := do
-  let command := "trap '' XFSZ; prlimit --core=1 --pid $$ 2>/dev/null; \
-    LEAN_BACKTRACE=0 prlimit --fsize=1000000000 timeout -vs KILL 120 \"$0\" \"$@\" \
+  let command := "LEAN_BACKTRACE=0 prlimit --fsize=1000000000 timeout -vs KILL 120 \"$0\" \"$@\" \
     < ../stdin >> ../stdout 2>> ../stderr; code=$?; chmod -R u+rwx .; exit $code"
   try IO.FS.withTempDir fun dir => do
     IO.FS.createDir (dir / Shell.place)
     IO.FS.writeFile (dir / "stdin") ""
     IO.FS.writeFile (dir / "report") (toJson ({} : Samples)).compress
-    let child ← IO.Process.spawn { cmd := "sh", cwd := dir / Shell.place, args := #["-c", command,
-      (← IO.appPath).toString, plan.library, plan.program, toString module, toString name, toString index] }
+    let args := [(← IO.appPath).toString, plan.library, plan.program, toString module, toString name, toString index]
+    let child ← IO.Process.spawn { cmd := "unshare", args := Outside.alone command args, cwd := dir / Shell.place }
     let code ← child.wait
     let run : Samples ← readJson (dir / "report")
     if code == 0 && run.outcomes.length == run.labels.length then return run
@@ -147,13 +147,11 @@ def swapOf (plan : Plan) (info : ConstantInfo) : CoreM (Option String) := do
   let env ← getEnv
   let name := info.name
   let agents := plan.isAgent (moduleOf env name)
-  let leanMade := #[name.str "_impl", name.str "_override"]
-  if (Compiler.getImplementedBy? env name).any (!leanMade.contains ·) then return "implemented_by` or `unsafe"
-  let described := !agents && info matches .opaqueInfo _ && returnsIn [``IO, ``BaseIO] info
-  if isExtern env name && !described then return "extern"
-  if agents && (getExportNameFor? env name).isSome then return "export"
+  let isNative := !agents && info matches .opaqueInfo _ && returnsIn [``IO, ``BaseIO] info
+  if isSwapped env name && !isNative then return "extern`, `implemented_by` or `unsafe"
+  if (getExportNameFor? env name).isSome then return "export"
   let result := info.type.getForallBody
-  let judged := agents && info matches .defnInfo _ && !result.isProp && !result.getAppFn.isBVar
+  let judged := agents && info matches .defnInfo _ && !result.isProp
   let others := info.getUsedConstantsAsSet.toList.filter fun used => !plan.files.contains (moduleOf env used)
   if let some word := (others.filterMap unseen).find? (judged || ·.startsWith "dbg") then return word
   if isIOUnitInitFn env name || hasInitAttr env name then return "initialize"
@@ -188,7 +186,7 @@ partial def callsIn (call : Expr) (opens : List Expr := []) : MetaM (List Expr �
 
 def judgeSamples (plan : Plan) (breaks name : Name) (what : String) (run : Samples) (fix : String) : CoreM Unit := do
   if run.labels.isEmpty then
-    plan.report breaks name s!"{what} has no sample" "Add one for each branch and each limit of what it runs"
+    plan.report breaks name s!"{what} has no sample" "Add one"
   for (sample, stops) in ((run.labels.zip run.outcomes).filter (!·.2.isEmpty)).take 3 do
     plan.report breaks name s!"{sample} of {what} {stops}" fix
   logInfo s!"  {what} holds at {run.outcomes.count ""} of {run.labels.length} samples"
@@ -217,7 +215,7 @@ structure Challenge where
   stated : List ConstantInfo
   described : List Name
 
-def isStated (info : ConstantInfo) : Bool := !isPrivateName info.name && match info with
+def isStated : ConstantInfo → Bool
   | .defnInfo { value, .. } => value.getLambdaBody.isAppOf ``sorryAx
   | .thmInfo { value, .. } => value.hasSorry
   | _ => false
@@ -233,7 +231,7 @@ def judgeChallenge (plan : Plan) : MetaM Challenge := do
     reportAt ``Accepted.promised top s!"{plan.challenge} does not say how main ends for every input"
       "State a public theorem `outside.Keeps promise main`, with `Always` if it may never end or must survive a kill"
   for info in stated do
-    if let some native := (nativesOf env info.type).head? then
+    if let some native := (nativesOf env info.type).find? (env.find? · matches some (.opaqueInfo _)) then
       plan.report ``Accepted.tested info.name s!"{info.name} assumes something of {native} by itself"
         "Make it a law of a `def outside : Outside …`"
   let outsidesOf := fun info : ConstantInfo =>
@@ -294,9 +292,12 @@ def judgeSolution (plan : Plan) (challenge : Challenge) : MetaM Nat := do
   let runs := reached env {} (.const `main [])
   unless runs.contains ``sorryAx do
     for native in challenge.described.filter (!runs.contains ·) do
-      plan.report ``Accepted.linked native s!"main never runs {native}" "Call it, or have the owner delete it"
+      plan.report ``Accepted.linked native s!"main never mentions {native}" "Call it, or have the owner delete it"
+  for native in (nativesOf env (.const `main [])).filter (!isLeans env ·) do
+    unless challenge.described.contains native do
+      plan.report ``Accepted.plain native s!"main mentions {native}, which has no law" "Have the owner give it one"
   let holesAndNatives := challenge.stated.filter (!·.isTheorem) ++ (plan.declared env).filter (isExtern env ·.name)
-  logInfo s!"Not run by main: {(holesAndNatives.filter (!runs.contains ·.name)).map (·.name)}"
+  logInfo s!"Not mentioned by main: {(holesAndNatives.filter (!runs.contains ·.name)).map (·.name)}"
   return done.length
 
 def listing (title : String) (problems : List String) : List String :=

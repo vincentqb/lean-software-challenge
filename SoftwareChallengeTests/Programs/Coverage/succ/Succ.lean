@@ -2,7 +2,7 @@ module
 
 public section
 
-@[extern "succ_next"] opaque next (n : UInt32) : UInt32
+@[expose, extern "succ_next"] def next (n : UInt32) : UInt32 := n + 1
 
 opaque limit : Nat := 0
 
